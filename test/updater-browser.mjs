@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { serveSite } from "../tools/serve-site.mjs";
+import { sha256 } from "../dist/app/hash.js";
+import { luaFiles, localRelease, zipFiles } from "./fixtures.mjs";
+
+const channel = process.argv[2] ?? "chrome";
+const quick = process.argv.includes("--quick");
+const catalog = JSON.parse(await readFile(new URL("../dist/catalog.json", import.meta.url), "utf8"));
+const server = await serveSite(0);
+const url = "http://127.0.0.1:" + server.address().port + "/";
+const browser = await chromium.launch({ channel });
+let checks = 0;
+const check = (condition, name) => { assert(condition, name); checks++; console.log("ok", name); };
+const channelRank = { release: 0, candidate: 1, snapshot: 2 };
+const byId = (id) => catalog.releases.filter((r) => r.packageId === id && (r.language === "en" || r.language === "all"))
+  .sort((a, b) => channelRank[a.channel] - channelRank[b.channel] || Date.parse(b.published ?? "1970-01-01") - Date.parse(a.published ?? "1970-01-01"))[0];
+
+async function newContext(support = true) {
+  const context = await browser.newContext({ acceptDownloads: true });
+  await context.addInitScript((enabled) => {
+    Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: enabled ? async () => navigator.storage.getDirectory() : undefined });
+    Object.defineProperty(navigator, "hid", { configurable: true, value: {
+      async requestDevice({ filters }) {
+        window.hidFilter = filters;
+        return [{ vendorId: 0x0483, productId: 0x5750, opened: false,
+          async open() { this.opened = true; }, async close() { this.opened = false; },
+          async sendReport(id, data) { window.hidReport = [id, ...data]; }
+        }];
+      }
+    } });
+  }, support);
+  await context.route("https://api.github.com/**", async (route) => {
+    const id = Number(route.request().url().split("/").at(-1));
+    const release = catalog.releases.find((item) => item.githubAssetId === id);
+    if (!release) return route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" }, body: "{}" });
+    return route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" },
+      body: JSON.stringify({ name: release.asset, size: release.size, digest: "sha256:" + release.sha256 }) });
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto(url);
+  await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("Loading"));
+  assert.notEqual(await page.locator("#catalog-state").textContent(), "Catalogue unavailable");
+  check(errors.length === 0, "page loaded without JavaScript errors");
+  return { context, page, errors };
+}
+
+async function seed(page, files) {
+  await page.evaluate(async (source) => {
+    const { BrowserCardStore } = await import("/app/browser-store.js");
+    const store = new BrowserCardStore(await navigator.storage.getDirectory());
+    for (const [path, content] of Object.entries(source)) await store.write(path, new TextEncoder().encode(content));
+  }, files);
+}
+async function read(page, path) {
+  return page.evaluate(async (path) => {
+    const { BrowserCardStore } = await import("/app/browser-store.js");
+    const store = new BrowserCardStore(await navigator.storage.getDirectory());
+    const bytes = await store.read(path);
+    return bytes ? new TextDecoder().decode(bytes) : null;
+  }, path);
+}
+async function waitOperation(page) {
+  await page.waitForFunction(() => !document.querySelector("#choose-card").disabled, undefined, { timeout: 240_000 });
+  const message = await page.locator("#result").textContent();
+  if (await page.locator("#result").evaluate((element) => element.classList.contains("error"))) {
+    throw new Error("Updater UI operation failed: " + message);
+  }
+  return message;
+}
+async function choose(page, id) {
+  const row = page.locator('[data-package="' + id + '"]');
+  const release = byId(id);
+  assert(release);
+  await row.locator("select[data-field=channel]").selectOption(release.channel);
+  await row.locator("select[data-field=version]").selectOption(release.tag);
+  await row.locator("select[data-field=language]").selectOption(release.language);
+  await row.locator("input[type=checkbox]").check();
+}
+async function cardSelected(page, name) {
+  await page.locator("#choose-card").click();
+  await page.waitForFunction((name) => document.querySelector("#card-name").textContent.includes(name) &&
+    !document.querySelector("#choose-card").disabled, name);
+}
+
+try {
+  const fallback = await newContext(false);
+  check(await fallback.page.locator("#choose-card").isDisabled(), "unsupported-browser folder access is disabled");
+  const scriptsRow = fallback.page.locator('[data-package="lua-scripts"]');
+  const channelControl = scriptsRow.locator("select[data-field=channel]");
+  const channels = await channelControl.locator("option").allTextContents();
+  check(channels.includes("Releases") && channels.includes("Release candidates") && channels.includes("Snapshots"), "explicit channel selection includes release, candidate and snapshot");
+  await channelControl.selectOption("candidate");
+  check((await scriptsRow.locator("select[data-field=version] option").allTextContents()).every((name) => /RC/i.test(name)), "candidate channel filters versions");
+  const log = fallback.page.waitForEvent("download");
+  await fallback.page.locator("#save-log").click();
+  check((await readFile(await (await log).path(), "utf8")).includes("Hosted catalogue"), "activity log can be saved");
+
+  await scriptsRow.locator("select[data-field=channel]").selectOption(byId("lua-scripts").channel);
+  await scriptsRow.locator("select[data-field=version]").selectOption(byId("lua-scripts").tag);
+  const downloaded = fallback.page.waitForEvent("download");
+  await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).click();
+  const download = await downloaded;
+  check(await sha256(await readFile(await download.path())) === byId("lua-scripts").sha256, "unsupported-browser download matches official digest");
+  await fallback.context.close();
+
+  const edge = await newContext();
+  await seed(edge.page, {
+    "RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n",
+    "MODELS/model.yml": "pilot's model",
+    "SCRIPTS/RFSUITE/user/preferences.ini": "pilot suite data",
+    "SCRIPTS/TOOLS/rfsuite.lua": "old suite",
+    "SCRIPTS/TOOLS/rfsuite-core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1",
+    "SCRIPTS/TOOLS/rfsuite.luac": "old bytecode",
+    "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.0.0"',
+    "SCRIPTS/RF2/settings.lua": "pilot RF2 settings",
+    "SCRIPTS/TOOLS/rf2.lua": "old RF2 tool"
+  });
+  await cardSelected(edge.page, "EdgeTX");
+  check(await edge.page.locator("#card-details").textContent().then((text) => text.includes("tx16smk3")), "EdgeTX card and installed software detected");
+  check(await edge.page.locator('[data-package="ethos-suite"]').count() === 0, "incompatible software omitted");
+  if (quick) await edge.page.locator('[data-package="edgetx-suite"] input[type=checkbox]').uncheck();
+  else await choose(edge.page, "edgetx-suite");
+  await choose(edge.page, "lua-scripts");
+  await edge.page.locator("#install-selected").click();
+  const installed = await waitOperation(edge.page);
+  check(installed.includes("Installed " + (quick ? "1" : "2") + " package"), "selected actual EdgeTX packages installed through the UI");
+  check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes(byId("lua-scripts").version), "Lua scripts release read back");
+  check(await read(edge.page, "SCRIPTS/RF2/settings.lua") === "pilot RF2 settings", "pilot settings preserved");
+  check(await read(edge.page, "MODELS/model.yml") === "pilot's model", "model preserved");
+  if (!quick) {
+    check(await read(edge.page, "SCRIPTS/RFSUITE/user/preferences.ini") === "pilot suite data", "suite user data preserved");
+    check(await read(edge.page, "SCRIPTS/TOOLS/rfsuite.luac") === null, "stale suite entry bytecode removed");
+  }
+
+  const fixture = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.1.0"' });
+  const fixtureRelease = localRelease("lua-scripts", fixture, "1.1.0");
+  await edge.page.evaluate(async ({ release, data }) => {
+    const { BrowserCardStore } = await import("/app/browser-store.js");
+    const { installPackage } = await import("/app/transaction.js");
+    const store = new BrowserCardStore(await navigator.storage.getDirectory());
+    const original = store.write.bind(store);
+    store.write = async (path, bytes) => {
+      if (path === "SCRIPTS/RF2/MSP/test.lua") throw new Error("Simulated card removal");
+      await original(path, bytes);
+    };
+    try { await installPackage(store, release, new Uint8Array(data)); }
+    catch (error) { if (!String(error).includes("Simulated card removal")) throw error; }
+  }, { release: fixtureRelease, data: Array.from(fixture) });
+  await cardSelected(edge.page, "EdgeTX");
+  check(await edge.page.locator("#recovery").isVisible() && await edge.page.locator("#cancel").isHidden(), "applying transaction displayed as recovery-only");
+  await edge.page.locator("#resume").click();
+  check((await waitOperation(edge.page)).includes("Recovery") && await edge.page.locator("#recovery").isHidden(), "UI resumes interrupted application without download");
+  check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.1.0"), "recovered package version verified");
+
+  const localBytes = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.2.0"' });
+  await edge.page.locator("#local-panel summary").click();
+  await edge.page.locator("#local-package").selectOption("lua-scripts");
+  await edge.page.locator("#local-version").fill("1.2.0");
+  await edge.page.locator("#local-sha").fill(await sha256(localBytes));
+  await edge.page.locator("#local-file").setInputFiles({ name: "local.zip", mimeType: "application/zip", buffer: Buffer.from(localBytes) });
+  await edge.page.locator("#install-local").click();
+  check((await waitOperation(edge.page)).includes("Local ZIP verified"), "local ZIP verifies and installs through form");
+  check(await read(edge.page, "SCRIPTS/RF2/settings.lua") === "pilot RF2 settings", "settings preserved through recovery and local ZIP");
+  check(edge.errors.length === 0, "EdgeTX UI no uncaught errors");
+  await edge.context.close();
+
+  const ethos = await newContext();
+  await seed(ethos.page, { "sdcard.cpuid": "marker", "scripts/rfsuite/main.lua": "local version = {major=0, minor=1, revision=0}", "scripts/other/main.lua": "other app", "models/model.bin": "pilot model" });
+  await ethos.page.locator("#switch-ethos").click();
+  await waitOperation(ethos.page);
+  check(JSON.stringify(await ethos.page.evaluate(() => window.hidReport)) === "[0,129,105]", "mocked Ethos storage-mode report ID and payload");
+  check(JSON.stringify(await ethos.page.evaluate(() => window.hidFilter)) === '[{"vendorId":1155,"productId":22352}]', "Ethos chooser is filtered to the expected USB device");
+  await cardSelected(ethos.page, "Ethos");
+  await choose(ethos.page, "ethos-suite");
+  await ethos.page.locator("#install-selected").click();
+  check((await waitOperation(ethos.page)).includes("Installed 1 package"), "official Ethos package installs through UI");
+  check((await read(ethos.page, "scripts/rfsuite/main.lua")).includes("major = " + byId("ethos-suite").version.split(".")[0]), "Ethos main script read back");
+  check(await read(ethos.page, "scripts/other/main.lua") === "other app", "another Ethos app preserved");
+  check(await read(ethos.page, "models/model.bin") === "pilot model", "Ethos model preserved");
+  check(ethos.errors.length === 0, "Ethos UI no uncaught errors");
+  await ethos.context.close();
+  console.log(channel + ": " + checks + " UI checks passed (OPFS only).");
+} finally {
+  await browser.close();
+  await new Promise((resolve) => server.close(resolve));
+}

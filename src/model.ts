@@ -1,0 +1,99 @@
+export type RadioSystem = "EdgeTX" | "Ethos";
+export type PackageId = "edgetx-suite" | "lua-scripts" | "ethos-suite";
+export type Channel = "release" | "candidate" | "snapshot" | "local";
+
+export interface PackagePolicy {
+  id: PackageId;
+  name: string;
+  system: RadioSystem;
+  repository: string;
+  replaceTrees: readonly string[];
+  mergeTrees: readonly string[];
+  entryFiles: readonly string[];
+  protectedPaths: readonly string[];
+  requiredFiles: readonly string[];
+}
+
+export interface Release {
+  packageId: PackageId;
+  tag: string;
+  version: string;
+  language: string;
+  channel: Channel;
+  asset: string;
+  file: string;
+  size: number;
+  sha256: string;
+  githubAssetId?: number;
+  published?: string;
+}
+
+export interface Catalog {
+  format: 1;
+  generatedAt: string;
+  packages: PackagePolicy[];
+  releases: Release[];
+}
+
+export interface InstalledPackage {
+  id: PackageId;
+  version: string | null;
+  language: string | null;
+  build: string | null;
+  layout?: string;
+}
+
+export interface CardInfo {
+  system: RadioSystem | "unknown";
+  board: string | null;
+  firmware: string | null;
+  packages: InstalledPackage[];
+  leftovers: string[];
+}
+
+export interface Entry {
+  name: string;
+  kind: "file" | "directory";
+}
+
+// Only paths relative to the selected card root may reach a store.
+export interface CardStore {
+  readonly label: string;
+  kind(path: string): Promise<Entry["kind"] | null>;
+  list(path: string): Promise<Entry[]>;
+  read(path: string): Promise<Uint8Array | null>;
+  write(path: string, bytes: Uint8Array): Promise<void>;
+  remove(path: string, recursive?: boolean): Promise<void>;
+}
+
+export interface FileRecord {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface PreparedFile extends FileRecord {
+  bytes: Uint8Array;
+}
+
+export interface PreparedPackage {
+  release: Release;
+  files: PreparedFile[];
+  protectedCount: number;
+}
+
+export type Phase = "staging" | "ready" | "applying" | "complete";
+export interface Transaction {
+  format: 1;
+  phase: Phase;
+  release: Release;
+  files: FileRecord[];
+  protectedCount: number;
+}
+export interface Progress {
+  phase: string;
+  done: number;
+  total: number;
+  detail?: string;
+}
+export type ProgressListener = (progress: Progress) => void;

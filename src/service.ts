@@ -1,0 +1,94 @@
+import type { CardInfo, Catalog, ProgressListener, Release, Transaction } from "./model.js";
+import { downloadRelease, validateCatalog } from "./catalog.js";
+import { BrowserCardStore } from "./browser-store.js";
+import { arrayBuffer } from "./hash.js";
+import { recognise } from "./recognise.js";
+import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "./transaction.js";
+
+export type CatalogueSource = "github" | "hosted" | "bundled" | "bundled-metadata";
+export interface LoadedCatalogue { catalogue: Catalog; source: CatalogueSource }
+export interface CardSession { label: string; card: CardInfo; pending: Transaction | null }
+export interface DesktopUpdater {
+  select(): Promise<CardSession | null>;
+  inspect(): Promise<CardSession>;
+  loadCatalog(): Promise<LoadedCatalogue>;
+  download(release: Release): Promise<{ bytes: ArrayBuffer; verifiedBy: "github" | "catalogue" }>;
+  install(release: Release, bytes: ArrayBuffer): Promise<void>;
+  resume(bytes?: ArrayBuffer): Promise<void>;
+  cancel(): Promise<void>;
+  onProgress(listener: ProgressListener): () => void;
+}
+declare global { interface Window { desktopUpdater?: DesktopUpdater } }
+
+export class UpdaterService {
+  private store: BrowserCardStore | null = null;
+  private native = window.desktopUpdater;
+  readonly supported = !!this.native || typeof window.showDirectoryPicker === "function";
+  readonly desktop = !!this.native;
+
+  async select(): Promise<CardSession | null> {
+    if (this.native) return this.native.select();
+    const root = await window.showDirectoryPicker({ mode: "readwrite", id: "rotorflight-card" });
+    const candidate = new BrowserCardStore(root);
+    const card = await recognise(candidate);
+    const pending = card.system === "unknown" ? null : await pendingTransaction(candidate);
+    this.store = candidate;
+    return { label: candidate.label, card, pending };
+  }
+
+  async inspect(): Promise<CardSession> {
+    if (this.native) return this.native.inspect();
+    const store = this.requireStore();
+    const card = await recognise(store);
+    return { label: store.label, card, pending: card.system === "unknown" ? null : await pendingTransaction(store) };
+  }
+
+  async loadCatalog(base: URL): Promise<LoadedCatalogue> {
+    if (this.native) {
+      const { catalogue, source } = await this.native.loadCatalog();
+      return { catalogue: validateCatalog(catalogue), source };
+    }
+    const response = await fetch(new URL("catalog.json", base), { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return { catalogue: validateCatalog(await response.json()), source: "hosted" };
+  }
+
+  async download(release: Release, base: URL) {
+    if (!this.native) return downloadRelease(release, base);
+    const result = await this.native.download(release);
+    return { bytes: new Uint8Array(result.bytes), verifiedBy: result.verifiedBy };
+  }
+
+  private requireStore() {
+    if (!this.store) throw new Error("Choose a radio card first.");
+    return this.store;
+  }
+
+  private async locked(work: () => Promise<void>): Promise<void> {
+    if (!navigator.locks) { await work(); return; }
+    await navigator.locks.request("rotorflight-updater", { mode: "exclusive", ifAvailable: true }, async (lock) => {
+      if (!lock) throw new Error("Another updater tab is busy. Close it before continuing.");
+      await work();
+    });
+  }
+
+  private async nativeProgress(listener: ProgressListener, task: () => Promise<void>) {
+    const unsubscribe = this.native!.onProgress(listener);
+    try { await task(); } finally { unsubscribe(); }
+  }
+
+  async install(release: Release, bytes: Uint8Array, listener: ProgressListener): Promise<void> {
+    if (this.native) return this.nativeProgress(listener, () => this.native!.install(release, arrayBuffer(bytes)));
+    await this.locked(() => installPackage(this.requireStore(), release, bytes, listener));
+  }
+
+  async resume(bytes: Uint8Array | undefined, listener: ProgressListener): Promise<void> {
+    if (this.native) return this.nativeProgress(listener, () => this.native!.resume(bytes && arrayBuffer(bytes)));
+    await this.locked(() => resumeInstallation(this.requireStore(), bytes, listener));
+  }
+
+  async cancel(): Promise<void> {
+    if (this.native) return this.native.cancel();
+    await this.locked(() => cancelInstallation(this.requireStore()));
+  }
+}

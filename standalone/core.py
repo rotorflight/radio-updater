@@ -1,0 +1,801 @@
+"""Native installer using the reviewed catalogue and web-compatible journal."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+from urllib.parse import unquote, urlsplit, urljoin
+from urllib.request import Request, urlopen
+import zipfile
+
+MAX_ARCHIVE = 128 * 1024 * 1024
+MAX_FILES = 20_000
+MAX_EXPANDED = 256 * 1024 * 1024
+MAX_STATE = 8 * 1024 * 1024
+WORKSPACE = "RFUPDATE"
+STATE = f"{WORKSPACE}/transaction.json"
+STAGING = f"{WORKSPACE}/staging"
+RESERVE = f"{WORKSPACE}/reserve.bin"
+CHANNELS = ("release", "candidate", "snapshot", "local")
+PHASES = ("staging", "ready", "applying", "complete")
+TAG = re.compile(r"(release|snapshot)/([0-9][0-9A-Za-z.-]{0,80})")
+HASH = re.compile(r"[0-9a-f]{64}")
+LANGUAGE = re.compile(r"(?:all|[a-z]{2}(?:-[a-z]{2})?)")
+POLICY_KEYS = ("edgetx-suite", "lua-scripts", "ethos-suite")
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def valid_path(path, root=False):
+    if path == "" and root:
+        return path
+    if not isinstance(path, str) or not path or len(path) > 1024:
+        raise ValueError(f"Invalid card path: {path}")
+    if path.startswith("/") or re.search(r'[\x00-\x1f\x7f<>:"|?*\\]', path):
+        raise ValueError(f"Invalid card path: {path}")
+    for part in path.split("/"):
+        if (not part or part in (".", "..") or len(part) > 255 or
+                part.endswith((" ", ".")) or
+                re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", part, re.I)):
+            raise ValueError(f"Invalid card path component: {part}")
+    return path
+
+
+def within(path, tree):
+    return path.lower() == tree.lower() or path.lower().startswith(tree.lower() + "/")
+
+
+def unique_paths(paths):
+    files, components = set(), {}
+    for path in paths:
+        valid_path(path)
+        key = path.lower()
+        if key in files:
+            raise ValueError(f"Duplicate filename: {path}")
+        files.add(key)
+        parts = path.split("/")
+        for i in range(1, len(parts) + 1):
+            component = "/".join(parts[:i])
+            previous = components.setdefault(component.lower(), component)
+            if component != previous:
+                raise ValueError(f"Case collision: {component} / {previous}")
+    for path in paths:
+        parts = path.lower().split("/")
+        if any("/".join(parts[:i]) in files for i in range(1, len(parts))):
+            raise ValueError(f"File/directory collision: {path}")
+
+
+def protected(policy, path):
+    return any(within(path, tree) for tree in policy["protectedPaths"])
+
+
+def entry_file(policy, path):
+    return any(path.lower() == name.lower() for name in policy["entryFiles"])
+
+
+def permitted(policy, path):
+    return not protected(policy, path) and (
+        entry_file(policy, path) or any(path.lower() == owned.lower() for owned in policy.get("mergeFiles", [])) or any(
+            path.lower() != tree.lower() and within(path, tree)
+            for tree in policy["replaceTrees"] + policy["mergeTrees"]))
+
+
+def validate_package_paths(policy, paths):
+    unique_paths(paths)
+    names = {path.lower() for path in paths}
+    for path in paths:
+        if not permitted(policy, path) or path.lower().endswith(".luac"):
+            raise ValueError(f"File outside the permitted package layout: {path}")
+    for required in policy["requiredFiles"]:
+        if required.lower() not in names:
+            raise ValueError(f"Package lacks {required}")
+    if policy["id"] == "edgetx-suite":
+        layouts = policy["replaceTrees"][:3]
+        active = [tree for tree in layouts if (tree + "/lib/version.lua").lower() in names]
+        if len(active) != 1 or any(within(path, tree) for tree in layouts
+                                   if tree not in active for path in paths):
+            raise ValueError("Suite archive must contain exactly one recognised core layout.")
+
+
+def channel(tag):
+    match = TAG.fullmatch(tag)
+    if not match:
+        return None
+    if match[1] == "snapshot":
+        return "snapshot"
+    return "candidate" if re.search(r"(?:^|[-.])RC\d+", match[2], re.I) else "release"
+
+
+def match_asset(package, tag, asset):
+    match = TAG.fullmatch(tag)
+    if not match:
+        return None
+    version = match[2]
+    if package == "lua-scripts":
+        prefix = "rotorflight-lua-scripts-" + ("snapshot-" if tag.startswith("snapshot/") else "")
+        return (version, "all") if asset == prefix + version + ".zip" else None
+    if package == "edgetx-suite":
+        prefix = f"rfsuite-radio-install-v{version}_"
+    elif asset.startswith("rotorflight-lua-ethos-suite-lite-"):
+        prefix = f"rotorflight-lua-ethos-suite-lite-{version}-"
+    else:
+        prefix = f"rotorflight-lua-ethos-suite-{version}-"
+    if asset.startswith(prefix) and asset.endswith(".zip"):
+        language = asset[len(prefix):-4]
+        if re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", language):
+            return version, language
+    return None
+
+
+def integer(value, lowest, highest):
+    return type(value) is int and lowest <= value <= highest
+
+
+DEVELOPMENT_LAYOUTS = {
+    "edgetx-suite": ("edgetx-suite",),
+    "lua-scripts": ("rf1", "rf2-legacy", "rf2"),
+    "ethos-suite": ("ethos-legacy", "ethos-source"),
+}
+DEVELOPMENT_BUILDER = "rf-development-1"
+
+
+def validate_source_build(package, value):
+    if (not isinstance(value, dict) or value.get("format") != 1
+            or value.get("layout") not in DEVELOPMENT_LAYOUTS.get(package, ())
+            or not isinstance(value.get("repository"), str)
+            or not re.fullmatch(r"rotorflight/[a-z0-9-]+", value["repository"])
+            or not isinstance(value.get("branch"), str) or not 1 <= len(value["branch"]) <= 255
+            or re.search(r"[\x00-\x1f\x7f]", value["branch"])
+            or not isinstance(value.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}", value["commit"])
+            or not isinstance(value.get("builder"), str) or not re.fullmatch(r"[a-z0-9-]{1,60}", value["builder"])
+            or not isinstance(value.get("version"), str) or not re.fullmatch(r"[0-9][0-9A-Za-z.-]{0,80}", value["version"])
+            or not isinstance(value.get("language"), str) or not LANGUAGE.fullmatch(value["language"])):
+        raise ValueError("Invalid development build provenance.")
+    warnings = value.get("translationWarnings")
+    if warnings is not None and (
+            package != "ethos-suite" or value["layout"] != "ethos-source" or not isinstance(warnings, dict)
+            or not integer(warnings.get("keys"), 1, 200_000)
+            or not integer(warnings.get("occurrences"), warnings["keys"], 1_000_000)
+            or not isinstance(warnings.get("examples"), list) or not 1 <= len(warnings["examples"]) <= 12
+            or any(not isinstance(key, str) or not 1 <= len(key) <= 255 or re.search(r"[\x00-\x1f\x7f]", key)
+                   for key in warnings["examples"])):
+        raise ValueError("Invalid development translation warnings.")
+    return value
+
+
+def policy_for_release(policies, release):
+    policy = policies[release_metadata(release)["packageId"]]
+    metadata = release.get("sourceBuild")
+    if metadata is None:
+        return policy
+    if metadata["repository"] != policy["repository"]:
+        raise ValueError("Development repository differs from the reviewed policy.")
+    if metadata["layout"] == "rf1":
+        # RF 1.x predates RF2. Its legacy namespace is independent of the current
+        # Lua Scripts installation, and its sound merge is four exact filenames.
+        return dict(policy, replaceTrees=["SCRIPTS/RF"], mergeTrees=[],
+                    entryFiles=["SCRIPTS/TOOLS/rf.lua", "SCRIPTS/FUNCTIONS/rfbkgd.lua",
+                                "SCRIPTS/FUNCTIONS/rfpids.lua"],
+                    protectedPaths=["SCRIPTS/RF/settings.lua"],
+                    requiredFiles=["SCRIPTS/TOOLS/rf.lua", "SCRIPTS/RF/ui.lua"],
+                    mergeFiles=["SOUNDS/en/d.wav", "SOUNDS/en/dsetpt.wav", "SOUNDS/en/i.wav", "SOUNDS/en/p.wav"])
+    if metadata["layout"] == "rf2-legacy":
+        return dict(policy, requiredFiles=["SCRIPTS/TOOLS/rf2.lua", "SCRIPTS/RF2/ui.lua"])
+    return policy
+
+def release_metadata(row):
+    if not isinstance(row, dict):
+        raise ValueError("Invalid release metadata.")
+    package = row.get("packageId")
+    if (package not in POLICY_KEYS or
+            not all(isinstance(row.get(k), str) for k in
+                    ("tag", "version", "language", "channel", "asset", "file", "sha256")) or
+            not re.fullmatch(r"[0-9][0-9A-Za-z.-]{0,80}", row["version"]) or
+            not LANGUAGE.fullmatch(row["language"]) or row["channel"] not in CHANNELS or
+            not integer(row.get("size"), 1, MAX_ARCHIVE) or not HASH.fullmatch(row["sha256"])):
+        raise ValueError("Invalid release metadata.")
+    asset = valid_path(row["asset"])
+    if "/" in asset or not asset.lower().endswith(".zip"):
+        raise ValueError("Invalid ZIP asset name.")
+    if row["channel"] == "local":
+        if row["tag"] != "local" or row["file"] != "":
+            raise ValueError("Invalid local ZIP metadata.")
+    elif (match_asset(package, row["tag"], asset) != (row["version"], row["language"]) or
+          channel(row["tag"]) != row["channel"] or row["file"] != f"packages/{package}/{asset}"):
+        raise ValueError("Invalid catalogue asset mapping.")
+    if "githubAssetId" in row and not integer(row["githubAssetId"], 1, 2**53 - 1):
+        raise ValueError("Invalid GitHub asset ID.")
+    if "sourceBuild" in row:
+        source = validate_source_build(package, row["sourceBuild"])
+        if (row["channel"] != "local" or row["version"] != source["version"]
+                or row["language"] != source["language"] or "githubAssetId" in row):
+            raise ValueError("Invalid development release metadata.")
+    return row
+
+
+class Catalogue:
+    def __init__(self, path, hosted_url=None):
+        self.directory = Path(path).parent
+        self.hosted_url = hosted_url
+        source = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.policies = {policy["id"]: policy for policy in source["packages"]}
+        if tuple(self.policies) != POLICY_KEYS:
+            raise ValueError("Bundled catalogue is missing reviewed package policies.")
+        self.cached = [release_metadata(row) for row in source["releases"]]
+        self.releases = self.cached
+        self.source = "Bundled packages" if (self.directory / "packages").is_dir() else "Offline catalogue"
+        self.urls = {}
+
+    def refresh(self):
+        try:
+            return self.refresh_github()
+        except Exception:
+            if not self.hosted_url:
+                raise
+            return self.refresh_hosted()
+
+    def refresh_github(self):
+        releases, urls = [], {}
+        for package, policy in self.policies.items():
+            address = f"https://api.github.com/repos/{policy['repository']}/releases?per_page=50"
+            records = json.loads(fetch(address, 8 * 1024 * 1024))
+            if not isinstance(records, list):
+                raise ValueError("Unexpected GitHub release listing.")
+            counts = dict.fromkeys(CHANNELS[:3], 0)
+            seen = set()
+            previous = len(releases)
+            for record in sorted(records, key=lambda row: row.get("published_at") or "", reverse=True):
+                tag = record.get("tag_name")
+                track = channel(tag) if isinstance(tag, str) else None
+                if record.get("draft") or not track or tag in seen or counts[track] >= (2 if track == "release" else 1):
+                    continue
+                found = []
+                for asset in record.get("assets", []):
+                    name = asset.get("name", "")
+                    identity = match_asset(package, tag, name)
+                    digest = asset.get("digest")
+                    if not identity or not isinstance(digest, str) or not digest.startswith("sha256:"):
+                        continue
+                    row = release_metadata(dict(packageId=package, tag=tag, version=identity[0],
+                        language=identity[1], channel=track, asset=name,
+                        file=f"packages/{package}/{name}", size=asset.get("size"), sha256=digest[7:],
+                        githubAssetId=asset.get("id"), published=record.get("published_at") or record.get("created_at")))
+                    url = asset.get("browser_download_url", "")
+                    parsed = urlsplit(url)
+                    expected = f"/{policy['repository']}/releases/download/{tag}/{name}"
+                    if parsed.scheme != "https" or parsed.netloc != "github.com" or parsed.query or parsed.fragment or unquote(parsed.path) != expected:
+                        raise ValueError("Unexpected official asset URL.")
+                    urls[row["file"]] = url
+                    found.append(row)
+                if found:
+                    seen.add(tag)
+                    counts[track] += 1
+                    releases.extend(found)
+            if len(releases) == previous:
+                raise ValueError(f"No verified GitHub assets for {package}.")
+        self.releases, self.urls = releases, urls
+        self.source = "GitHub releases"
+        return releases
+
+    def refresh_hosted(self):
+        parsed = urlsplit(self.hosted_url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+                or parsed.query or parsed.fragment):
+            raise ValueError("Hosted catalogue must be an HTTPS directory.")
+        base = self.hosted_url.rstrip("/") + "/"
+        source = json.loads(fetch(urljoin(base, "catalog.json"), 8 * 1024 * 1024))
+        policies = {policy["id"]: policy for policy in source["packages"]}
+        if source.get("format") != 1 or policies != self.policies:
+            raise ValueError("Hosted catalogue ownership differs from the reviewed policy.")
+        releases = [release_metadata(row) for row in source["releases"]]
+        files = {row["file"] for row in releases}
+        if len(releases) > 300 or len(files) != len(releases) or "" in files:
+            raise ValueError("Invalid hosted catalogue.")
+        self.releases = releases
+        self.urls = {row["file"]: urljoin(base, row["file"]) for row in releases}
+        self.source = "Hosted catalogue"
+        return releases
+
+    def downloadable(self, release):
+        if release not in self.releases:
+            return False
+        return release["file"] in self.urls or (
+            self.source == "Bundled packages" and (self.directory / release["file"]).is_file())
+
+    def download(self, release):
+        release_metadata(release)
+        if not self.downloadable(release):
+            raise ValueError("Refresh GitHub releases or choose the original local ZIP.")
+        if release["file"] in self.urls:
+            data = fetch(self.urls[release["file"]], release["size"], timeout=120)
+        else:
+            with (self.directory / release["file"]).open("rb") as handle:
+                data = handle.read(release["size"] + 1)
+        assert_archive(release, data)
+        if self.source == "Hosted catalogue" and "githubAssetId" in release:
+            policy = self.policies[release["packageId"]]
+            address = f"https://api.github.com/repos/{policy['repository']}/releases/assets/{release['githubAssetId']}"
+            try:
+                official = json.loads(fetch(address, 1024 * 1024))
+            except (OSError, ValueError):
+                official = None
+            if official is not None and (official.get("name") != release["asset"] or
+                    official.get("size") != release["size"] or
+                    (official.get("digest") and official["digest"] != "sha256:" + release["sha256"])):
+                raise ValueError("GitHub release metadata differs from the hosted catalogue.")
+        return data
+
+
+def fetch(url, limit, timeout=20):
+    request = Request(url, headers={"User-Agent": "Rotorflight-Updater", "Accept": "application/vnd.github+json"})
+    with urlopen(request, timeout=timeout) as response:
+        if urlsplit(response.geturl()).scheme != "https":
+            raise ValueError("Download redirected outside HTTPS.")
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Download exceeds its allowed size.")
+    return data
+
+
+def assert_archive(release, data):
+    if len(data) != release["size"] or sha(data) != release["sha256"]:
+        raise ValueError("Archive size or SHA-256 does not match the selected release.")
+
+
+def local_release(package, filename, data):
+    return release_metadata(dict(packageId=package, tag="local", version="0", language="all",
+        channel="local", asset=Path(filename).name, file="", size=len(data), sha256=sha(data)))
+
+
+def prepare(policy, release, data):
+    release_metadata(release)
+    assert_archive(release, data)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if not 0 < len(entries) <= MAX_FILES or sum(e.file_size for e in entries) > MAX_EXPANDED:
+            raise ValueError("Unsupported ZIP size.")
+        files = []
+        directories = []
+        for item in entries:
+            name = item.orig_filename
+            mode = (item.external_attr >> 16) & 0o170000
+            if (item.flag_bits & 0x41 or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or mode not in (0, stat.S_IFDIR, stat.S_IFREG)):
+                raise ValueError(f"Unsupported ZIP entry: {name}")
+            if item.is_dir():
+                directories.append(valid_path(name[:-1]))
+                if item.file_size:
+                    raise ValueError("ZIP directory contains data.")
+            else:
+                files.append((valid_path(name), item))
+        unique_paths([name for name, _ in files])
+        if {p.lower() for p in directories} & {p.lower() for p, _ in files}:
+            raise ValueError("ZIP file/directory collision.")
+        prefix = ""
+        if policy["id"] == "ethos-suite":
+            names = {name.lower() for name, _ in files}
+            roots = [root for root in ("", "rfsuite/", "scripts/rfsuite/") if root + "main.lua" in names]
+            if len(roots) != 1:
+                raise ValueError("Ethos ZIP must contain a single recognised package root.")
+            prefix = roots[0]
+            for name, item in files:
+                if not name.lower().startswith(prefix):
+                    raise ValueError("Files outside the Ethos package root.")
+                if name.lower() == prefix + "ethos_lua_manifest.json":
+                    manifest = json.loads(archive.read(item))
+                    if (manifest.get("manifestVersion") != 1 or manifest.get("key") != "org.rotorflight.ethos-suite"
+                            or manifest.get("folder") != "rfsuite" or manifest.get("files") != ["**"]):
+                        raise ValueError("Unsupported Ethos package manifest.")
+        selected, protected_count = [], 0
+        for name, item in files:
+            path = "scripts/rfsuite/" + name[len(prefix):] if policy["id"] == "ethos-suite" else name
+            if protected(policy, path):
+                protected_count += 1
+            else:
+                selected.append((path, item))
+        validate_package_paths(policy, [path for path, _ in selected])
+        records, contents = [], {}
+        for path, item in selected:
+            contents[path] = archive.read(item)
+            records.append(dict(path=path, size=len(contents[path]), sha256=sha(contents[path])))
+        return records, contents, protected_count
+
+
+class CardStore:
+    """Resolve each component within one selected volume; never follow links."""
+    def __init__(self, root):
+        self.root = Path(root).resolve(strict=True)
+        self.identity = self.root.lstat()
+        if not stat.S_ISDIR(self.identity.st_mode):
+            raise ValueError("Choose a directory.")
+
+    def check_root(self):
+        current = self.root.lstat()
+        if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (self.identity.st_dev, self.identity.st_ino):
+            raise ValueError("The selected card has changed. Select it again.")
+
+    def check_entry(self, path):
+        info = path.lstat()
+        if (info.st_dev != self.identity.st_dev or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                or getattr(info, "st_file_attributes", 0) & 0x400):
+            raise ValueError(f"Unsupported link or mount on card: {path.name}")
+        return info
+
+    def resolve(self, relative, create_parent=False):
+        valid_path(relative, True)
+        self.check_root()
+        current = self.root
+        parts = relative.split("/") if relative else []
+        for index, name in enumerate(parts):
+            if not current.is_dir():
+                raise ValueError(f"A file blocks a directory: {relative}")
+            exact = current / name
+            try:
+                self.check_entry(exact)
+            except FileNotFoundError:
+                matches = [p for p in current.iterdir() if p.name.lower() == name.lower()]
+                if len(matches) > 1:
+                    raise ValueError(f"Ambiguous casing: {name}")
+                if matches:
+                    exact = matches[0]
+                    self.check_entry(exact)
+                elif create_parent and index < len(parts) - 1:
+                    exact.mkdir()
+                    self.check_entry(exact)
+                else:
+                    return None if index < len(parts) - 1 or not create_parent else exact
+            current = exact
+        return current
+
+    def kind(self, path):
+        resolved = self.resolve(path)
+        if resolved is None:
+            return None
+        return "directory" if stat.S_ISDIR(self.check_entry(resolved).st_mode) else "file"
+
+    def list(self, path):
+        resolved = self.resolve(path)
+        if resolved is None:
+            return []
+        names = {}
+        for item in resolved.iterdir():
+            valid_path(item.name)
+            if item.name.lower() in names:
+                raise ValueError(f"Ambiguous casing: {item.name}")
+            names[item.name.lower()] = (item.name, "directory" if stat.S_ISDIR(self.check_entry(item).st_mode) else "file")
+        return list(names.values())
+
+    def read(self, path):
+        resolved = self.resolve(path)
+        if resolved is None:
+            return None
+        info = self.check_entry(resolved)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_EXPANDED:
+            raise ValueError(f"Unsupported file read: {path}")
+        with resolved.open("rb") as handle:
+            result = handle.read(info.st_size + 1)
+        if len(result) != info.st_size:
+            raise ValueError(f"File changed during read: {path}")
+        return result
+
+    def write(self, path, data):
+        if len(data) > MAX_EXPANDED:
+            raise ValueError("Unsupported file size.")
+        destination = self.resolve(path, True)
+        if destination.exists() and not stat.S_ISREG(self.check_entry(destination).st_mode):
+            raise ValueError(f"A directory blocks a file: {path}")
+        scratch = self.resolve(f"{WORKSPACE}/native-writes/temporary", True).parent
+        with tempfile.NamedTemporaryFile(dir=scratch, delete=False) as handle:
+            temporary = Path(handle.name)
+            try:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            except BaseException:
+                handle.close()
+                temporary.unlink(missing_ok=True)
+                raise
+        try:
+            self.check_root()
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def remove(self, path, recursive=False):
+        resolved = self.resolve(path)
+        if resolved is None:
+            return
+        if recursive and path.lower() not in ("rfupdate/staging", "rfupdate/native-writes"):
+            raise ValueError("Refusing recursive removal outside updater staging.")
+        if self.kind(path) == "directory":
+            if recursive:
+                self.clear_tree(path)
+            resolved.rmdir()
+        else:
+            resolved.unlink()
+
+    def clear_tree(self, path):
+        for name, kind in self.list(path):
+            child = path + "/" + name
+            if kind == "directory":
+                self.clear_tree(child)
+            self.remove(child)
+
+
+def read_text(store, path):
+    data = store.read(path)
+    return None if data is None else data.decode("utf-8", errors="replace")
+
+
+def recognise(store):
+    radio = read_text(store, "RADIO/radio.yml")
+    hints = sum(store.kind(name) == "directory" for name in
+                ("IMAGES", "LOGS", "MODELS", "RADIO", "SCREENSHOTS", "SOUNDS", "TEMPLATES", "THEMES", "WIDGETS"))
+    scripts = store.kind("SCRIPTS") == "directory"
+    marker = any(store.kind(name) == "file" for name in ("radio.bin", "radio.cpuid", "sdcard.cpuid", "flash.cpuid"))
+    ethos = marker and (scripts or (store.kind("radio.bin") == "file" and
+                                    any(store.kind(name) == "directory" for name in ("models", "bitmaps"))))
+    system = "EdgeTX" if radio is not None else "Ethos" if ethos else "EdgeTX" if scripts and hints >= 3 else "unknown"
+
+    def value(text, pattern):
+        match = re.search(pattern, text or "", re.M)
+        return match[1] if match else None
+
+    packages = {}
+    if system == "EdgeTX":
+        entry = read_text(store, "SCRIPTS/TOOLS/rfsuite.lua") or ""
+        candidates = []
+        for layout in ("SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite"):
+            info = read_text(store, layout + "/lib/version.lua")
+            if info is not None:
+                parts = [value(info, rf"M\.{k}\s*=\s*(\d+)") for k in ("MAJOR", "MINOR", "PATCH")]
+                candidates.append((layout, ".".join(parts) if all(parts) else "unknown",
+                                   value(read_text(store, layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
+        if candidates:
+            selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
+            packages["edgetx-suite"] = selected[1:]
+        scripts_text = read_text(store, "SCRIPTS/RF2/rf2.lua")
+        legacy_text = read_text(store, "SCRIPTS/RF2/ui.lua")
+        if scripts_text is not None or legacy_text is not None:
+            version = value(scripts_text, r'luaVersion\s*=\s*"([^"]+)"') or value(legacy_text, r'LUA_VERSION\s*=\s*"([^"]+)"')
+            packages["lua-scripts"] = (version or "unknown", "all")
+        elif store.kind("SCRIPTS/TOOLS/rf.lua") == "file":
+            packages["lua-scripts"] = ("RF 1.x", "all")
+    if system == "Ethos":
+        main = read_text(store, "scripts/rfsuite/main.lua")
+        if main is not None:
+            parts = [value(main, rf"\b{k}\s*=\s*(\d+)") for k in ("major", "minor", "revision")]
+            suffix = value(main, r'\bsuffix\s*=\s*"([^"]*)"') or ""
+            languages = [name for name, kind in store.list("scripts/rfsuite/audio")
+                         if kind == "directory" and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", name)]
+            packages["ethos-suite"] = ((".".join(parts) + ("-" + suffix.lstrip("-") if suffix else "")) if all(parts) else (value(main, r'config\.Version\s*=\s*"([^"]+)"') or "unknown"),
+                                       languages[0] if len(languages) == 1 else None)
+    # Development provenance is written inside the package's owned directory.
+    # Only recognised build records may override the displayed installed label.
+    roots = {
+        "edgetx-suite": [selected[0]] if system == "EdgeTX" and candidates else [],
+        "lua-scripts": ["SCRIPTS/RF2", "SCRIPTS/RF"] if system == "EdgeTX" else [],
+        "ethos-suite": ["scripts/rfsuite"] if system == "Ethos" else [],
+    }
+    for package, directories in roots.items():
+        labels = []
+        for directory in directories:
+            record = read_text(store, directory + "/rotorflight-build.json")
+            if not record:
+                continue
+            try:
+                meta = validate_source_build(package, json.loads(record))
+            except (ValueError, TypeError):
+                continue
+            labels.append(meta)
+        if labels:
+            packages[package] = (" / ".join(meta["version"] for meta in labels), labels[0]["language"])
+    return dict(system=system, board=value(radio, r'^board:\s*["\x27]?([\w-]+)'),
+                firmware=value(radio, r'^semver:\s*["\x27]?([\w.-]+)'), packages=packages)
+
+
+class Installer:
+    def __init__(self, policies, store, progress=lambda *_: None):
+        self.policies, self.store, self.progress = policies, store, progress
+
+    def validate_tx(self, tx):
+        if (not isinstance(tx, dict) or tx.get("format") != 1 or tx.get("phase") not in PHASES or
+                not integer(tx.get("protectedCount"), 0, MAX_FILES) or not isinstance(tx.get("files"), list) or
+                not 0 < len(tx["files"]) <= MAX_FILES):
+            raise ValueError("Unrecognised updater state.")
+        release = release_metadata(tx.get("release"))
+        total = 0
+        for record in tx["files"]:
+            if (not isinstance(record, dict) or not isinstance(record.get("path"), str) or
+                    not integer(record.get("size"), 0, MAX_EXPANDED) or
+                    not isinstance(record.get("sha256"), str) or not HASH.fullmatch(record["sha256"])):
+                raise ValueError("Invalid updater file record.")
+            total += record["size"]
+        if total > MAX_EXPANDED:
+            raise ValueError("Unsupported updater state size.")
+        validate_package_paths(policy_for_release(self.policies, release), [record["path"] for record in tx["files"]])
+        return tx
+
+    def pending(self):
+        if self.store.kind(WORKSPACE) is None:
+            return None
+        if self.store.kind(WORKSPACE) != "directory":
+            raise ValueError("The card already contains a file named RFUPDATE.")
+        state = self.store.read(STATE)
+        if state is None:
+            if not self.store.list(WORKSPACE):
+                return None
+            raise ValueError("Unrecognised RFUPDATE folder. Leave it intact.")
+        if len(state) > MAX_STATE:
+            raise ValueError("Updater state exceeds its size limit.")
+        return self.validate_tx(json.loads(state))
+
+    def save(self, tx, phase):
+        next_state = dict(tx, phase=phase)
+        self.validate_tx(next_state)
+        data = json.dumps(next_state, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        if len(data) > MAX_STATE:
+            raise ValueError("Updater state exceeds its size limit.")
+        self.store.write(STATE, data)
+        if self.store.read(STATE) != data:
+            raise ValueError("Updater state verification failed.")
+        tx["phase"] = phase
+
+    def policy(self, release):
+        policy = policy_for_release(self.policies, release)
+        if recognise(self.store)["system"] != policy["system"]:
+            raise ValueError(f"Select the root of a {policy['system']} radio card.")
+        return policy
+
+    def matches(self, path, record):
+        data = self.store.read(path)
+        return data is not None and len(data) == record["size"] and sha(data) == record["sha256"]
+
+    def verify(self, path, record):
+        if not self.matches(path, record):
+            raise ValueError(f"File verification failed: {path}")
+
+    def write(self, path, data, record):
+        self.store.write(path, data)
+        self.verify(path, record)
+
+    def group(self, records, phase, action):
+        self.progress(phase, 0, len(records), "")
+        for i, record in enumerate(records, 1):
+            action(record)
+            self.progress(phase, i, len(records), record["path"])
+
+    def stage(self, tx, records, contents):
+        if {rec["path"]: rec for rec in records} != {rec["path"]: rec for rec in tx["files"]}:
+            raise ValueError("Choose exactly the original package ZIP to resume staging.")
+
+        def stage_file(record):
+            path = f"{STAGING}/{record['path']}"
+            if not self.matches(path, record):
+                self.write(path, contents[record["path"]], record)
+
+        self.group(records, "Staging package", stage_file)
+        self.group(records, "Verifying staging", lambda record: self.verify(f"{STAGING}/{record['path']}", record))
+        if tx["phase"] == "staging":
+            self.save(tx, "ready")
+
+    def files_in(self, path):
+        if self.store.kind(path) is None:
+            return []
+        if self.store.kind(path) != "directory":
+            raise ValueError(f"Expected a directory: {path}")
+        files = []
+        for name, kind in self.store.list(path):
+            child = path + "/" + name
+            files.extend(self.files_in(child) if kind == "directory" else [child])
+        return files
+
+    def prune_empty(self, path, policy):
+        if protected(policy, path) or self.store.kind(path) != "directory":
+            return
+        for name, kind in self.store.list(path):
+            if kind == "directory":
+                self.prune_empty(path + "/" + name, policy)
+        if not self.store.list(path):
+            self.store.remove(path)
+
+    def cleanup(self):
+        for path in (STAGING, f"{WORKSPACE}/native-writes"):
+            self.store.remove(path, True)
+        self.store.remove(RESERVE)
+        if any(name.lower() not in ("transaction.json", "transaction.json.crswap") for name, _ in self.store.list(WORKSPACE)):
+            raise ValueError("Unexpected files remain in RFUPDATE; inspect them before clearing.")
+        self.store.remove(STATE + ".crswap")
+        self.store.remove(STATE)
+        if not self.store.list(WORKSPACE):
+            self.store.remove(WORKSPACE)
+
+    def finish(self, tx):
+        self.group(tx["files"], "Verifying installation", lambda record: self.verify(record["path"], record))
+        if tx["phase"] != "complete":
+            self.save(tx, "complete")
+        self.cleanup()
+        self.progress("Installation complete", 1, 1, "")
+
+    def apply(self, tx):
+        policy = self.policy(tx["release"])
+        if tx["phase"] == "complete":
+            self.finish(tx)
+            return
+        if tx["phase"] not in ("ready", "applying"):
+            raise ValueError("The package has not been fully staged.")
+        self.group(tx["files"], "Verifying staging", lambda record: self.verify(f"{STAGING}/{record['path']}", record))
+        entries = [entry + suffix for entry in policy["entryFiles"] for suffix in ("", "c", ".crswap", "c.crswap")]
+        for path in entries:
+            if self.store.kind(path) == "directory":
+                raise ValueError(f"A directory blocks an entry file: {path}")
+        wanted = {record["path"].lower() for record in tx["files"]}
+        stale = [path for tree in policy["replaceTrees"] for path in self.files_in(tree)
+                 if not protected(policy, path) and path.lower() not in wanted]
+        if tx["phase"] == "ready":
+            total = sum(record["size"] for record in tx["files"])
+            self.progress("Checking allocation", 0, total, "")
+            self.store.write(RESERVE, bytes(total))
+            if len(self.store.read(RESERVE)) != total:
+                raise ValueError("Allocation check failed.")
+            self.store.remove(RESERVE)
+            self.save(tx, "applying")
+        for path in entries:
+            self.store.remove(path)
+            if self.store.kind(path) is not None:
+                raise ValueError(f"Could not remove the previous entry: {path}")
+        for path in stale:
+            if not permitted(policy, path):
+                raise ValueError(f"Refusing to remove an unowned file: {path}")
+            self.store.remove(path)
+        for tree in policy["replaceTrees"]:
+            self.prune_empty(tree, policy)
+
+        def copy(record):
+            path = record["path"]
+            if not self.matches(path, record):
+                data = self.store.read(f"{STAGING}/{path}")
+                if data is None or sha(data) != record["sha256"] or len(data) != record["size"]:
+                    raise ValueError(f"Staging verification failed: {path}")
+                self.write(path, data, record)
+
+        for entries_only in (False, True):
+            records = [record for record in tx["files"] if entry_file(policy, record["path"]) == entries_only]
+            self.group(records, "Restoring entry files" if entries_only else "Installing code and resources", copy)
+        self.finish(tx)
+
+    def install(self, release, data):
+        policy = self.policy(release)
+        if self.pending():
+            raise ValueError("Finish or cancel the existing updater transaction first.")
+        records, contents, count = prepare(policy, release, data)
+        tx = dict(format=1, phase="staging", release=release, files=records, protectedCount=count)
+        self.save(tx, "staging")
+        self.stage(tx, records, contents)
+        self.apply(tx)
+
+    def resume(self, data=None):
+        tx = self.pending()
+        if not tx:
+            raise ValueError("There is no interrupted installation.")
+        policy = self.policy(tx["release"])
+        if tx["phase"] == "staging" and data is None:
+            raise ValueError("Provide the original ZIP to complete staging.")
+        if data is not None and tx["phase"] != "complete":
+            records, contents, _ = prepare(policy, tx["release"], data)
+            self.stage(tx, records, contents)
+        self.apply(tx)
+
+    def cancel(self):
+        tx = self.pending()
+        if not tx:
+            raise ValueError("There is no interrupted installation.")
+        self.policy(tx["release"])
+        if tx["phase"] not in ("staging", "ready"):
+            raise ValueError("The existing installation has been modified. Resume the update.")
+        self.cleanup()

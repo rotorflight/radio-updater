@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Rotorflight Updater</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app/main.js"></script>
+</head>
+<body>
+  <header class="topbar"><div class="topbar-inner"><div class="wordmark"><span class="mark" aria-hidden="true">RF</span><span>Rotorflight</span></div><span class="top-subtitle">Radio software updater</span><button id="refresh-catalog" class="quiet" type="button">Refresh catalogue</button></div></header>
+  <main>
+    <div class="intro"><h1>Update your radio</h1><p>Choose your radio card, select the software and install verified packages.</p></div>
+    <div id="notice" role="status" class="notice" hidden></div>
+    <div class="layout">
+      <section class="panel card-panel" aria-labelledby="radio-title">
+        <h2 id="radio-title">Radio card</h2>
+        <div class="card-state"><span class="state-dot" id="card-dot" aria-hidden="true"></span><strong id="card-name">No card selected</strong></div>
+        <p id="card-hint">Connect your radio in USB storage mode or insert its SD card. Select the root folder when prompted.</p>
+        <dl id="card-details" hidden></dl>
+        <button class="primary" id="choose-card" type="button">Choose radio card</button>
+        <button id="switch-ethos" class="secondary" type="button" hidden>Switch Ethos to storage mode</button>
+        <p id="compatibility" class="muted"></p>
+        <div id="recovery" class="recovery" hidden>
+          <h3>Interrupted installation</h3><p id="recovery-detail"></p>
+          <button id="resume" class="primary" type="button">Resume installation</button>
+          <label class="file-label" id="repair-label">Resume using original ZIP<input id="repair-file" type="file" accept=".zip,application/zip"></label>
+          <button id="cancel" class="secondary" type="button">Cancel preparation</button>
+        </div>
+      </section>
+      <section class="panel packages-panel" aria-labelledby="packages-title">
+        <div class="section-head"><h2 id="packages-title">Software packages</h2><span id="catalog-state" class="muted">Loading catalogue...</span></div>
+        <div id="packages"></div>
+        <div class="actions"><button id="install-selected" type="button" class="primary" disabled>Install selected packages</button></div>
+        <details id="local-panel"><summary>Install from a verified local ZIP</summary>
+          <p>Use an original release ZIP and its expected SHA-256 checksum.</p>
+          <form id="local-form">
+            <label>Package<select id="local-package" required></select></label>
+            <div class="fields"><label>Version<input id="local-version" required placeholder="2.3.0"></label><label>Language<input id="local-language" required placeholder="en"></label></div>
+            <label>Expected SHA-256<input id="local-sha" required spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters"></label>
+            <label>ZIP file<input id="local-file" required type="file" accept=".zip,application/zip"></label>
+            <button type="submit" class="primary" id="install-local">Install local ZIP</button>
+          </form>
+        </details>
+      </section>
+    </div>
+    <section class="panel progress-panel" aria-labelledby="progress-title">
+      <h2 id="progress-title">Installation status</h2><p id="progress-label" role="status" aria-live="polite">Ready.</p>
+      <progress id="progress" value="0" max="1" hidden></progress><p id="progress-file" class="muted current-file"></p>
+      <div id="result" class="result" role="status" aria-live="polite" hidden></div>
+      <details id="activity-log" open><summary>Activity log</summary>
+        <pre id="activity-text" aria-label="Updater activity"></pre>
+        <button id="save-log" class="secondary" type="button" disabled>Save log</button>
+      </details>
+    </section>
+    <details class="help"><summary>Manual ZIP installation</summary><p>Use Download ZIP to verify and save a published package. For EdgeTX, back up your card and extract the software to its root, making sure the package's user/settings folders are preserved. For Ethos, use the Ethos Suite local-package installer or extract the app into scripts/rfsuite. Eject the card through the operating system when finished.</p></details>
+  </main>
+  <footer>Rotorflight Updater &middot; Card access requires your permission.</footer>
+</body>
+</html>
