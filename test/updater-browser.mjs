@@ -46,7 +46,7 @@ async function newContext(support = true) {
   await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("Loading"));
   assert.notEqual(await page.locator("#catalog-state").textContent(), "Catalogue unavailable");
   check(errors.length === 0, "page loaded without JavaScript errors");
-  check(/^\d+\.\d+\.\d+(-rc\.\d+|\+[0-9a-f]{7})?$/.test(await page.locator("#updater-version").textContent()), "page shows the updater version");
+  check(/^\d+\.\d+\.\d+(-rc\.\d+|\+([0-9a-f]{7}|unknown))?$/.test(await page.locator("#updater-version").textContent()), "page shows the updater version");
   return { context, page, errors };
 }
 

@@ -333,7 +333,12 @@ class Catalogue:
 
 
 def fetch(url, limit, timeout=20):
-    request = Request(url, headers={"User-Agent": "Rotorflight-Updater", "Accept": "application/vnd.github+json"})
+    headers = {"User-Agent": "Rotorflight-Updater", "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and urlsplit(url).hostname == "api.github.com":
+        # Only set by the CI, whose shared runners hit the anonymous rate limit.
+        headers["Authorization"] = "Bearer " + token
+    request = Request(url, headers=headers)
     with urlopen(request, timeout=timeout) as response:
         if urlsplit(response.geturl()).scheme != "https":
             raise ValueError("Download redirected outside HTTPS.")

@@ -23,6 +23,10 @@ def main():
     if not version_file.is_file():
         raise SystemExit("Run npm run build before packaging.")
     label = json.loads(version_file.read_text(encoding="utf-8"))["label"]
+    current = subprocess.run(["node", str(root / "tools" / "version.mjs")], cwd=root, check=True,
+                             capture_output=True, text=True).stdout.strip()
+    if label != current:
+        raise SystemExit(f"dist/version.json says {label}, the source is {current}; run npm run build again.")
     platform_name = {"Windows": "win32", "Darwin": "darwin", "Linux": "linux"}[platform.system()]
     machine = platform.machine().lower()
     arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64",
@@ -65,8 +69,22 @@ def main():
         if bundle.testzip() is not None:
             raise RuntimeError("Distribution archive failed CRC verification.")
     if options.self_test:
+        # Start the app the way a pilot gets it: from the unpacked archive, with the
+        # system's own unzip tool, so lost links or permissions show up here.
+        unpacked = output / "unpacked"
+        unpacked.mkdir()
+        if platform_name == "darwin":
+            subprocess.run(["ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
+            started = unpacked / (name + ".app") / "Contents" / "MacOS" / name
+        elif platform_name == "linux":
+            subprocess.run(["unzip", "-q", str(archive), "-d", str(unpacked)], check=True)
+            started = unpacked / name
+        else:
+            with zipfile.ZipFile(archive) as bundle:
+                bundle.extractall(unpacked)
+            started = unpacked / executable.name
         result = output / "self-test.json"
-        run = subprocess.run([str(executable), "--self-test", str(result)], cwd=output, timeout=300)
+        run = subprocess.run([str(started), "--self-test", str(result)], cwd=output, timeout=300)
         detail = result.read_text(encoding="utf-8") if result.is_file() else "no result written"
         if run.returncode != 0:
             raise SystemExit(f"Packaged self-test failed: {detail}")

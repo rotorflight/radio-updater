@@ -21,12 +21,13 @@ test("a release tag must name the package version", () => {
 test("the label is the version on a release and version+commit otherwise", () => {
   assert.equal(versionInfo("release/" + version).label, version);
   assert.equal(versionInfo("release/" + version + "-rc.3").label, version + "-rc.3");
-  assert.match(versionInfo().label, new RegExp("^" + version.replaceAll(".", "\\.") + "(\\+[0-9a-f]{7})?$"));
+  assert.match(versionInfo().label, new RegExp("^" + version.replaceAll(".", "\\.") + "\\+([0-9a-f]{7}|unknown)$"));
 });
 
 test("the built page and the desktop app carry the label", async () => {
   const built = JSON.parse(await readFile(new URL("../dist/version.json", import.meta.url), "utf8"));
   assert.equal(built.version, version);
+  assert.equal(built.label, versionInfo().label, "dist/version.json is from this commit; run npm run build");
   const page = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
   assert.ok(page.includes(">" + built.label + "<"));
   assert.ok(!page.includes("__UPDATER_VERSION__"));

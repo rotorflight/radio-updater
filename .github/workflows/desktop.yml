@@ -48,11 +48,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - run: python -m pip install -r standalone/requirements-build.txt
       - run: $DISPLAY_WRAP npm run test:desktop
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # The bundle carries the metadata of every release, not only the English test set.
       - run: npm run catalog:metadata
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - run: $DISPLAY_WRAP npm run package:desktop -- --self-test
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v7
         with:
           name: updater-${{ matrix.target }}

@@ -33,7 +33,7 @@ Open http://localhost:8125/ in a Chromium-based browser. On this computer, `http
 The desktop app uses Python 3.14, Tkinter and the standard library. Each portable build bundles its Python interpreter and GUI toolkit through PyInstaller:
 
 - **Windows** (x64): unzip and run `rotorflight-updater.exe`.
-- **macOS** (Apple silicon and Intel builds): unzip and open `rotorflight-updater.app`. The app is not signed yet, so macOS refuses it the first time; allow it under System Settings > Privacy & Security > Open Anyway.
+- **macOS** (Apple silicon and Intel builds): unzip and open `rotorflight-updater.app`. The app is not signed with a Developer ID or notarized yet, so macOS refuses it the first time; allow it under System Settings > Privacy & Security > Open Anyway.
 - **Linux** (x64, built on Ubuntu 22.04, so it needs glibc 2.35 or newer): unzip and run `./rotorflight-updater`.
 
 The app's title bar shows its version, as the web page's footer does.

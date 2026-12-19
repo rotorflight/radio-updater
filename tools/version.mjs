@@ -52,13 +52,18 @@ export function versionInfo(tag = "") {
   const sha = commit();
   const match = TAG.exec(tag);
   const release = Boolean(match && match[1] === version);
-  const label = release ? version + (match[2] ?? "") : sha ? `${version}+${sha}` : version;
+  // A build that is not a release always carries a suffix, so it never passes for one.
+  const label = release ? version + (match[2] ?? "") : `${version}+${sha || "unknown"}`;
   return { version, commit: sha, release, label };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--tag");
+  if (at >= 0 && !args[at + 1]) {
+    console.error("version check: --tag needs a value");
+    process.exit(2);
+  }
   const tag = releaseTag(at >= 0 ? args[at + 1] : "");
   if (args.includes("--check")) {
     const found = problems(tag);
