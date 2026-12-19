@@ -11,7 +11,7 @@ It comes in two forms that share one package layout and one install sequence:
 - a **web page** that installs a release straight onto the card, with nothing to install on the computer. Writing to the card needs a Chromium-based browser (Chrome, Edge, Opera and the like), as EdgeTX Buddy and the Rotorflight Configurator's web version do; in Firefox and Safari the page checks a release and downloads the verified ZIP to unpack by hand;
 - a **portable desktop app** (Python, a single folder to unzip) for computers or radios where the browser cannot reach the card.
 
-Both are built to take releases only from the three official repositories, to check each download against its published SHA-256 before anything is written to the card, and to leave the pilot's own data on the card (models, preferences, logs) in place.
+Both take releases only from the three official repositories and check each download's SHA-256 before anything is written to the card: against the digest GitHub publishes for the file where there is one, otherwise against the digest the catalogue recorded when it fetched and checked the file. A local ZIP is installed only with its expected SHA-256 entered by the pilot. Folders a package owns are replaced as a whole, so keep your own files in the user folders the packages keep for them; models, preferences and logs are left in place.
 
 How to contribute, how versions are numbered and how a release is cut: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -26,7 +26,7 @@ npm run catalog:sync
 npm run serve:updater
 ```
 
-Open http://localhost:8125/ in a Chromium-based browser. On a remote host, use HTTPS so the browser allows access to the card. `npm run catalog:sync -- --locale=en` limits the catalogue to English and language-independent files.
+Open http://localhost:8125/ in a Chromium-based browser. On this computer, `http://localhost` counts as a secure page, so the browser allows access to the card without HTTPS. To test from another device, the page must be served over HTTPS; the local server does not do that yet. `npm run catalog:sync -- --locale=en` limits the catalogue to English and language-independent files.
 
 ## Desktop app
 
@@ -35,6 +35,7 @@ The desktop app uses Python 3.14, Tkinter and the standard library. The portable
 The catalogue is generated with Node.js; PyInstaller is installed in a separate Python environment:
 
 ```
+npm ci
 npm run build
 npm run catalog:metadata
 python -m venv .venv

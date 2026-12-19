@@ -19,6 +19,7 @@ WORKSPACE = "RFUPDATE"
 STATE = f"{WORKSPACE}/transaction.json"
 STAGING = f"{WORKSPACE}/staging"
 RESERVE = f"{WORKSPACE}/reserve.bin"
+SCRATCH = f"{WORKSPACE}/native-writes"
 CHANNELS = ("release", "candidate", "snapshot", "local")
 PHASES = ("staging", "ready", "applying", "complete")
 TAG = re.compile(r"(release|snapshot)/([0-9][0-9A-Za-z.-]{0,80})")
@@ -347,6 +348,15 @@ def assert_archive(release, data):
         raise ValueError("Archive size or SHA-256 does not match the selected release.")
 
 
+def verify_expected_sha256(data, expected):
+    """A local ZIP needs a digest from outside the file itself."""
+    expected = expected.strip().lower() if isinstance(expected, str) else ""
+    if not HASH.fullmatch(expected):
+        raise ValueError("Enter the expected 64-character SHA-256 of the local ZIP.")
+    if sha(data) != expected:
+        raise ValueError("The local ZIP does not match the expected SHA-256.")
+
+
 def local_release(package, filename, data):
     return release_metadata(dict(packageId=package, tag="local", version="0", language="all",
         channel="local", asset=Path(filename).name, file="", size=len(data), sha256=sha(data)))
@@ -489,7 +499,7 @@ class CardStore:
         destination = self.resolve(path, True)
         if destination.exists() and not stat.S_ISREG(self.check_entry(destination).st_mode):
             raise ValueError(f"A directory blocks a file: {path}")
-        scratch = self.resolve(f"{WORKSPACE}/native-writes/temporary", True).parent
+        scratch = self.resolve(f"{SCRATCH}/temporary", True).parent
         with tempfile.NamedTemporaryFile(dir=scratch, delete=False) as handle:
             temporary = Path(handle.name)
             try:
@@ -628,7 +638,13 @@ class Installer:
             raise ValueError("The card already contains a file named RFUPDATE.")
         state = self.store.read(STATE)
         if state is None:
-            if not self.store.list(WORKSPACE):
+            entries = self.store.list(WORKSPACE)
+            if not entries:
+                return None
+            # Interrupted while the first journal was written: the scratch folder
+            # only ever holds temporary copies, and the next cleanup removes it.
+            if (entries == [("native-writes", "directory")]
+                    and all(kind == "file" for _, kind in self.store.list(SCRATCH))):
                 return None
             raise ValueError("Unrecognised RFUPDATE folder. Leave it intact.")
         if len(state) > MAX_STATE:
@@ -684,6 +700,33 @@ class Installer:
         if tx["phase"] == "staging":
             self.save(tx, "ready")
 
+    def check_destinations(self, tx, policy, stale):
+        """Refuse file/directory conflicts at any destination before the first change."""
+        removed = {path.lower() for path in stale}
+        checked = set()
+        for record in tx["files"]:
+            parts = record["path"].split("/")
+            clear = True
+            for i in range(1, len(parts)):
+                prefix = "/".join(parts[:i])
+                if prefix.lower() in checked:
+                    continue
+                kind = self.store.kind(prefix)
+                if kind == "file":
+                    if prefix.lower() in removed:
+                        clear = False
+                        break
+                    raise ValueError(f"A file blocks a directory: {prefix}")
+                checked.add(prefix.lower())
+                if kind is None:
+                    clear = False
+                    break
+            path = record["path"]
+            if clear and self.store.kind(path) == "directory" and not (
+                    any(within(path, tree) for tree in policy["replaceTrees"])
+                    and all(child.lower() in removed for child in self.files_in(path))):
+                raise ValueError(f"A directory blocks a file: {path}")
+
     def files_in(self, path):
         if self.store.kind(path) is None:
             return []
@@ -705,7 +748,7 @@ class Installer:
             self.store.remove(path)
 
     def cleanup(self):
-        for path in (STAGING, f"{WORKSPACE}/native-writes"):
+        for path in (STAGING, SCRATCH):
             self.store.remove(path, True)
         self.store.remove(RESERVE)
         if any(name.lower() not in ("transaction.json", "transaction.json.crswap") for name, _ in self.store.list(WORKSPACE)):
@@ -737,6 +780,7 @@ class Installer:
         wanted = {record["path"].lower() for record in tx["files"]}
         stale = [path for tree in policy["replaceTrees"] for path in self.files_in(tree)
                  if not protected(policy, path) and path.lower() not in wanted]
+        self.check_destinations(tx, policy, stale)
         if tx["phase"] == "ready":
             total = sum(record["size"] for record in tx["files"])
             self.progress("Checking allocation", 0, total, "")

@@ -1,7 +1,7 @@
 import type { CardStore, FileRecord, PackagePolicy, Phase, PreparedPackage, ProgressListener, Release, Transaction } from "./model.js";
 import { validateRelease } from "./catalog.js";
 import { decoder, encoder, isHash, sha256 } from "./hash.js";
-import { checkUniquePaths, key, validPath } from "./paths.js";
+import { checkUniquePaths, key, parent, validPath, within } from "./paths.js";
 import { isEntry, isAllowed, policyFor, protectedPath, validatePackagePaths } from "./policies.js";
 import { preparePackage } from "./prepare.js";
 import { recognise } from "./recognise.js";
@@ -11,6 +11,7 @@ export const WORKSPACE = "RFUPDATE";
 const STATE = WORKSPACE + "/transaction.json";
 const STAGING = WORKSPACE + "/staging";
 const RESERVE = WORKSPACE + "/reserve.bin";
+const SCRATCH = WORKSPACE + "/native-writes";
 const phases: readonly Phase[] = ["staging", "ready", "applying", "complete"];
 const maxStateBytes = 8 * 1024 * 1024;
 const maxFileCount = 20_000;
@@ -44,7 +45,12 @@ export async function pendingTransaction(store: CardStore): Promise<Transaction 
   if (kind !== "directory") throw new Error("The card already contains a file named " + WORKSPACE + ".");
   const state = await store.read(STATE);
   if (!state) {
-    if ((await store.list(WORKSPACE)).length === 0) return null;
+    const entries = await store.list(WORKSPACE);
+    if (entries.length === 0) return null;
+    // Interrupted while the desktop app wrote its first journal: the scratch
+    // folder only ever holds temporary copies, and the next cleanup removes it.
+    if (entries.length === 1 && key(entries[0].name) === "native-writes" && entries[0].kind === "directory" &&
+        (await store.list(SCRATCH)).every((entry) => entry.kind === "file")) return null;
     throw new Error("Unrecognised RFUPDATE folder. Leave it intact and inspect it before updating.");
   }
   if (state.length > maxStateBytes) throw new Error("Updater state exceeds its size limit.");
@@ -163,6 +169,29 @@ async function planPrune(store: CardStore, policy: PackagePolicy, tx: Transactio
   }
   return stale;
 }
+async function checkDestinations(store: CardStore, policy: PackagePolicy, tx: Transaction, stale: readonly string[]) {
+  const removed = new Set(stale.map(key));
+  const checked = new Set<string>();
+  for (const file of tx.files) {
+    const ancestors: string[] = [];
+    for (let directory = parent(file.path); directory; directory = parent(directory)) ancestors.unshift(directory);
+    let clear = true;
+    for (const directory of ancestors) {
+      if (checked.has(key(directory))) continue;
+      const kind = await store.kind(directory);
+      if (kind === "file") {
+        if (removed.has(key(directory))) { clear = false; break; }
+        throw new Error("A file blocks a directory: " + directory);
+      }
+      checked.add(key(directory));
+      if (!kind) { clear = false; break; }
+    }
+    if (clear && await store.kind(file.path) === "directory" && !(policy.replaceTrees.some((tree) => within(file.path, tree)) &&
+        (await listFiles(store, file.path)).every((path) => removed.has(key(path))))) {
+      throw new Error("A directory blocks a file: " + file.path);
+    }
+  }
+}
 async function prune(store: CardStore, policy: PackagePolicy, stale: readonly string[], listener: ProgressListener) {
   const done = progressCounter("Removing obsolete package files", stale.length, listener);
   for (const path of stale) {
@@ -189,7 +218,7 @@ async function copyGroup(store: CardStore, tx: Transaction, policy: PackagePolic
 async function cleanup(store: CardStore): Promise<void> {
   // The caller must have validated the state as its own transaction before cleanup.
   await store.remove(STAGING, true);
-  await store.remove(WORKSPACE + "/native-writes", true);
+  await store.remove(SCRATCH, true);
   await store.remove(RESERVE);
   const remaining = await store.list(WORKSPACE);
   if (remaining.some((entry) => key(entry.name) !== "transaction.json" && key(entry.name) !== "transaction.json.crswap")) {
@@ -217,6 +246,7 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   // phase whenever the old installation is still complete.
   await checkEntryPaths(store, policy);
   const stale = await planPrune(store, policy, tx);
+  await checkDestinations(store, policy, tx, stale);
   if (tx.phase === "ready") {
     await capacityProbe(store, tx, listener);
     // Persist the destructive boundary before removing a single installed entry.

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from core import CardStore, Catalogue, Installer, policy_for_release, prepare, recognise
+from core import CardStore, Catalogue, Installer, policy_for_release, prepare, recognise, sha
 from development import (Branch, SourceTree, build_archive, discover_branches,
                          discover_languages, download_and_build, local_development_release)
 from self_test import CATALOGUE, EDGE_CARD, ETHOS_CARD, FaultStore, populate
@@ -97,7 +97,7 @@ class DevelopmentTests(unittest.TestCase):
         release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source)
         rebuilt, repeated = build_archive(self.policies, "lua-scripts", BRANCH, "all", source)
         self.assertEqual((release, data), (rebuilt, repeated))
-        self.assertEqual(local_development_release(self.policies, "lua-scripts", release["asset"], data), release)
+        self.assertEqual(local_development_release(self.policies, "lua-scripts", release["asset"], data, sha(data)), release)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             populate(root, EDGE_CARD)
@@ -127,6 +127,14 @@ class DevelopmentTests(unittest.TestCase):
         malicious = dict(RF1, **{"src/SOUNDS/en/custom.wav": "unexpected"})
         with self.assertRaisesRegex(ValueError, "permitted package layout"):
             build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", malicious))
+
+    def test_local_zip_requires_expected_sha256(self):
+        release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", LUA))
+        for expected in ("0" * 64, "", "not a hash"):
+            with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, "SHA-256"):
+                local_development_release(self.policies, "lua-scripts", release["asset"], data, expected)
+        self.assertEqual(local_development_release(self.policies, "lua-scripts", release["asset"], data,
+                                                   sha(data).upper()), release)
 
     def test_ethos_warning_and_runtime_version(self):
         release, data = build_archive(self.policies, "ethos-suite", BRANCH, "en", source_archive("ethos-suite", ETHOS))

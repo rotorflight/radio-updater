@@ -170,6 +170,40 @@ class NativeTests(unittest.TestCase):
             self.install("edgetx-suite", SUITE)
         self.assertEqual(self.store.read("RFUPDATE/foreign.txt"), b"keep")
 
+    def assert_preflight_refuses(self, conflict):
+        populate(self.root, {conflict: "pilot data"})
+        data = archive(SUITE)
+        with self.assertRaisesRegex(ValueError, "blocks"):
+            self.installer.install(local_release("edgetx-suite", "local.zip", data), data)
+        self.assertEqual(self.installer.pending()["phase"], "ready")
+        self.assertEqual(self.store.read("SCRIPTS/TOOLS/rfsuite.lua"), b"old entry")
+        self.assertEqual(self.store.read(conflict), b"pilot data")
+
+    def test_preflight_refuses_file_where_directory_goes(self):
+        (self.root / "SOUNDS/rf/custom.wav").unlink()
+        (self.root / "SOUNDS/rf").rmdir()
+        self.assert_preflight_refuses("SOUNDS/rf")
+
+    def test_preflight_refuses_directory_where_file_goes(self):
+        self.assert_preflight_refuses("SOUNDS/rf/new.wav/pilot.txt")
+
+    def test_orphan_scratch_folder_does_not_block(self):
+        for orphan in ("RFUPDATE/native-writes/tmpabcd", "RFUPDATE/native-writes"):
+            with self.subTest(orphan=orphan):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    populate(root, EDGE_CARD)
+                    if orphan.endswith("tmpabcd"):
+                        populate(root, {orphan: "partial journal"})
+                    else:
+                        (root / orphan).mkdir(parents=True)
+                    store = CardStore(root)
+                    installer = Installer(self.catalogue.policies, store)
+                    self.assertIsNone(installer.pending())
+                    data = archive(SUITE)
+                    installer.install(local_release("edgetx-suite", "local.zip", data), data)
+                    self.assertIsNone(store.kind("RFUPDATE"))
+
     def test_hosted_fallback_and_digest(self):
         release = self.catalogue.cached[0]
         package = CATALOGUE.parent / release["file"]

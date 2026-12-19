@@ -17,7 +17,7 @@ import zipfile
 
 from core import (DEVELOPMENT_BUILDER, MAX_EXPANDED, MAX_FILES,
                   fetch, local_release, policy_for_release, prepare,
-                  validate_source_build, valid_path, unique_paths)
+                  validate_source_build, valid_path, unique_paths, verify_expected_sha256)
 import development_i18n as i18n
 
 MAX_SOURCE = 256 * 1024 * 1024
@@ -539,8 +539,9 @@ def download_and_build(policies, package, branch, language, progress=lambda *_: 
         return release, data
 
 
-def local_development_release(policies, package, filename, data):
+def local_development_release(policies, package, filename, data, expected_sha256):
     """Recover the declared provenance of an exported development ZIP."""
+    verify_expected_sha256(data, expected_sha256)
     roots = {
         "edgetx-suite": ("SCRIPTS/RFSUITE/core/", "SCRIPTS/TOOLS/rfsuite-core/"),
         "lua-scripts": ("SCRIPTS/RF2/", "SCRIPTS/RF/"),

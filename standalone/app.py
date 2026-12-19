@@ -7,7 +7,7 @@ import tempfile
 import sys
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from core import CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, recognise
 from development import Branch, download_and_build, local_development_release
@@ -335,11 +335,15 @@ class App:
         if not self.compatible(package):
             return
         path = filedialog.askopenfilename(title="Choose local ZIP", filetypes=[("ZIP archive", "*.zip")])
-        if path and self.confirm(f"Install {Path(path).name}?"):
+        if not path:
+            return
+        expected = simpledialog.askstring("Install local ZIP", "Expected SHA-256 of the ZIP (64 hexadecimal characters):",
+                                          parent=self.root)
+        if expected and self.confirm(f"Install {Path(path).name}?"):
             installer = Installer(self.catalog.policies, self.store, self.report)
             def run():
                 data = read_zip(path)
-                return local_development_release(self.catalog.policies, package, path, data), data
+                return local_development_release(self.catalog.policies, package, path, data, expected), data
 
             def verified(result):
                 release, data = result

@@ -4,7 +4,7 @@
 
 - `master` is the development branch. Every change reaches it through a pull request; nobody pushes to `master` directly.
 - A pull request says what it changes for the pilot and how it was tested, and names the issue it closes where there is one.
-- Code, comments, commit messages and documentation are written in English. Text the pilot reads goes through the translation files.
+- Code, comments, commit messages and documentation are written in English. Text the pilot reads is meant to go through translation files; they do not exist yet, so for now it is written in English in the code.
 - The checks in `.github/workflows/` must pass before a merge.
 - Nothing private goes into the repository: no tokens, no host names or paths of your own machine, no personal data.
 
@@ -17,6 +17,8 @@ The updater is numbered `MAJOR.MINOR.PATCH` ([Semantic Versioning](https://semve
 - **MAJOR** -- a change that makes an older card layout or an older install unusable without a step by the pilot.
 
 Numbering starts at `0.1.0`. While the updater is below `1.0.0`, a MINOR step may also carry such a change; its release note says so.
+
+Not built yet: the version check, the version shown with its commit, and the release workflow described here. Until they exist, a release is cut by hand along these rules.
 
 - **One place holds the version:** `version` in `package.json`. The web page and the desktop app read it from there at build time, and a check fails when anything else names a different one.
 - **A release is a tag on `master`:** `release/X.Y.Z`, as for the other Rotorflight updaters. The tag's workflow builds the web page and the desktop packages from that commit and publishes them as a GitHub release.
