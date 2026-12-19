@@ -1,0 +1,55 @@
+name: Publish a release
+on:
+  push:
+    tags:
+      - 'release/*'
+permissions:
+  contents: read
+concurrency:
+  group: updater-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      # The tag must be release/X.Y.Z or release/X.Y.Z-rc.N with X.Y.Z from package.json.
+      - run: node tools/version.mjs --check --tag "$GITHUB_REF_NAME"
+      - run: node tools/release-notes.mjs --tag "$GITHUB_REF_NAME" > release-notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  desktop:
+    needs: check
+    uses: ./.github/workflows/desktop.yml
+
+  publish:
+    needs: [check, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          path: downloads
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          label=$(node tools/version.mjs --tag "$GITHUB_REF_NAME")
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-rc.*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Rotorflight Updater $label" \
+            --notes-file downloads/release-notes/release-notes.md "${prerelease[@]}" \
+            downloads/updater-*/rotorflight-updater-*

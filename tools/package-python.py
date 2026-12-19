@@ -13,23 +13,27 @@ import zipfile
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle-packages", action="store_true")
+    parser.add_argument("--self-test", action="store_true", help="run the packaged executable's self-test")
     options = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     metadata = root / "dist" / "catalog.json"
     if not metadata.is_file():
         raise SystemExit("Run npm run catalog:metadata before packaging.")
-    version = json.loads((root / "package.json").read_text(encoding="utf-8-sig"))["version"]
+    version_file = root / "dist" / "version.json"
+    if not version_file.is_file():
+        raise SystemExit("Run npm run build before packaging.")
+    label = json.loads(version_file.read_text(encoding="utf-8"))["label"]
     platform_name = {"Windows": "win32", "Darwin": "darwin", "Linux": "linux"}[platform.system()]
     machine = platform.machine().lower()
     arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64",
             "x86": "x86", "i386": "x86", "i686": "x86"}.get(machine, machine)
     (root / "artifacts").mkdir(exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="python-desktop-", dir=root / "artifacts"))
-    base = f"rotorflight-updater-{version}-{platform_name}-{arch}"
+    base = f"rotorflight-updater-{label}-{platform_name}-{arch}"
     name = "rotorflight-updater"
     args = [sys.executable, "-m", "PyInstaller", "--onefile", "--noupx", "--clean",
             "--name", name, "--distpath", str(output), "--workpath", str(output / "build"),
-            "--specpath", str(output), "--add-data", f"{metadata}:dist"]
+            "--specpath", str(output), "--add-data", f"{metadata}:dist", "--add-data", f"{version_file}:dist"]
     if options.bundle_packages:
         catalogue = json.loads(metadata.read_text(encoding="utf-8"))
         for release in catalogue["releases"]:
@@ -37,18 +41,36 @@ def main():
             if not path.is_file() or path.stat().st_size != release["size"] or hashlib.sha256(path.read_bytes()).hexdigest() != release["sha256"]:
                 raise SystemExit(f"Run npm run catalog:sync first; missing or changed ZIP: {path.name}")
         args += ["--add-data", f"{root / 'dist' / 'packages'}:dist/packages"]
-    if platform_name == "win32":
+    if platform_name == "darwin":
+        # A macOS app is a folder (.app); PyInstaller no longer builds it as one file.
+        args[args.index("--onefile")] = "--onedir"
+    if platform_name in ("win32", "darwin"):
         args += ["--windowed"]
     args.append(str(root / "standalone" / "app.py"))
     subprocess.run(args, cwd=root, check=True)
-    executable = output / (name + (".exe" if platform_name == "win32" else ""))
     archive = output / (base + ".zip")
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
-        bundle.write(executable, executable.name)
-        bundle.write(root / "LICENSE", "LICENSE")
+    if platform_name == "darwin":
+        bundle_dir = output / (name + ".app")
+        executable = bundle_dir / "Contents" / "MacOS" / name
+        # ditto keeps the bundle's symbolic links and permissions, which zipfile would flatten.
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(bundle_dir), str(archive)], check=True)
+        with zipfile.ZipFile(archive, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+            bundle.write(root / "LICENSE", "LICENSE")
+    else:
+        executable = output / (name + (".exe" if platform_name == "win32" else ""))
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+            bundle.write(executable, executable.name)  # keeps the executable bit on Linux
+            bundle.write(root / "LICENSE", "LICENSE")
     with zipfile.ZipFile(archive) as bundle:
         if bundle.testzip() is not None:
             raise RuntimeError("Distribution archive failed CRC verification.")
+    if options.self_test:
+        result = output / "self-test.json"
+        run = subprocess.run([str(executable), "--self-test", str(result)], cwd=output, timeout=300)
+        detail = result.read_text(encoding="utf-8") if result.is_file() else "no result written"
+        if run.returncode != 0:
+            raise SystemExit(f"Packaged self-test failed: {detail}")
+        print(f"SELF-TEST: {detail}")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".sha256").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
     print(f"EXE: {executable} ({executable.stat().st_size} bytes)")

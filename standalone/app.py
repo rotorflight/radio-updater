@@ -1,6 +1,7 @@
 """Rotorflight's portable Python desktop updater."""
 from datetime import datetime
 from pathlib import Path
+import json
 import os
 import queue
 import tempfile
@@ -17,6 +18,15 @@ from development_ui import DevelopmentDialog, confirm_translation_warnings
 def catalogue_path():
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
     return root / "dist" / "catalog.json"
+
+
+def version_label(path=None):
+    """The label written by the build (npm run build): X.Y.Z on a release, X.Y.Z+commit otherwise."""
+    path = path or catalogue_path().with_name("version.json")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["label"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "(version unknown, run npm run build)"
 
 
 def read_zip(path):
@@ -94,7 +104,7 @@ class App:
         self.events = queue.Queue()
         self.last_phase = ""
         self.development_dialog = None
-        root.title("Rotorflight Updater")
+        root.title("Rotorflight Updater " + version_label())
         root.geometry("860x720")
         root.minsize(760, 650)
         root.protocol("WM_DELETE_WINDOW", self.close)

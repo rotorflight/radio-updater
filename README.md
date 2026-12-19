@@ -9,7 +9,7 @@ One installer and updater for the Rotorflight software that lives on a radio's S
 It comes in two forms that share one package layout and one install sequence:
 
 - a **web page** that installs a release straight onto the card, with nothing to install on the computer. Writing to the card needs a Chromium-based browser (Chrome, Edge, Opera and the like), as EdgeTX Buddy and the Rotorflight Configurator's web version do; in Firefox and Safari the page checks a release and downloads the verified ZIP to unpack by hand;
-- a **portable desktop app** (Python, a single folder to unzip) for computers or radios where the browser cannot reach the card.
+- a **portable desktop app** for Windows, macOS and Linux (Python, one archive to unzip) for computers or radios where the browser cannot reach the card.
 
 Both take releases only from the three official repositories and check each download's SHA-256 before anything is written to the card: against the digest GitHub publishes for the file where there is one, otherwise against the digest the catalogue recorded when it fetched and checked the file. A local ZIP is installed only with its expected SHA-256 entered by the pilot. Folders a package owns are replaced as a whole, so keep your own files in the user folders the packages keep for them; models, preferences and logs are left in place.
 
@@ -30,7 +30,13 @@ Open http://localhost:8125/ in a Chromium-based browser. On this computer, `http
 
 ## Desktop app
 
-The desktop app uses Python 3.14, Tkinter and the standard library. The portable Windows x64 build bundles its Python interpreter and GUI toolkit through PyInstaller: unzip it and run the executable.
+The desktop app uses Python 3.14, Tkinter and the standard library. Each portable build bundles its Python interpreter and GUI toolkit through PyInstaller:
+
+- **Windows** (x64): unzip and run `rotorflight-updater.exe`.
+- **macOS** (Apple silicon and Intel builds): unzip and open `rotorflight-updater.app`. The app is not signed yet, so macOS refuses it the first time; allow it under System Settings > Privacy & Security > Open Anyway.
+- **Linux** (x64, built on Ubuntu 22.04, so it needs glibc 2.35 or newer): unzip and run `./rotorflight-updater`.
+
+The app's title bar shows its version, as the web page's footer does.
 
 The catalogue is generated with Node.js; PyInstaller is installed in a separate Python environment:
 
@@ -45,11 +51,11 @@ npm run desktop
 npm run package:desktop
 ```
 
-The app selects the root of a radio's card, finds the official GitHub releases, downloads and checks the selected ZIP, and installs it with the same package layout and journal steps as the web page. Bundled release metadata and the local-ZIP form keep working offline. `npm run package:desktop -- --bundle-packages`, after a full catalogue sync, builds an optional complete offline package. The standard build writes a portable archive and its SHA-256 file to `artifacts/`.
+The app selects the root of a radio's card, finds the official GitHub releases, downloads and checks the selected ZIP, and installs it with the same package layout and journal steps as the web page. Bundled release metadata and the local-ZIP form keep working offline. `npm run package:desktop -- --bundle-packages`, after a full catalogue sync, builds an optional complete offline package. The standard build writes a portable archive and its SHA-256 file to `artifacts/`; `-- --self-test` then starts the packaged app once on a temporary card to check that it runs.
 
 **Master / Branches** in the desktop app lists the official branches, builds the exact commit for a chosen language and installs or exports it. Such a build is marked as built from source, not as an official release.
 
-Windows is the first delivery target. Switching an Ethos radio into USB storage mode from the desktop app, macOS and Linux builds, and a run on a clean system are still open.
+The macOS and Linux builds are built and self-tested by the CI but have not yet been used on a real card. Switching an Ethos radio into USB storage mode from the desktop app, a signed macOS build and a run on a clean system are still open.
 
 ## Tests
 

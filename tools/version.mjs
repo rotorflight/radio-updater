@@ -1,0 +1,71 @@
+// The updater's version: one source (package.json), one label for what was built.
+//
+//   node tools/version.mjs                 print the label
+//   node tools/version.mjs --check [--tag release/X.Y.Z[-rc.N]]
+//                                          fail when anything names a different version
+//
+// The label is the plain version on a release tag build (with -rc.N on a candidate) and
+// `version+commit` on every other build, so a report always names exactly what was used.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const TAG = /^release\/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(-rc\.[1-9]\d*)?$/;
+
+const json = (file) => JSON.parse(readFileSync(path.join(root, file), "utf8"));
+
+function commit() {
+  try {
+    return execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
+/** A release tag from the argument or from the workflow that runs on one. */
+export function releaseTag(argument) {
+  if (argument) return argument;
+  if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME?.startsWith("release/")) return process.env.GITHUB_REF_NAME;
+  return "";
+}
+
+export function problems(tag = "") {
+  const found = [];
+  const version = json("package.json").version;
+  if (!SEMVER.test(version)) found.push(`package.json version ${version} is not MAJOR.MINOR.PATCH`);
+  const lock = json("package-lock.json");
+  if (lock.version !== version) found.push(`package-lock.json names ${lock.version}, package.json ${version}`);
+  if (lock.packages?.[""]?.version !== version) found.push(`package-lock.json packages[""] names ${lock.packages?.[""]?.version}, package.json ${version}`);
+  if (tag) {
+    const match = TAG.exec(tag);
+    if (!match) found.push(`tag ${tag} is not release/X.Y.Z or release/X.Y.Z-rc.N`);
+    else if (match[1] !== version) found.push(`tag ${tag} names ${match[1]}, package.json ${version}`);
+  }
+  return found;
+}
+
+export function versionInfo(tag = "") {
+  const version = json("package.json").version;
+  const sha = commit();
+  const match = TAG.exec(tag);
+  const release = Boolean(match && match[1] === version);
+  const label = release ? version + (match[2] ?? "") : sha ? `${version}+${sha}` : version;
+  return { version, commit: sha, release, label };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const at = args.indexOf("--tag");
+  const tag = releaseTag(at >= 0 ? args[at + 1] : "");
+  if (args.includes("--check")) {
+    const found = problems(tag);
+    for (const line of found) console.error("version check: " + line);
+    if (found.length) process.exit(1);
+    console.log("version check: " + versionInfo(tag).label);
+  } else {
+    console.log(versionInfo(tag).label);
+  }
+}

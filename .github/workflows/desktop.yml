@@ -1,13 +1,34 @@
 name: Build portable desktop bundles
 on:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 
 jobs:
   package:
     if: github.server_url == 'https://github.com'
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win32-x64
+          # The oldest available Ubuntu: the bundle needs at least its glibc.
+          - os: ubuntu-22.04
+            target: linux-x64
+            # Tk needs a display; the Linux runner has none.
+            wrap: xvfb-run -a
+          - os: macos-latest
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DISPLAY_WRAP: ${{ matrix.wrap }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v7
@@ -17,17 +38,24 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
       - run: npm ci
+      - run: node tools/version.mjs --check
       - run: npm run build
-      - run: npm run catalog:metadata
+      - run: npm run catalog:sync -- --locale=en
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - run: python -m pip install -r standalone/requirements-build.txt
-      - run: npm run test:desktop
-      - run: npm run package:desktop
+      - run: $DISPLAY_WRAP npm run test:desktop
+      # The bundle carries the metadata of every release, not only the English test set.
+      - run: npm run catalog:metadata
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: $DISPLAY_WRAP npm run package:desktop -- --self-test
       - uses: actions/upload-artifact@v7
         with:
-          name: updater-win32-x64
+          name: updater-${{ matrix.target }}
           path: |
             artifacts/python-desktop-*/rotorflight-updater-*.zip
             artifacts/python-desktop-*/rotorflight-updater-*.sha256
