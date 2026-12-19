@@ -1,6 +1,6 @@
 # Rotorflight Radio Updater
 
-One updater for the Rotorflight software that lives on a radio's SD card:
+One installer and updater for the Rotorflight software that lives on a radio's SD card. It puts a package on a radio's card for the first time, brings an installed one up to date, and finishes or repairs an install that was interrupted. It covers:
 
 - RFSuite for EdgeTX
 - Rotorflight Lua Scripts for EdgeTX
