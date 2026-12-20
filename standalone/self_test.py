@@ -263,6 +263,12 @@ def smoke(catalogue_path, result):
             raise RuntimeError("Translations missing from the package.")
         if not catalogue_path.with_name("images").joinpath("favicon-192.png").is_file():
             raise RuntimeError("Icon missing from the package.")
+        import ethos_usb
+        import tls
+        if not ethos_usb.available():
+            raise RuntimeError("USB HID support missing from the package: " + str(ethos_usb.IMPORT_ERROR))
+        if not tls.ACTIVE.startswith("operating system"):
+            raise RuntimeError("System certificate store not in use: " + tls.ACTIVE)
     finally:
         root.destroy()
     catalog.refresh()
