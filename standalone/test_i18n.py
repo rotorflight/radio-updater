@@ -14,7 +14,7 @@ class Language(unittest.TestCase):
 
     def test_lookup_and_fallback(self):
         i18n.load("de")
-        self.assertEqual(i18n.t("card.title"), "Funken-Karte")
+        self.assertEqual(i18n.t("card.title"), "Senderkarte")
         self.assertEqual(i18n.t("packages.installed", version="1.2.3"), "Installiert: 1.2.3")
         self.assertEqual(i18n.t("no.such.key"), "no.such.key")
         i18n.load("en")
