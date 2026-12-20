@@ -5,7 +5,6 @@ import os
 from unittest.mock import patch
 from pathlib import Path
 import tempfile
-import time
 import unittest
 
 import core
@@ -307,47 +306,12 @@ class LinkSwaps(unittest.TestCase):
             self.store.clear_tree("RFUPDATE/staging", files, folders)
         self.assertEqual((self.outside / "x.lua").read_text(), "the pilot's file elsewhere")
 
-    def test_a_cached_folder_is_checked_again_on_use(self):
-        with self.store.operation():
-            self.assertIsNotNone(self.store.resolve("RFUPDATE/staging/SCRIPTS/x.lua"))
-            self.swap()
-            with self.assertRaisesRegex(ValueError, "link or mount"):
-                self.store.remove("RFUPDATE/staging/SCRIPTS/x.lua")
+    def test_a_folder_swapped_after_a_lookup_is_refused_on_the_next(self):
+        self.assertIsNotNone(self.store.resolve("RFUPDATE/staging/SCRIPTS/x.lua"))
+        self.swap()
+        with self.assertRaisesRegex(ValueError, "link or mount"):
+            self.store.remove("RFUPDATE/staging/SCRIPTS/x.lua")
         self.assertEqual((self.outside / "x.lua").read_text(), "the pilot's file elsewhere")
-
-
-class ResolveCache(unittest.TestCase):
-    def test_cache_lives_for_one_operation_and_forgets_removed_folders(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = CardStore(directory)
-            with store.operation():
-                store.write("A/B/file.txt", b"1")
-                self.assertIn("a/b", store.checked)
-                store.remove("A/B/file.txt")
-                store.remove("A/B")
-                self.assertNotIn("a/b", store.checked)
-                (Path(directory) / "A" / "B").write_bytes(b"a file where the folder was")
-                with self.assertRaisesRegex(ValueError, "blocks a directory"):
-                    store.write("A/B/file.txt", b"2")
-            self.assertIsNone(store.checked)
-
-    def test_cache_measurement(self):
-        """Resolve 2000 paths in 40 folders with and without the cache (desktop disk, not a card)."""
-        with tempfile.TemporaryDirectory() as directory:
-            paths = [f"SCRIPTS/RFSUITE/core/mod{d:02d}/sub/file{f:02d}.lua" for d in range(40) for f in range(50)]
-            populate(Path(directory), {path: "x" for path in paths})
-            store = CardStore(directory)
-            start = time.perf_counter()
-            for path in paths:
-                store.resolve(path)
-            plain = time.perf_counter() - start
-            with store.operation():
-                start = time.perf_counter()
-                for path in paths:
-                    store.resolve(path)
-                cached = time.perf_counter() - start
-            print(f"\nresolve() of {len(paths)} paths: {plain * 1000:.0f} ms without, {cached * 1000:.0f} ms with the cache")
-            self.assertLess(cached, plain)
 
 
 if __name__ == "__main__":

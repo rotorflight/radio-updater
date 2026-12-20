@@ -8,7 +8,6 @@ import re
 import shutil
 import stat
 import tempfile
-from contextlib import contextmanager
 from urllib.parse import unquote, urlsplit, urljoin
 from urllib.request import Request, urlopen
 import zipfile
@@ -509,28 +508,6 @@ class CardStore:
         self.identity = self.root.lstat()
         if not stat.S_ISDIR(self.identity.st_mode):
             raise ValueError("Choose a directory.")
-        self.checked = None  # directories checked during one operation, see operation()
-
-    @contextmanager
-    def operation(self):
-        """Within one install, resume or cancel, a directory checked once (a real directory on the
-        card's volume, no link or mount) is not checked again for every file below it. The root is
-        still checked on every access and the last component of every path is checked each time;
-        the cache ends with the operation and forgets every directory that is removed."""
-        if self.checked is not None:
-            yield
-            return
-        self.checked = {}
-        try:
-            yield
-        finally:
-            self.checked = None
-
-    def forget(self, relative):
-        if self.checked:
-            key = relative.lower()
-            for name in [name for name in self.checked if name == key or name.startswith(key + "/")]:
-                del self.checked[name]
 
     def check_root(self):
         current = self.root.lstat()
@@ -550,20 +527,7 @@ class CardStore:
         current, parent_is_dir = self.root, True  # check_root() found the root a directory
         parts = relative.split("/") if relative else []
         for index, name in enumerate(parts):
-            prefix = "/".join(parts[:index + 1]).lower()
             last = index == len(parts) - 1
-            if not last and self.checked is not None and prefix in self.checked:
-                # The cache only saves the lookup (the casing scan); the folder it names is checked
-                # again on every use: still there, a real directory, no link, mount or junction, on
-                # the card's volume.
-                cached = self.checked[prefix]
-                try:
-                    if stat.S_ISDIR(self.check_entry(cached).st_mode):
-                        current = cached
-                        continue
-                except FileNotFoundError:
-                    pass
-                self.forget(prefix)
             if not parent_is_dir:
                 raise ValueError(f"A file blocks a directory: {relative}")
             exact = current / name
@@ -582,8 +546,6 @@ class CardStore:
                 else:
                     return None if not last or not create_parent else exact
             parent_is_dir = stat.S_ISDIR(info.st_mode)
-            if not last and self.checked is not None and parent_is_dir:
-                self.checked[prefix] = exact
             current = exact
         return current
 
@@ -687,7 +649,6 @@ class CardStore:
             resolved.rmdir()
         else:
             resolved.unlink()
-        self.forget(path)
 
     def walk_tree(self, path):
         """Every file and folder below one of the updater's own trees, found in a single walk;
@@ -720,7 +681,6 @@ class CardStore:
         """Empty one of the updater's own trees (walked by walk_tree) and keep the tree itself."""
         if files is None:
             files, folders = self.walk_tree(path)
-        self.forget(path)
         # Each entry is checked again right before it goes (see check_chain): a folder replaced by
         # a link or junction since the walk can never send a removal outside the card folder.
         for item in files:
@@ -1132,57 +1092,54 @@ class Installer:
         self.finish(tx)
 
     def install(self, release, data):
-        with self.store.operation():
-            policy = self.policy(release)
-            if self.pending():
-                raise ValueError("Finish or cancel the existing updater transaction first.")
-            records, contents, count = prepare(policy, release, data)
-            unchanged = self.unchanged(policy, records)
-            kept = set(unchanged)
-            # Before the first card write: staging needs the space of every file it writes.
-            self.check_space([record for record in records if record["path"] not in kept], "Checking free space")
-            tx = dict(format=1, phase="staging", release=release, files=records, protectedCount=count)
-            if unchanged:
-                tx["unchanged"] = unchanged
-            self.save(tx, "staging")
-            self.stage(tx, records, contents)
-            self.apply(tx)
+        policy = self.policy(release)
+        if self.pending():
+            raise ValueError("Finish or cancel the existing updater transaction first.")
+        records, contents, count = prepare(policy, release, data)
+        unchanged = self.unchanged(policy, records)
+        kept = set(unchanged)
+        # Before the first card write: staging needs the space of every file it writes.
+        self.check_space([record for record in records if record["path"] not in kept], "Checking free space")
+        tx = dict(format=1, phase="staging", release=release, files=records, protectedCount=count)
+        if unchanged:
+            tx["unchanged"] = unchanged
+        self.save(tx, "staging")
+        self.stage(tx, records, contents)
+        self.apply(tx)
 
     def resume(self, data=None, recover=None):
         """Finish an interrupted installation. `recover`, if given, returns the original ZIP again
         (downloaded or from the app's cache); it is asked for only when a file is neither staged nor
         in place, and its bytes must match the journal's SHA-256 like any ZIP."""
-        with self.store.operation():
-            tx = self.pending()
-            if not tx:
-                raise ValueError("There is no interrupted installation.")
-            policy = self.policy(tx["release"])
-            if tx["phase"] == "staging" and data is None and recover is not None:
-                data = recover()
-            if tx["phase"] == "staging" and data is None:
-                raise ValueError("Provide the original ZIP to complete staging.")
-            if data is not None and tx["phase"] != "complete":
-                records, contents, _ = prepare(policy, tx["release"], data)
-                self.stage(tx, records, contents)
-            try:
-                self.apply(tx)
-            except SourceMissing:
-                # Raised while locating the files, before any change: stage again from the original.
-                if data is not None or recover is None:
-                    raise
-                original = recover()
-                if original is None:
-                    raise
-                records, contents, _ = prepare(policy, tx["release"], original)
-                self.stage(tx, records, contents)
-                self.apply(tx)
+        tx = self.pending()
+        if not tx:
+            raise ValueError("There is no interrupted installation.")
+        policy = self.policy(tx["release"])
+        if tx["phase"] == "staging" and data is None and recover is not None:
+            data = recover()
+        if tx["phase"] == "staging" and data is None:
+            raise ValueError("Provide the original ZIP to complete staging.")
+        if data is not None and tx["phase"] != "complete":
+            records, contents, _ = prepare(policy, tx["release"], data)
+            self.stage(tx, records, contents)
+        try:
+            self.apply(tx)
+        except SourceMissing:
+            # Raised while locating the files, before any change: stage again from the original.
+            if data is not None or recover is None:
+                raise
+            original = recover()
+            if original is None:
+                raise
+            records, contents, _ = prepare(policy, tx["release"], original)
+            self.stage(tx, records, contents)
+            self.apply(tx)
 
     def cancel(self):
-        with self.store.operation():
-            tx = self.pending()
-            if not tx:
-                raise ValueError("There is no interrupted installation.")
-            self.policy(tx["release"])
-            if tx["phase"] not in ("staging", "ready"):
-                raise ValueError("The existing installation has been modified. Resume the update.")
-            self.cleanup()
+        tx = self.pending()
+        if not tx:
+            raise ValueError("There is no interrupted installation.")
+        self.policy(tx["release"])
+        if tx["phase"] not in ("staging", "ready"):
+            raise ValueError("The existing installation has been modified. Resume the update.")
+        self.cleanup()
