@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { installPackage, resumeInstallation, cancelInstallation, pendingTransaction } from "../dist/app/transaction.js";
+import { MemoryCard, MovingCard, zipFiles, localRelease, suiteFiles, edgetxCard } from "./fixtures.mjs";
+
+// Staged files are moved into place where the store can rename, files the card already holds are
+// left alone, and the temporary files are removed with progress; every interruption still resumes
+// or cancels as before. The other tests in test/central.mjs run on a card without move (copying).
+const files = { ...suiteFiles };
+for (let i = 0; i < 8; i++) files["SCRIPTS/RFSUITE/core/lib/module" + i + ".lua"] = "module " + i;
+const zip = zipFiles(files), release = localRelease("edgetx-suite", zip);
+const ENTRIES = ["SCRIPTS/TOOLS/rfsuite.lua", "SCRIPTS/FUNCTIONS/rfsbg.lua", "WIDGETS/rfsuite/main.lua"];
+const PROTECTED = "SCRIPTS/RFSUITE/user/preferences.ini";
+const code = Object.keys(files).filter((path) => !ENTRIES.includes(path) && path !== PROTECTED);
+const STAGING = "RFUPDATE/staging/";
+
+async function assertInstalled(card) {
+  for (const path of [...code, ...ENTRIES]) assert.equal(await card.text(path), files[path], path);
+  assert.equal(await card.text(PROTECTED), "new layout user data");
+  assert.equal(await pendingTransaction(card), null);
+  assert.equal(await card.kind("RFUPDATE"), null);
+}
+const contentWrites = (card) => card.operations.filter(([op, path]) => op === "write" && !path.startsWith("RFUPDATE/transaction.json"));
+
+test("code is renamed from staging, entry files are copied, staging goes with progress", async () => {
+  const card = await edgetxCard(MovingCard);
+  const events = [];
+  await installPackage(card, release, zip, (event) => events.push(event));
+  await assertInstalled(card);
+  const moved = card.operations.filter(([op]) => op === "move").map(([, path]) => path);
+  assert.deepEqual(moved.sort(), [...code].sort());
+  assert.deepEqual(contentWrites(card).filter(([, path]) => !path.startsWith(STAGING)).map(([, path]) => path).sort(), [...ENTRIES].sort());
+  assert(!card.operations.some(([op, path]) => op === "write" && path === "RFUPDATE/reserve.bin"), "no probe file when moving");
+  const phases = [...new Set(events.map((event) => event.phase))];
+  assert(phases.indexOf("Verifying installation") < phases.indexOf("Removing temporary files"), "every file is still verified in place");
+  const removal = events.filter((event) => event.phase === "Removing temporary files");
+  assert.equal(removal.at(-1).done, removal.at(-1).total);
+  assert.equal(removal.at(-1).total, ENTRIES.length, "after the moves only the staged entry copies are left to remove");
+});
+
+async function interruptAfter(card, moves) {
+  // The card goes away during a move: that move and everything after it fails.
+  let count = 0, removed = false;
+  card.fault = (op) => { if (removed || (op === "move" && ++count > moves)) { removed = true; throw new Error("Card removed during move"); } };
+  await assert.rejects(installPackage(card, release, zip), /Card removed during move/);
+  card.fault = null;
+  assert.equal((await pendingTransaction(card)).phase, "applying");
+  const staged = await Promise.all(code.map((path) => card.kind(STAGING + path)));
+  assert.equal(staged.filter((kind) => kind === null).length, moves, "some files in place, the rest still staged");
+}
+
+test("an interrupted move resumes without the ZIP and cannot be cancelled", async () => {
+  const card = await edgetxCard(MovingCard);
+  await interruptAfter(card, 3);
+  await assert.rejects(cancelInstallation(card), /Resume/);
+  await resumeInstallation(card);
+  await assertInstalled(card);
+});
+
+test("repairing an interrupted move with the ZIP writes nothing to staging again", async () => {
+  const card = await edgetxCard(MovingCard);
+  await interruptAfter(card, 4);
+  card.operations = [];
+  await resumeInstallation(card, zip);
+  await assertInstalled(card);
+  assert.deepEqual(contentWrites(card).filter(([, path]) => path.startsWith(STAGING)), []);
+});
+
+test("a file damaged after its move stops the resume until the ZIP repairs it", async () => {
+  const card = await edgetxCard(MovingCard);
+  await interruptAfter(card, 2);
+  const moved = [];
+  for (const path of code) if (!await card.kind(STAGING + path)) moved.push(path);
+  await card.put(moved[0], "damaged");
+  await assert.rejects(resumeInstallation(card), /File verification failed/);
+  await resumeInstallation(card, zip);
+  await assertInstalled(card);
+});
+
+test("an interrupted entry copy resumes from the staged entry", async () => {
+  const card = await edgetxCard(MovingCard);
+  card.fault = (op, path) => { if (op === "write" && path === ENTRIES[1]) throw new Error("Entry interruption"); };
+  await assert.rejects(installPackage(card, release, zip), /Entry interruption/);
+  card.fault = null;
+  assert.equal(await card.text(STAGING + ENTRIES[1]), files[ENTRIES[1]]);
+  await resumeInstallation(card);
+  await assertInstalled(card);
+});
+
+test("a failing move falls back to copying, once", async () => {
+  const card = await edgetxCard(MovingCard);
+  let attempts = 0;
+  card.move = async () => { attempts++; throw new Error("NotSupportedError"); };
+  await installPackage(card, release, zip);
+  await assertInstalled(card);
+  assert(attempts <= 4, "not retried for every file (at most once per parallel worker): " + attempts);
+});
+
+test("a store that cannot move copies and keeps the probe", async () => {
+  const card = await edgetxCard(MovingCard);
+  card.canMove = () => false;
+  await installPackage(card, release, zip);
+  await assertInstalled(card);
+  assert(!card.operations.some(([op]) => op === "move"));
+  assert(card.operations.some(([op, path]) => op === "write" && path === "RFUPDATE/reserve.bin"));
+});
+
+test("the same version again writes only the entry files and names the unchanged ones", async () => {
+  for (const Card of [MovingCard, MemoryCard]) {
+    const card = await edgetxCard(Card);
+    await installPackage(card, release, zip);
+    card.operations = [];
+    const events = [];
+    await installPackage(card, release, zip, (event) => events.push(event));
+    await assertInstalled(card);
+    const written = contentWrites(card).map(([, path]) => path).filter((path) => path !== "RFUPDATE/reserve.bin");
+    assert.deepEqual(written.sort(), [...ENTRIES, ...ENTRIES.map((path) => STAGING + path)].sort(), Card.name);
+    assert.deepEqual(events.filter((event) => event.phase === "Unchanged files").map(({ done, total }) => [done, total]),
+      [[code.length, code.length + ENTRIES.length]]);
+  }
+});
+
+test("unchanged files are in the journal, are not staged, and a later change is repaired from the ZIP", async () => {
+  const card = await edgetxCard(MovingCard);
+  for (const path of code.slice(0, 3)) await card.put(path, files[path]);
+  card.fault = (op, path) => { if (op === "write" && path === STAGING + code[5]) throw new Error("Stage interruption"); };
+  await assert.rejects(installPackage(card, release, zip), /Stage interruption/);
+  card.fault = null;
+  const journal = await pendingTransaction(card);
+  assert.deepEqual([...journal.unchanged].sort(), code.slice(0, 3).sort());
+  assert.equal(await card.kind(STAGING + code[0]), null);
+  await card.put(code[0], "edited meanwhile");
+  await resumeInstallation(card, zip);
+  await assertInstalled(card);
+});
+
+test("an unchanged file edited before applying stops before any change and can be cancelled", async () => {
+  const card = await edgetxCard(MovingCard);
+  await card.put(code[0], files[code[0]]);
+  card.fault = async (op, path) => {
+    if (op === "write" && path === "RFUPDATE/transaction.json" && (await card.text(path) ?? "").includes('"phase":"staging"') &&
+        (await card.kind(STAGING + code.at(-1)))) await card.put(code[0], "edited meanwhile");
+  };
+  await assert.rejects(installPackage(card, release, zip), /File verification failed/);
+  card.fault = null;
+  assert.equal((await pendingTransaction(card)).phase, "ready");
+  assert((await card.text("SCRIPTS/TOOLS/rfsuite.lua")).includes("rfsuite-core"), "old entry still in place");
+  await cancelInstallation(card);
+  assert.equal(await card.kind("RFUPDATE"), null);
+});
+
+test("an interrupted cleanup resumes", async () => {
+  const card = await edgetxCard(MovingCard);
+  let once = true;
+  card.fault = (op, path) => { if (op === "remove" && path.startsWith(STAGING) && once) { once = false; throw new Error("Cleanup interrupted"); } };
+  await assert.rejects(installPackage(card, release, zip), /Cleanup interrupted/);
+  card.fault = null;
+  assert.equal((await pendingTransaction(card)).phase, "complete");
+  await resumeInstallation(card);
+  await assertInstalled(card);
+});
+
+test("the journal refuses unchanged entry files and foreign paths", async () => {
+  for (const unchanged of [[ENTRIES[0]], ["MODELS/model.yml"], [code[0], code[0]], "text"]) {
+    const card = await edgetxCard(MovingCard);
+    const tx = { format: 1, phase: "ready", release, protectedCount: 1, unchanged,
+      files: [...code, ...ENTRIES].map((path) => ({ path, size: files[path].length, sha256: "0".repeat(64) })) };
+    await card.put("RFUPDATE/transaction.json", JSON.stringify(tx));
+    await assert.rejects(pendingTransaction(card), /Invalid updater file record|Cannot read/);
+  }
+});

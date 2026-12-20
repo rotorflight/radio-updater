@@ -45,6 +45,16 @@ function discoverDevelopment() {
 const activityHead: string[] = [];
 const activityLines: string[] = [];
 let lastPhase = "";
+let phaseStarted = 0;
+// One-off steps whose duration says nothing; the same list as the desktop app's.
+const untimed = ["Unchanged files", "Installation complete"];
+/** Log how long the phase that just ended took (shared with the desktop app: status.phaseTook). */
+function closePhase() {
+  if (lastPhase && !untimed.includes(lastPhase)) {
+    logActivity(t("status.phaseTook", { phase: phase(lastPhase), seconds: ((performance.now() - phaseStarted) / 1000).toFixed(1) }));
+  }
+  lastPhase = "";
+}
 function logActivity(message: string, head = false) {
   const line = "[" + new Date().toLocaleTimeString() + "] " + message;
   (head ? activityHead : activityLines).push(line);
@@ -68,7 +78,11 @@ function result(message: string, error = false) {
   if (message) logActivity(message);
 }
 function progress(event: Progress) {
-  if (lastPhase !== event.phase || event.done === 0) { logActivity(phase(event.phase)); lastPhase = event.phase; }
+  if (lastPhase !== event.phase) {
+    closePhase();
+    logActivity(event.phase === "Unchanged files" ? t("status.unchanged", { count: event.done, total: event.total }) : phase(event.phase));
+    lastPhase = event.phase; phaseStarted = performance.now();
+  }
   const bar = el<HTMLProgressElement>("progress");
   bar.hidden = false; bar.max = Math.max(1, event.total); bar.value = event.total ? event.done : 0;
   el("progress-label").textContent = phase(event.phase) + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
@@ -266,10 +280,11 @@ async function refreshCard() {
 async function runAction(work: () => Promise<void>) {
   if (busy) return;
   busy = true; updateAvailability(); result("");
-  try { await work(); }
+  try { await work(); closePhase(); }
   catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") result(t("status.cancelled"));
     else {
+      closePhase();
       result(errorText(error), true);
       el<HTMLProgressElement>("progress").hidden = true;
       el("progress-label").textContent = t("status.stopped");
@@ -389,7 +404,7 @@ input("repair-file").addEventListener("change", () => {
 });
 button("cancel").addEventListener("click", () => void runAction(async () => {
   if (!window.confirm(t("confirm.discard"))) return;
-  await service.cancel(); await refreshCard(); finishProgress(t("status.prepCancelled"));
+  await service.cancel(progress); await refreshCard(); finishProgress(t("status.prepCancelled"));
 }));
 // Numbered steps where the page can switch an Ethos radio: 1. storage mode, 2. the drive.
 function showSteps() {

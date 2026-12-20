@@ -101,8 +101,8 @@ export class UpdaterService {
     await this.locked(() => resumeInstallation(this.requireStore(), bytes, listener));
   }
 
-  async cancel(): Promise<void> {
+  async cancel(listener: ProgressListener = () => {}): Promise<void> {
     if (this.native) return this.native.cancel();
-    await this.locked(() => cancelInstallation(this.requireStore()));
+    await this.locked(() => cancelInstallation(this.requireStore(), listener));
   }
 }

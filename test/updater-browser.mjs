@@ -222,6 +222,9 @@ try {
   check(true, "status bar shows the step while the status panel is out of view");
   const installed = await waitOperation(edge.page);
   check(await edge.page.locator("#status-bar").isHidden(), "status bar hidden once the action is over");
+  const installLog = await edge.page.locator("#activity-text").textContent();
+  check(installLog.includes("Removing temporary files") && /Verifying installation took \d+\.\d s/.test(installLog) &&
+    /files are already on the card unchanged/.test(installLog), "the log names each phase with the time it took, the unchanged files and the cleanup");
   check(installed.includes("Installed " + (quick ? "1" : "2") + " package"), "selected actual EdgeTX packages installed through the UI");
   check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes(byId("lua-scripts").version), "Lua scripts release read back");
   check(await read(edge.page, "SCRIPTS/RF2/settings.lua") === "pilot RF2 settings", "pilot settings preserved");
@@ -233,18 +236,22 @@ try {
 
   const fixture = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.1.0"' });
   const fixtureRelease = localRelease("lua-scripts", fixture, "1.1.0");
-  await edge.page.evaluate(async ({ release, data }) => {
+  const moved = await edge.page.evaluate(async ({ release, data }) => {
     const { BrowserCardStore } = await import("/app/browser-store.js");
     const { installPackage } = await import("/app/transaction.js");
     const store = new BrowserCardStore(await navigator.storage.getDirectory());
-    const original = store.write.bind(store);
-    store.write = async (path, bytes) => {
-      if (path === "SCRIPTS/RF2/MSP/test.lua") throw new Error("Simulated card removal");
-      await original(path, bytes);
-    };
+    // Files are moved into place where the browser can (OPFS can); the card goes away at one of
+    // them, so that move and the copy it would fall back to both fail.
+    const original = { write: store.write.bind(store), move: store.move.bind(store) };
+    let moves = 0;
+    const removed = (path) => { if (path === "SCRIPTS/RF2/MSP/test.lua") throw new Error("Simulated card removal"); };
+    store.write = async (path, bytes) => { removed(path); await original.write(path, bytes); };
+    store.move = async (from, to) => { removed(to); await original.move(from, to); moves++; };
     try { await installPackage(store, release, new Uint8Array(data)); }
     catch (error) { if (!String(error).includes("Simulated card removal")) throw error; }
+    return moves;
   }, { release: fixtureRelease, data: Array.from(fixture) });
+  check(moved > 0, "staged files are moved into place in the browser (FileSystemHandle.move)");
   await cardSelected(edge.page, "EdgeTX");
   check(await edge.page.locator("#recovery").isVisible() && await edge.page.locator("#cancel").isHidden(), "applying transaction displayed as recovery-only");
   await edge.page.locator("#resume").click();

@@ -1,11 +1,12 @@
 import type { CardStore, FileRecord, PackagePolicy, Phase, PreparedPackage, ProgressListener, Release, Transaction } from "./model.js";
 import { validateRelease } from "./catalog.js";
 import { decoder, encoder, isHash, sha256 } from "./hash.js";
-import { checkUniquePaths, key, parent, validPath, within } from "./paths.js";
+import { basename, checkUniquePaths, key, parent, validPath, within } from "./paths.js";
 import { isEntry, isAllowed, policyFor, protectedPath, validatePackagePaths } from "./policies.js";
 import { preparePackage } from "./prepare.js";
 import { recognise } from "./recognise.js";
 import { listFiles, matchesFile, requireFile, writeVerified } from "./store.js";
+import { note } from "./trace.js";
 
 export const WORKSPACE = "RFUPDATE";
 const STATE = WORKSPACE + "/transaction.json";
@@ -36,6 +37,14 @@ function validateTransaction(value: unknown): Transaction {
   if (total > maxTotalBytes) throw new Error("Unsupported updater state size.");
   checkUniquePaths(tx.files.map((file) => file.path));
   validatePackagePaths(policy, tx.files.map((file) => file.path));
+  // Files the card already held byte for byte: neither staged nor moved, verified in place.
+  if (tx.unchanged !== undefined) {
+    const paths = new Set(tx.files.map((file) => file.path));
+    if (!Array.isArray(tx.unchanged) || new Set(tx.unchanged).size !== tx.unchanged.length ||
+        tx.unchanged.some((path) => typeof path !== "string" || !paths.has(path) || isEntry(policy, path))) {
+      throw new Error("Invalid updater file record.");
+    }
+  }
   return tx;
 }
 
@@ -113,20 +122,75 @@ function samePlan(tx: Transaction, prepared: PreparedPackage): boolean {
   });
 }
 
+/** Whether the card holds the record's bytes at path; the size is asked first, so a file of another size is never read. */
+async function holds(store: CardStore, path: string, record: FileRecord): Promise<boolean> {
+  if (store.size && await store.size(path) !== record.size) return false;
+  return matchesFile(store, path, record);
+}
+
+/** The files the card already holds byte for byte. Entry files are always staged: the installation
+ * removes them before it restores them, last. One listing per folder, then only equal sizes are read. */
+async function findUnchanged(store: CardStore, policy: PackagePolicy, files: readonly FileRecord[], listener: ProgressListener): Promise<string[]> {
+  const folders = new Map<string, Promise<Set<string>>>();
+  const listing = (folder: string): Promise<Set<string>> => {
+    let names = folders.get(key(folder));
+    if (!names) {
+      names = (async () => {
+        // A folder whose parent does not hold it holds nothing; it is not looked up.
+        if (folder && !(await listing(parent(folder))).has("dir:" + key(basename(folder)))) return new Set<string>();
+        try {
+          return new Set((await store.list(folder)).map((entry) => (entry.kind === "directory" ? "dir:" : "file:") + key(entry.name)));
+        } catch { return new Set<string>(); } // a file where the folder would be: nothing unchanged there
+      })();
+      folders.set(key(folder), names);
+    }
+    return names;
+  };
+  const found: string[] = [];
+  const done = progressCounter("Comparing with the card", files.length, listener);
+  await parallel(files, async (file) => {
+    if (!isEntry(policy, file.path) && (await listing(parent(file.path))).has("file:" + key(basename(file.path))) &&
+        await holds(store, file.path, file)) found.push(file.path);
+    done(file.path);
+  });
+  listener({ phase: "Unchanged files", done: found.length, total: files.length });
+  return found;
+}
+
+type Location = "staged" | "placed";
+/** Where a file of the package is right now: verified in staging, or verified at its destination
+ * (unchanged from the start, or moved there while applying). Anything else stops before another write. */
+async function locate(store: CardStore, tx: Transaction, file: FileRecord): Promise<Location> {
+  if (await matchesFile(store, stagePath(file.path), file)) return "staged";
+  if ((tx.phase === "applying" || tx.unchanged?.includes(file.path)) && await matchesFile(store, file.path, file)) return "placed";
+  throw new Error("File verification failed: " + stagePath(file.path));
+}
+async function locateAll(store: CardStore, tx: Transaction, listener: ProgressListener): Promise<Map<string, Location>> {
+  const where = new Map<string, Location>();
+  const progress = progressCounter("Verifying staging", tx.files.length, listener);
+  await parallel(tx.files, async (file) => { where.set(file.path, await locate(store, tx, file)); progress(file.path); });
+  return where;
+}
+
 async function stage(store: CardStore, tx: Transaction, prepared: PreparedPackage, listener: ProgressListener) {
   if (!samePlan(tx, prepared)) throw new Error("Choose exactly the original package ZIP to resume staging.");
+  const unchanged = new Set(tx.unchanged ?? []);
   const progress = progressCounter("Staging package", prepared.files.length, listener);
   await parallel(prepared.files, async (file) => {
     const destination = stagePath(file.path);
-    if (!await matchesFile(store, destination, file)) await writeVerified(store, destination, file.bytes, file);
+    // Already in place (unchanged from the start, or moved there before an interruption): not written again.
+    if (!await matchesFile(store, destination, file) &&
+        !((unchanged.has(file.path) || tx.phase === "applying") && await matchesFile(store, file.path, file))) {
+      await writeVerified(store, destination, file.bytes, file);
+    }
     progress(file.path);
   });
-  await verifyFiles(store, tx.files, (file) => stagePath(file.path), "Verifying staging", listener);
+  await locateAll(store, tx, listener);
   if (tx.phase === "staging") await saveState(store, tx, "ready");
 }
 
-async function capacityProbe(store: CardStore, tx: Transaction, listener: ProgressListener) {
-  const size = tx.files.reduce((sum, file) => sum + file.size, 0);
+async function capacityProbe(store: CardStore, files: readonly FileRecord[], listener: ProgressListener) {
+  const size = files.reduce((sum, file) => sum + file.size, 0);
   listener({ phase: "Checking allocation", done: 0, total: size });
   // This real write is an early failure probe, not a physical free-space guarantee.
   await store.write(RESERVE, new Uint8Array(size));
@@ -205,24 +269,62 @@ async function prune(store: CardStore, policy: PackagePolicy, stale: readonly st
   for (const tree of policy.replaceTrees) await pruneEmpty(store, tree, policy);
 }
 
-async function copyGroup(store: CardStore, tx: Transaction, policy: PackagePolicy, entries: boolean, listener: ProgressListener) {
-  const files = tx.files.filter((file) => isEntry(policy, file.path) === entries);
-  const done = progressCounter(entries ? "Restoring entry files" : "Installing code and resources", files.length, listener);
+async function copyFile(store: CardStore, file: FileRecord) {
+  if (!await matchesFile(store, file.path, file)) {
+    const bytes = await requireFile(store, stagePath(file.path), file);
+    await writeVerified(store, file.path, bytes, file);
+  }
+}
+
+/** Code and resources: renamed from staging where the store can (nothing is copied; staging was
+ * verified before and every file is verified in place at the end), else copied as before. */
+async function placeGroup(store: CardStore, tx: Transaction, policy: PackagePolicy, where: Map<string, Location>, moving: { on: boolean }, listener: ProgressListener) {
+  const files = tx.files.filter((file) => !isEntry(policy, file.path));
+  const done = progressCounter("Installing code and resources", files.length, listener);
   await parallel(files, async (file) => {
     if (!isAllowed(policy, file.path)) throw new Error("Refusing to install outside the package.");
-    if (!await matchesFile(store, file.path, file)) {
-      const bytes = await requireFile(store, stagePath(file.path), file);
-      await writeVerified(store, file.path, bytes, file);
+    if (where.get(file.path) === "staged") {
+      if (moving.on) {
+        try { await store.move!(stagePath(file.path), file.path); where.set(file.path, "placed"); }
+        catch (error) {
+          // The browser cannot move here (or this one move failed): copy from now on. The file is
+          // looked up again first, since the failed move may still have taken place.
+          if (moving.on) note("Files are copied instead of moved: " + String(error));
+          moving.on = false;
+          where.set(file.path, await locate(store, { ...tx, phase: "applying" }, file));
+        }
+      }
+      if (where.get(file.path) === "staged") await copyFile(store, file);
     }
     done(file.path);
   });
 }
 
-async function cleanup(store: CardStore): Promise<void> {
-  // The caller must have validated the state as its own transaction before cleanup.
-  await store.remove(STAGING, true);
-  await store.remove(SCRATCH, true);
-  await store.remove(RESERVE);
+async function copyEntries(store: CardStore, tx: Transaction, policy: PackagePolicy, listener: ProgressListener) {
+  // Entry files are copied, so their staged copies survive a resume after the entries were removed again.
+  const files = tx.files.filter((file) => isEntry(policy, file.path));
+  const done = progressCounter("Restoring entry files", files.length, listener);
+  await parallel(files, async (file) => {
+    if (!isAllowed(policy, file.path)) throw new Error("Refusing to install outside the package.");
+    await copyFile(store, file);
+    done(file.path);
+  });
+}
+
+async function cleanup(store: CardStore, listener: ProgressListener): Promise<void> {
+  // The caller must have validated the state as its own transaction before cleanup. The temporary
+  // files are listed once and removed with progress: on a radio's slow USB storage this step alone
+  // took minutes while the status still showed the last verified file.
+  const trees = [STAGING, SCRATCH];
+  const files = (await Promise.all(trees.map((tree) => listFiles(store, tree)))).flat();
+  const done = progressCounter("Removing temporary files", files.length, listener);
+  for (const path of files) {
+    if (!trees.some((tree) => within(path, tree) && key(path) !== key(tree))) throw new Error("Refusing recursive removal outside updater staging.");
+    await store.remove(path);
+    done();
+  }
+  for (const tree of trees) await store.remove(tree, true); // only empty folders are left
+  await store.remove(RESERVE); // written by older versions of the page
   const remaining = await store.list(WORKSPACE);
   if (remaining.some((entry) => key(entry.name) !== "transaction.json" && key(entry.name) !== "transaction.json.crswap")) {
     throw new Error("Unexpected files remain in RFUPDATE; inspect them before clearing the transaction.");
@@ -235,7 +337,7 @@ async function cleanup(store: CardStore): Promise<void> {
 async function finish(store: CardStore, tx: Transaction, listener: ProgressListener) {
   await verifyFiles(store, tx.files, (file) => file.path, "Verifying installation", listener);
   if (tx.phase !== "complete") await saveState(store, tx, "complete");
-  await cleanup(store);
+  await cleanup(store, listener);
   listener({ phase: "Installation complete", done: 1, total: 1 });
 }
 
@@ -244,22 +346,24 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   await verifyCard(store, policy);
   if (tx.phase === "complete") { await finish(store, tx, listener); return; }
   if (tx.phase !== "ready" && tx.phase !== "applying") throw new Error("The package has not been fully staged.");
-  await verifyFiles(store, tx.files, (file) => stagePath(file.path), "Verifying staging", listener);
+  const where = await locateAll(store, tx, listener);
+  const moving = { on: !!store.move && (store.canMove?.() ?? true) };
   // Discover existing ownership and directory conflicts before the irreversible
   // phase whenever the old installation is still complete.
   await checkEntryPaths(store, policy);
   const stale = await planPrune(store, policy, tx);
   await checkDestinations(store, policy, tx, stale);
   if (tx.phase === "ready") {
-    await capacityProbe(store, tx, listener);
+    // Moving takes no new space, staging already proved it; only what is copied is probed.
+    const copied = tx.files.filter((file) => where.get(file.path) === "staged" && (!moving.on || isEntry(policy, file.path)));
+    if (!moving.on) await capacityProbe(store, copied, listener);
     // Persist the destructive boundary before removing a single installed entry.
     await saveState(store, tx, "applying");
   }
   await removeEntryFiles(store, policy);
   await prune(store, policy, stale, listener);
-  await copyGroup(store, tx, policy, false, listener);
-  // Keep the staging source intact throughout the installation.
-  await copyGroup(store, tx, policy, true, listener);
+  await placeGroup(store, tx, policy, where, moving, listener);
+  await copyEntries(store, tx, policy, listener);
   await finish(store, tx, listener);
 }
 
@@ -269,9 +373,11 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
   listener({ phase: "Checking archive", done: 0, total: 1 });
   const prepared = await preparePackage(release, bytes);
   listener({ phase: "Checking archive", done: 1, total: 1 });
+  const files = prepared.files.map(({ path, size, sha256 }) => ({ path, size, sha256 }));
+  const unchanged = await findUnchanged(store, policyFor(release.packageId), files, listener);
   const tx: Transaction = {
-    format: 1, phase: "staging", release: prepared.release, protectedCount: prepared.protectedCount,
-    files: prepared.files.map(({ path, size, sha256 }) => ({ path, size, sha256 }))
+    format: 1, phase: "staging", release: prepared.release, protectedCount: prepared.protectedCount, files,
+    ...(unchanged.length ? { unchanged } : {})
   };
   await saveState(store, tx, "staging");
   await stage(store, tx, prepared, listener);
@@ -292,10 +398,10 @@ export async function resumeInstallation(store: CardStore, bytes?: Uint8Array, l
   await apply(store, tx, listener);
 }
 
-export async function cancelInstallation(store: CardStore): Promise<void> {
+export async function cancelInstallation(store: CardStore, listener: ProgressListener = () => {}): Promise<void> {
   const tx = await pendingTransaction(store);
   if (!tx) throw new Error("There is no interrupted installation.");
   await verifyCard(store, policyFor(tx.release.packageId));
   if (tx.phase !== "staging" && tx.phase !== "ready") throw new Error("The existing installation has been modified. Resume the update to finish it.");
-  await cleanup(store);
+  await cleanup(store, listener);
 }

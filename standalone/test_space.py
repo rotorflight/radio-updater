@@ -1,4 +1,4 @@
-"""The free-space check before an install copies its staged files into place."""
+"""The free-space check before an install writes its first file to the card."""
 from collections import namedtuple
 from pathlib import Path
 import tempfile
@@ -22,7 +22,7 @@ class SpaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertGreater(cluster_size(directory), 0)
 
-    def test_short_card_is_refused_with_the_missing_megabytes_and_stays_resumable(self):
+    def test_short_card_is_refused_with_the_missing_megabytes_before_any_write(self):
         policies = Catalogue(CATALOGUE).policies
         release, data = build_archive(policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", RF1))
         with tempfile.TemporaryDirectory() as directory:
@@ -33,7 +33,8 @@ class SpaceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, r"Not enough free space on the card: \d+ MB more are needed\."):
                     Installer(policies, store).install(release, data)
             self.assertIsNone(store.read("SCRIPTS/RF/ui.lua"))
-            Installer(policies, store).resume(data)
+            self.assertIsNone(store.kind("RFUPDATE"), "nothing was written, so there is nothing to resume")
+            Installer(policies, store).install(release, data)
             self.assertEqual(store.read("SCRIPTS/RF/ui.lua"), b"return 2")
 
 

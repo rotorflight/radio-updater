@@ -7,6 +7,7 @@ import queue
 import tempfile
 import sys
 import threading
+import time
 import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -36,6 +37,10 @@ def version_label(path=None):
         return json.loads(path.read_text(encoding="utf-8"))["label"]
     except (OSError, ValueError, KeyError, TypeError):
         return "(version unknown, run npm run build)"
+
+
+# One-off steps whose duration says nothing.
+UNTIMED = ("Unchanged files", "Installation complete")
 
 
 def read_zip(path):
@@ -490,7 +495,15 @@ class App:
                 messagebox.showerror(t("status.saveLog"), str(error))
 
     def report(self, phase, done, total, detail):
-        self.events.put(("progress", (phase, done, total, detail)))
+        # Stamped where the work happens, so the time a phase took does not depend on the window.
+        self.events.put(("progress", (phase, done, total, detail, time.monotonic())))
+
+    def close_phase(self, now=None):
+        """Log how long the phase that just ended took (shared with the web page: status.phaseTook)."""
+        if self.last_phase and self.last_phase not in UNTIMED:
+            took = (now if now is not None else time.monotonic()) - self.phase_started
+            self.log_line(t("status.phaseTook", phase=i18n.phase(self.last_phase), seconds=f"{took:.1f}"))
+        self.last_phase = ""
 
     def worker(self, action, callback=None):
         if self.busy:
@@ -547,14 +560,16 @@ class App:
                             row.touched = True
                     continue
                 if event == "progress":
-                    phase, done, total, detail = value
+                    phase, done, total, detail, stamp = value
                     if phase != self.last_phase:
-                        self.log_line(i18n.phase(phase))
-                        self.last_phase = phase
+                        self.close_phase(stamp)
+                        self.log_line(t("status.unchanged", count=done, total=total) if phase == "Unchanged files" else i18n.phase(phase))
+                        self.last_phase, self.phase_started = phase, stamp
                     self.status.set(f"{i18n.phase(phase)} ({done}/{total})" + (f" — {detail}" if detail else ""))
                     self.progress.configure(maximum=max(1, total), value=done)
                 else:
                     self.busy = False
+                    self.close_phase()
                     if event == "error":
                         self.status.set(value)
                         self.log_line(value)

@@ -96,6 +96,26 @@ export class MemoryCard {
   async put(path, content) { await this.write(path, encoder.encode(content)); }
 }
 
+// A card that can rename a file into place, as Chromium's FileSystemHandle.move() does.
+export class MovingCard extends MemoryCard {
+  async move(from, to) {
+    await this.fault?.("move", to);
+    this.operations.push(["move", to]);
+    const item = this.files.get(from.toLowerCase());
+    if (!item) throw new Error("Missing file to move: " + from);
+    if (await this.kind(to) === "directory") throw new Error("Directory collision.");
+    const existing = this.files.get(to.toLowerCase());
+    const parts = to.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const directory = parts.slice(0, i).join("/");
+      if (await this.kind(directory) === "file") throw new Error("File collision.");
+      if (!this.folders.has(directory.toLowerCase())) this.folders.set(directory.toLowerCase(), directory);
+    }
+    this.files.delete(from.toLowerCase());
+    this.files.set(to.toLowerCase(), { path: existing?.path ?? to, bytes: item.bytes });
+  }
+}
+
 export const suiteFiles = {
   "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 1\nM.MINOR = 0\nM.PATCH = 0\n",
   "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "en"',
@@ -123,8 +143,8 @@ export const ethosFiles = {
   "audio/en/beep.wav": "new sound"
 };
 
-export async function edgetxCard() {
-  const card = new MemoryCard();
+export async function edgetxCard(Card = MemoryCard) {
+  const card = new Card();
   await card.put("RADIO/radio.yml", "board: tx16smk3\nsemver: 2.12.6\n");
   await card.put("MODELS/model.yml", "pilot model");
   await card.put("SCRIPTS/TOOLS/other.lua", "other tool");

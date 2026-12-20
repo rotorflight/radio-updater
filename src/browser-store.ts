@@ -124,6 +124,31 @@ export class BrowserCardStore implements CardStore {
     }
   }
 
+  /** Chromium has move() on a file handle (FileSystemFileHandle.prototype); elsewhere the installer copies. */
+  canMove(): boolean {
+    return typeof FileSystemFileHandle !== "undefined" && typeof (FileSystemFileHandle.prototype as { move?: unknown }).move === "function";
+  }
+
+  async move(from: string, to: string): Promise<void> {
+    validPath(from); validPath(to);
+    const source = await this.handle(from);
+    if (!source || source.kind !== "file") throw new Error("Missing file to move: " + from);
+    const dir = (await this.directory(parent(to), true))!;
+    const existing = await lookup(dir, basename(to), to);
+    if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + to);
+    // The name already on the card keeps its casing, as write() keeps it.
+    const name = existing?.name ?? basename(to);
+    const move = () => (source as FileSystemHandle & { move(parent: FileSystemDirectoryHandle, name: string): Promise<void> }).move(dir, name);
+    try { await traced("move " + from + " to " + to, move); }
+    catch (error) {
+      // Where a move does not replace an existing file, the old file goes first; the staged copy
+      // is still there if the move then fails, and the installer copies it instead.
+      if (!existing) throw error;
+      await traced("remove " + to + " before the move", () => dir.removeEntry(existing.name));
+      await traced("move " + from + " to " + to, move);
+    }
+  }
+
   async remove(path: string, recursive = false): Promise<void> {
     validPath(path);
     const dir = await this.directory(parent(path));

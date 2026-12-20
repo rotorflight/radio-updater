@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import tempfile
+from contextlib import contextmanager
 from urllib.parse import unquote, urlsplit, urljoin
 from urllib.request import Request, urlopen
 import zipfile
@@ -494,6 +495,9 @@ def prepare(policy, release, data):
         return records, contents, protected_count
 
 
+TREES = ("rfupdate/staging", "rfupdate/native-writes")  # the only trees removed recursively
+
+
 class CardStore:
     """Resolve each component within one selected volume; never follow links."""
     def __init__(self, root):
@@ -501,6 +505,28 @@ class CardStore:
         self.identity = self.root.lstat()
         if not stat.S_ISDIR(self.identity.st_mode):
             raise ValueError("Choose a directory.")
+        self.checked = None  # directories checked during one operation, see operation()
+
+    @contextmanager
+    def operation(self):
+        """Within one install, resume or cancel, a directory checked once (a real directory on the
+        card's volume, no link or mount) is not checked again for every file below it. The root is
+        still checked on every access and the last component of every path is checked each time;
+        the cache ends with the operation and forgets every directory that is removed."""
+        if self.checked is not None:
+            yield
+            return
+        self.checked = {}
+        try:
+            yield
+        finally:
+            self.checked = None
+
+    def forget(self, relative):
+        if self.checked:
+            key = relative.lower()
+            for name in [name for name in self.checked if name == key or name.startswith(key + "/")]:
+                del self.checked[name]
 
     def check_root(self):
         current = self.root.lstat()
@@ -520,7 +546,12 @@ class CardStore:
         current = self.root
         parts = relative.split("/") if relative else []
         for index, name in enumerate(parts):
-            if not current.is_dir():
+            prefix = "/".join(parts[:index + 1]).lower()
+            last = index == len(parts) - 1
+            if not last and self.checked is not None and prefix in self.checked:
+                current = self.checked[prefix]
+                continue
+            if (index == 0 or self.checked is None or "/".join(parts[:index]).lower() not in self.checked) and not current.is_dir():
                 raise ValueError(f"A file blocks a directory: {relative}")
             exact = current / name
             try:
@@ -532,11 +563,13 @@ class CardStore:
                 if matches:
                     exact = matches[0]
                     self.check_entry(exact)
-                elif create_parent and index < len(parts) - 1:
+                elif create_parent and not last:
                     exact.mkdir()
                     self.check_entry(exact)
                 else:
-                    return None if index < len(parts) - 1 or not create_parent else exact
+                    return None if not last or not create_parent else exact
+            if not last and self.checked is not None and exact.is_dir():
+                self.checked[prefix] = exact
             current = exact
         return current
 
@@ -557,6 +590,14 @@ class CardStore:
                 raise ValueError(f"Ambiguous casing: {item.name}")
             names[item.name.lower()] = (item.name, "directory" if stat.S_ISDIR(self.check_entry(item).st_mode) else "file")
         return list(names.values())
+
+    def size(self, path):
+        """The size of a regular file without reading it; None when there is none."""
+        resolved = self.resolve(path)
+        if resolved is None:
+            return None
+        info = self.check_entry(resolved)
+        return info.st_size if stat.S_ISREG(info.st_mode) else None
 
     def read(self, path):
         resolved = self.resolve(path)
@@ -594,11 +635,23 @@ class CardStore:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def move(self, source, destination):
+        """Rename a file into place on the same card: no data is copied, and the rename either
+        happens or not. An existing file at the destination is replaced, as write() replaces it."""
+        origin = self.resolve(source)
+        if origin is None or not stat.S_ISREG(self.check_entry(origin).st_mode):
+            raise ValueError(f"Missing file to move: {source}")
+        target = self.resolve(destination, True)
+        if target.exists() and not stat.S_ISREG(self.check_entry(target).st_mode):
+            raise ValueError(f"A directory blocks a file: {destination}")
+        self.check_root()
+        os.replace(origin, target)
+
     def remove(self, path, recursive=False):
         resolved = self.resolve(path)
         if resolved is None:
             return
-        if recursive and path.lower() not in ("rfupdate/staging", "rfupdate/native-writes"):
+        if recursive and path.lower() not in TREES:
             raise ValueError("Refusing recursive removal outside updater staging.")
         if self.kind(path) == "directory":
             if recursive:
@@ -606,13 +659,46 @@ class CardStore:
             resolved.rmdir()
         else:
             resolved.unlink()
+        self.forget(path)
 
-    def clear_tree(self, path):
-        for name, kind in self.list(path):
-            child = path + "/" + name
-            if kind == "directory":
-                self.clear_tree(child)
-            self.remove(child)
+    def walk_tree(self, path):
+        """Every file and folder below one of the updater's own trees, found in a single walk;
+        each entry is checked as resolve() checks a path (no link, no mount, the card's volume).
+        Returns (files, folders), folders deepest first."""
+        if path.lower() not in TREES:
+            raise ValueError("Refusing recursive removal outside updater staging.")
+        resolved = self.resolve(path)
+        if resolved is None:
+            return [], []
+        if not stat.S_ISDIR(self.check_entry(resolved).st_mode):
+            raise ValueError(f"Expected a directory: {path}")
+        files, folders, pending = [], [], [resolved]
+        while pending:
+            current = pending.pop()
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    item = Path(entry.path)
+                    # lstat, not entry.stat(): on Windows a directory entry carries no device number.
+                    info = self.check_entry(item)
+                    if stat.S_ISDIR(info.st_mode):
+                        folders.append(item)
+                        pending.append(item)
+                    else:
+                        files.append(item)
+        folders.sort(key=lambda folder: len(folder.parts), reverse=True)
+        return files, folders
+
+    def clear_tree(self, path, files=None, folders=None, tick=lambda: None):
+        """Empty one of the updater's own trees (walked by walk_tree) and keep the tree itself."""
+        if files is None:
+            files, folders = self.walk_tree(path)
+        self.check_root()
+        for item in files:
+            item.unlink()
+            tick()
+        for folder in folders:
+            folder.rmdir()
+        self.forget(path)
 
 
 def cluster_size(root):
@@ -732,7 +818,15 @@ class Installer:
             total += record["size"]
         if total > MAX_EXPANDED:
             raise ValueError("Unsupported updater state size.")
-        validate_package_paths(policy_for_release(self.policies, release), [record["path"] for record in tx["files"]])
+        policy = policy_for_release(self.policies, release)
+        validate_package_paths(policy, [record["path"] for record in tx["files"]])
+        # Files the card already held byte for byte when the installation was planned: they are
+        # neither staged nor moved, and verified in place like every other file.
+        unchanged = tx.get("unchanged", [])
+        paths = {record["path"] for record in tx["files"]}
+        if (not isinstance(unchanged, list) or len(set(unchanged)) != len(unchanged)
+                or any(not isinstance(path, str) or path not in paths or entry_file(policy, path) for path in unchanged)):
+            raise ValueError("Invalid updater file record.")
         return tx
 
     def pending(self):
@@ -776,6 +870,11 @@ class Installer:
         data = self.store.read(path)
         return data is not None and len(data) == record["size"] and sha(data) == record["sha256"]
 
+    def holds(self, path, record):
+        """Whether the card holds the record's bytes at path; the size is asked first, so a file
+        of another size is never read."""
+        return self.store.size(path) == record["size"] and self.matches(path, record)
+
     def verify(self, path, record):
         if not self.matches(path, record):
             raise ValueError(f"File verification failed: {path}")
@@ -790,17 +889,55 @@ class Installer:
             action(record)
             self.progress(phase, i, len(records), record["path"])
 
+    def unchanged(self, policy, records):
+        """The files the card already holds byte for byte. Entry files are always staged: the
+        installation removes them before it restores them, last."""
+        found = []
+        folders = {}
+
+        def compare(record):
+            path = record["path"]
+            folder = path.rsplit("/", 1)[0] if "/" in path else ""
+            if folder.lower() not in folders:
+                try:  # one listing per folder; a missing folder or a file in its way holds nothing
+                    folders[folder.lower()] = {name.lower() for name, kind in self.store.list(folder) if kind == "file"}
+                except (OSError, ValueError):
+                    folders[folder.lower()] = set()
+            if (not entry_file(policy, path) and path.rsplit("/", 1)[-1].lower() in folders[folder.lower()]
+                    and self.holds(path, record)):
+                found.append(path)
+
+        self.group(records, "Comparing with the card", compare)
+        self.progress("Unchanged files", len(found), len(records), "")
+        return found
+
+    def source(self, tx, record):
+        """Where a file of the package is right now: "staged" (verified in staging) or "placed"
+        (verified at its destination: unchanged from the start, or moved there while applying).
+        Anything else stops the installation before another card write."""
+        path = record["path"]
+        if self.matches(f"{STAGING}/{path}", record):
+            return "staged"
+        if (tx["phase"] == "applying" or path in tx.get("unchanged", ())) and self.matches(path, record):
+            return "placed"
+        raise ValueError(f"File verification failed: {STAGING}/{path}")
+
     def stage(self, tx, records, contents):
         if {rec["path"]: rec for rec in records} != {rec["path"]: rec for rec in tx["files"]}:
             raise ValueError("Choose exactly the original package ZIP to resume staging.")
+        unchanged = set(tx.get("unchanged", ()))
 
         def stage_file(record):
-            path = f"{STAGING}/{record['path']}"
-            if not self.matches(path, record):
-                self.write(path, contents[record["path"]], record)
+            path = record["path"]
+            if self.matches(f"{STAGING}/{path}", record):
+                return
+            # Already in place: unchanged from the start, or moved there before an interruption.
+            if (path in unchanged or tx["phase"] == "applying") and self.matches(path, record):
+                return
+            self.write(f"{STAGING}/{path}", contents[path], record)
 
         self.group(records, "Staging package", stage_file)
-        self.group(records, "Verifying staging", lambda record: self.verify(f"{STAGING}/{record['path']}", record))
+        self.group(records, "Verifying staging", lambda record: self.source(tx, record))
         if tx["phase"] == "staging":
             self.save(tx, "ready")
 
@@ -852,9 +989,22 @@ class Installer:
             self.store.remove(path)
 
     def cleanup(self):
-        for path in (STAGING, SCRATCH):
-            self.store.remove(path, True)
-        self.store.remove(RESERVE)
+        # The temporary files go in one walk per tree, with progress: on a radio's slow USB storage
+        # this step alone took minutes while the status still showed the last verified file.
+        trees = [(path, self.store.walk_tree(path)) for path in (STAGING, SCRATCH)]
+        total = sum(len(files) for _, (files, _) in trees)
+        done = [0]
+
+        def tick():
+            done[0] += 1
+            if done[0] % 25 == 0 or done[0] == total:
+                self.progress("Removing temporary files", done[0], total, "")
+
+        self.progress("Removing temporary files", 0, total, "")
+        for path, (files, folders) in trees:
+            self.store.clear_tree(path, files, folders, tick)
+            self.store.remove(path)
+        self.store.remove(RESERVE)  # written by older versions of the web page
         if any(name.lower() not in ("transaction.json", "transaction.json.crswap") for name, _ in self.store.list(WORKSPACE)):
             raise ValueError("Unexpected files remain in RFUPDATE; inspect them before clearing.")
         self.store.remove(STATE + ".crswap")
@@ -869,6 +1019,18 @@ class Installer:
         self.cleanup()
         self.progress("Installation complete", 1, 1, "")
 
+    def check_space(self, records, phase):
+        """The system says how much is free; writing and reading back a file of the needed size
+        told the same and took long on a radio's slow USB storage."""
+        total = sum(record["size"] for record in records)
+        self.progress(phase, 0, total, "")
+        free = shutil.disk_usage(self.store.root).free
+        needed = space_needed([record["size"] for record in records], cluster_size(self.store.root))
+        if free < needed:
+            missing = -(-(needed - free) // (1024 * 1024))
+            raise ValueError(f"Not enough free space on the card: {missing} MB more are needed.")
+        self.progress(phase, total, total, "")
+
     def apply(self, tx):
         policy = self.policy(tx["release"])
         if tx["phase"] == "complete":
@@ -876,7 +1038,12 @@ class Installer:
             return
         if tx["phase"] not in ("ready", "applying"):
             raise ValueError("The package has not been fully staged.")
-        self.group(tx["files"], "Verifying staging", lambda record: self.verify(f"{STAGING}/{record['path']}", record))
+        where = {}
+
+        def locate(record):
+            where[record["path"]] = self.source(tx, record)
+
+        self.group(tx["files"], "Verifying staging", locate)
         entries = [entry + suffix for entry in policy["entryFiles"] for suffix in ("", "c", ".crswap", "c.crswap")]
         for path in entries:
             if self.store.kind(path) == "directory":
@@ -886,16 +1053,9 @@ class Installer:
                  if not protected(policy, path) and path.lower() not in wanted]
         self.check_destinations(tx, policy, stale)
         if tx["phase"] == "ready":
-            total = sum(record["size"] for record in tx["files"])
-            self.progress("Checking allocation", 0, total, "")
-            # The system says how much is free; writing and reading back a file of the package's
-            # size told the same and took long on a radio's slow USB storage.
-            free = shutil.disk_usage(self.store.root).free
-            needed = space_needed([record["size"] for record in tx["files"]], cluster_size(self.store.root))
-            if free < needed:
-                missing = -(-(needed - free) // (1024 * 1024))
-                raise ValueError(f"Not enough free space on the card: {missing} MB more are needed.")
-            self.progress("Checking allocation", total, total, "")
+            # Staged files are moved into place, which takes no new space; only the entry files
+            # are copied (their staged copies are kept until the end).
+            self.check_space([record for record in tx["files"] if entry_file(policy, record["path"])], "Checking allocation")
             self.save(tx, "applying")
         for path in entries:
             self.store.remove(path)
@@ -908,7 +1068,16 @@ class Installer:
         for tree in policy["replaceTrees"]:
             self.prune_empty(tree, policy)
 
+        def place(record):
+            # A rename on the same card: nothing is copied. Staging was verified above and the
+            # file is verified again in place at the end. A file already in place stays as it is.
+            if where[record["path"]] == "staged":
+                self.store.move(f"{STAGING}/{record['path']}", record["path"])
+                where[record["path"]] = "placed"
+
         def copy(record):
+            # Entry files are copied, so their staged copies survive a resume after the entries
+            # were removed again.
             path = record["path"]
             if not self.matches(path, record):
                 data = self.store.read(f"{STAGING}/{path}")
@@ -916,38 +1085,47 @@ class Installer:
                     raise ValueError(f"Staging verification failed: {path}")
                 self.write(path, data, record)
 
-        for entries_only in (False, True):
-            records = [record for record in tx["files"] if entry_file(policy, record["path"]) == entries_only]
-            self.group(records, "Restoring entry files" if entries_only else "Installing code and resources", copy)
+        self.group([record for record in tx["files"] if not entry_file(policy, record["path"])],
+                   "Installing code and resources", place)
+        self.group([record for record in tx["files"] if entry_file(policy, record["path"])], "Restoring entry files", copy)
         self.finish(tx)
 
     def install(self, release, data):
-        policy = self.policy(release)
-        if self.pending():
-            raise ValueError("Finish or cancel the existing updater transaction first.")
-        records, contents, count = prepare(policy, release, data)
-        tx = dict(format=1, phase="staging", release=release, files=records, protectedCount=count)
-        self.save(tx, "staging")
-        self.stage(tx, records, contents)
-        self.apply(tx)
+        with self.store.operation():
+            policy = self.policy(release)
+            if self.pending():
+                raise ValueError("Finish or cancel the existing updater transaction first.")
+            records, contents, count = prepare(policy, release, data)
+            unchanged = self.unchanged(policy, records)
+            kept = set(unchanged)
+            # Before the first card write: staging needs the space of every file it writes.
+            self.check_space([record for record in records if record["path"] not in kept], "Checking free space")
+            tx = dict(format=1, phase="staging", release=release, files=records, protectedCount=count)
+            if unchanged:
+                tx["unchanged"] = unchanged
+            self.save(tx, "staging")
+            self.stage(tx, records, contents)
+            self.apply(tx)
 
     def resume(self, data=None):
-        tx = self.pending()
-        if not tx:
-            raise ValueError("There is no interrupted installation.")
-        policy = self.policy(tx["release"])
-        if tx["phase"] == "staging" and data is None:
-            raise ValueError("Provide the original ZIP to complete staging.")
-        if data is not None and tx["phase"] != "complete":
-            records, contents, _ = prepare(policy, tx["release"], data)
-            self.stage(tx, records, contents)
-        self.apply(tx)
+        with self.store.operation():
+            tx = self.pending()
+            if not tx:
+                raise ValueError("There is no interrupted installation.")
+            policy = self.policy(tx["release"])
+            if tx["phase"] == "staging" and data is None:
+                raise ValueError("Provide the original ZIP to complete staging.")
+            if data is not None and tx["phase"] != "complete":
+                records, contents, _ = prepare(policy, tx["release"], data)
+                self.stage(tx, records, contents)
+            self.apply(tx)
 
     def cancel(self):
-        tx = self.pending()
-        if not tx:
-            raise ValueError("There is no interrupted installation.")
-        self.policy(tx["release"])
-        if tx["phase"] not in ("staging", "ready"):
-            raise ValueError("The existing installation has been modified. Resume the update.")
-        self.cleanup()
+        with self.store.operation():
+            tx = self.pending()
+            if not tx:
+                raise ValueError("There is no interrupted installation.")
+            self.policy(tx["release"])
+            if tx["phase"] not in ("staging", "ready"):
+                raise ValueError("The existing installation has been modified. Resume the update.")
+            self.cleanup()

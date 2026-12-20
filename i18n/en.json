@@ -213,5 +213,11 @@
  "development.languagesFailed": "Languages of {branch} could not be looked up: {error}",
  "development.branchesFailed": "Branches of {package} could not be looked up, so none are offered: {error}",
  "development.building": "Building {branch} {commit} ...",
- "development.built": "Built {branch} {commit} | SHA-256 of the built package {sha}"
+ "development.built": "Built {branch} {commit} | SHA-256 of the built package {sha}",
+ "phase.Comparing with the card": "Comparing with the card",
+ "phase.Unchanged files": "Unchanged files",
+ "phase.Checking free space": "Checking free space",
+ "phase.Removing temporary files": "Removing temporary files",
+ "status.phaseTook": "{phase} took {seconds} s",
+ "status.unchanged": "{count} of {total} files are already on the card unchanged and are not written again"
 }
