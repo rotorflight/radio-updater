@@ -24,13 +24,20 @@ let session: CardSession | null = null;
 let busy = true;
 let catalogueFailed = false;
 const choices = new Map<PackageId, { release: Release; checked: boolean }>();
+// The first lines (version, browser, support) stay when the log is trimmed, so a saved log
+// always says where it came from.
+const activityHead: string[] = [];
 const activityLines: string[] = [];
 let lastPhase = "";
-function logActivity(message: string) {
-  activityLines.push("[" + new Date().toLocaleTimeString() + "] " + message);
-  // Long enough for a debug run through a whole card, so a saved log still holds its start.
-  if (activityLines.length > 5000) activityLines.shift();
-  const log = el("activity-text"); log.textContent = activityLines.join("\n"); log.scrollTop = log.scrollHeight;
+function logActivity(message: string, head = false) {
+  const line = "[" + new Date().toLocaleTimeString() + "] " + message;
+  (head ? activityHead : activityLines).push(line);
+  const log = el("activity-text");
+  // Long enough for a debug run through a whole card. Appending keeps a long debug run cheap;
+  // the text is rebuilt only when old lines are dropped.
+  if (activityLines.length > 5000) { activityLines.splice(0, 1000); log.textContent = activityHead.concat(activityLines).join("\n") + "\n"; }
+  else log.append(line + "\n");
+  log.scrollTop = log.scrollHeight;
   button("save-log").disabled = false;
 }
 
@@ -413,7 +420,7 @@ button("switch-ethos").addEventListener("click", () => void runAction(async () =
   }
 }));
 button("save-log").addEventListener("click", () => {
-  const url = URL.createObjectURL(new Blob([activityLines.join("\n") + "\n"], { type: "text/plain" }));
+  const url = URL.createObjectURL(new Blob([activityHead.concat(activityLines).join("\n") + "\n"], { type: "text/plain" }));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = "rotorflight-updater-log.txt"; anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 });
@@ -436,24 +443,28 @@ languageSelect.addEventListener("change", () => void runAction(async () => {
 translatePage();
 showCapabilities();
 showSteps();
-setTraceSink(logActivity);
-// Off by default; remembered in this browser while testing goes on.
-const debugLog = input("debug-log");
-debugLog.checked = localStorage.getItem("updater.debugLog") === "1";
-setVerbose(debugLog.checked);
-debugLog.addEventListener("change", () => {
-  setVerbose(debugLog.checked);
-  localStorage.setItem("updater.debugLog", debugLog.checked ? "1" : "0");
-  logActivity("Debug log " + (debugLog.checked ? "on" : "off"));
-});
-// The head of every saved log: which build, which browser, and what it supports.
-logActivity("Updater " + el("updater-version").textContent + " | " + navigator.userAgent);
-logActivity("Supported: " + capabilities(environment()).map((c) => c.id + "=" + (c.available ? "yes" : "no")).join(", "));
 void ethosUsbState().then(showEthosState).catch(() => {});
 watchEthos(showEthosState);
 el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
 busy = false;
+// Diagnostics come after the page is usable: nothing here may leave the buttons disabled.
+setTraceSink(logActivity);
+try {
+  logActivity("Updater " + el("updater-version")?.textContent + " | " + navigator.userAgent, true);
+  logActivity("Supported: " + capabilities(environment()).map((c) => c.id + "=" + (c.available ? "yes" : "no")).join(", "), true);
+  // Off by default; remembered in this browser while testing goes on.
+  const debugLog = document.getElementById("debug-log") as HTMLInputElement | null;
+  if (debugLog) {
+    try { debugLog.checked = localStorage.getItem("updater.debugLog") === "1"; } catch { debugLog.checked = false; }
+    setVerbose(debugLog.checked);
+    debugLog.addEventListener("change", () => {
+      setVerbose(debugLog.checked);
+      try { localStorage.setItem("updater.debugLog", debugLog.checked ? "1" : "0"); } catch { /* not remembered */ }
+      logActivity("Debug log " + (debugLog.checked ? "on" : "off"));
+    });
+  }
+} catch (error) { console.error(error); }
 void runAction(loadCatalogue);
 void loadDesktopRelease();
 // Installable as an app; the worker keeps its own copy of the catalogue for offline use.

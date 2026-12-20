@@ -26,7 +26,9 @@ test("a quick step writes nothing unless the debug log is on", async () => {
 test("a failed step keeps its error and names it in the debug log", async () => {
   setTraceSink((line) => lines.push(line)); setVerbose(true);
   await assert.rejects(traced("open file x", async () => { throw new DOMException("gone", "NotFoundError"); }), { name: "NotFoundError" });
-  assert.match(lines[0], /failed after \d+ ms: NotFoundError/);
+  assert.match(lines[0], /^open file x \| not there after \d+ ms$/);
+  await assert.rejects(traced("write x", async () => { throw new DOMException("denied", "NotAllowedError"); }), { name: "NotAllowedError" });
+  assert.match(lines[1], /failed after \d+ ms: NotAllowedError/);
 });
 
 // A card folder whose answers to one name never come back, as a stalled storage access would.

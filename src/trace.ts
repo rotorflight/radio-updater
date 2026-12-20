@@ -40,7 +40,9 @@ export async function traced<T>(label: string, work: () => Promise<T>): Promise<
     debug(label + " | " + elapsed(start));
     return value;
   } catch (error) {
-    debug(label + " | failed after " + elapsed(start) + ": " + reason(error));
+    // A missing file is the normal answer to most probes, not an error.
+    if (error instanceof DOMException && error.name === "NotFoundError") debug(label + " | not there after " + elapsed(start));
+    else debug(label + " | failed after " + elapsed(start) + ": " + reason(error));
     throw error;
   } finally {
     clearTimeout(timer);

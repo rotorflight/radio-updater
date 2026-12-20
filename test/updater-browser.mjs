@@ -181,7 +181,14 @@ try {
     "SCRIPTS/RF2/settings.lua": "pilot RF2 settings",
     "SCRIPTS/TOOLS/rf2.lua": "old RF2 tool"
   });
+  await edge.page.locator("#debug-log").check();
   await cardSelected(edge.page, "EdgeTX");
+  const activity = await edge.page.locator("#activity-text").textContent();
+  check(/Updater \S+ \| Mozilla/.test(activity) && /Supported: secure=yes, cardAccess=yes/.test(activity), "activity log starts with version, browser and support");
+  check(activity.includes("Folder chosen: ") && /Card read: EdgeTX in \d+ ms/.test(activity), "card selection steps are logged");
+  check(/read RADIO\/radio\.yml \| \d+ ms/.test(activity) && /open file sdcard\.cpuid \| not there after \d+ ms/.test(activity), "debug log times each card access");
+  await edge.page.locator("#debug-log").uncheck();
+  check(await edge.page.evaluate(() => localStorage.getItem("updater.debugLog")) === "0", "debug log switch is remembered");
   check(await edge.page.locator("#card-details").textContent().then((text) => text.includes("tx16smk3")), "EdgeTX card and installed software detected");
   check(await edge.page.locator('[data-package="ethos-suite"]').count() === 0, "incompatible software omitted");
   if (quick) await edge.page.locator('[data-package="edgetx-suite"] input[type=checkbox]').uncheck();
