@@ -1,0 +1,1 @@
+- A card whose folders are named in other casing than the updater asks for (for example logs instead of LOGS) is no longer refused with "Ambiguous casing" on Windows.

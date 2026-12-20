@@ -1,0 +1,1 @@
+- The web page shows what the browser can do (writing to the card, the Ethos storage switch, opening offline, installing as an app), says what to do after switching an Ethos radio to storage mode, and offers card access in Chrome on Android tablets too (slowly: Android's storage access writes much more slowly than a computer).
