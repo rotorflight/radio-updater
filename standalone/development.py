@@ -84,6 +84,31 @@ def discover_branches(package):
     return sorted(branches, key=lambda branch: (not branch.default, branch.name.casefold()))
 
 
+def commit_date(package, commit):
+    """The committer date (YYYY-MM-DD) of an official commit, or "" when GitHub does not say."""
+    if not COMMIT.fullmatch(commit or ""):
+        raise ValueError("Invalid commit.")
+    row = json.loads(fetch(f"https://api.github.com/repos/{repository(package)}/commits/{commit}", 4 * 1024 * 1024))
+    date = (((row.get("commit") or {}).get("committer") or {}).get("date") or "")[:10] if isinstance(row, dict) else ""
+    return date if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else ""
+
+
+def version_entry(branch, date=""):
+    """How a branch reads in a package's Version list: "master (abc1234, 2026-12-01)"."""
+    return f"{branch.name} ({branch.commit[:7]}" + (f", {date})" if date else ")")
+
+
+def discover_version_entries(package):
+    """The package's official branches for the Version list, default branch first, the
+    default branch with its commit date. Raises when GitHub cannot be reached."""
+    branches = discover_branches(package)
+    try:
+        date = commit_date(package, branches[0].commit)
+    except (OSError, ValueError):
+        date = ""  # the entries still appear, only without the date
+    return [(branch, date if branch.default else "") for branch in branches]
+
+
 def _one_line(text, limit=60):
     text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
     return text if len(text) <= limit else text[:limit - 1] + "\u2026"

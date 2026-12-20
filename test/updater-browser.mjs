@@ -42,6 +42,14 @@ async function newContext(support = true) {
         { tag_name: "release/0.1.1", name: "Rotorflight Updater 0.1.1", prerelease: false, draft: false, html_url: "https://github.com/rotorflight/radio-updater/releases/tag/release/0.1.1",
           assets: ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"].map(asset) }]) });
     }
+    // Master and the branches of the Lua scripts; the other packages answer 404, as a refused
+    // GitHub request would, so both the branch entries and the single fallback line are seen.
+    const json = (body) => route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const scripts = "https://api.github.com/repos/rotorflight/rotorflight-lua-scripts";
+    const address = route.request().url();
+    if (address === scripts) return json({ default_branch: "master" });
+    if (address.startsWith(scripts + "/branches?")) return json([{ name: "RF-1.0.x", commit: { sha: "b".repeat(40) } }, { name: "master", commit: { sha: "a".repeat(40) } }]);
+    if (address === scripts + "/commits/" + "a".repeat(40)) return json({ commit: { committer: { date: "2026-12-01T10:00:00Z" } } });
     const id = Number(route.request().url().split("/").at(-1));
     const release = catalog.releases.find((item) => item.githubAssetId === id);
     if (!release) return route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" }, body: "{}" });
@@ -127,7 +135,19 @@ try {
   check(withTest.some((name) => name.includes("(release candidate)")) === luaChannels.has("candidate") &&
     withTest.some((name) => name.includes("(snapshot)")) === luaChannels.has("snapshot"), "the box adds exactly the test versions the catalogue has");
   check(!/\(/.test(withTest[0]), "releases stay first with the box");
+  await fallback.page.waitForFunction(() => document.querySelector('[data-package="lua-scripts"] option[data-development]')?.textContent.startsWith("master ("));
+  const developmentEntries = (id) => fallback.page.locator('[data-package="' + id + '"] select[data-field=version] option[data-development]')
+    .evaluateAll((options) => options.map((option) => [option.textContent, option.disabled]));
+  check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-1.0.x (bbbbbbb) | desktop app only", true]]) &&
+    (await versionNames()).slice(-2)[0].startsWith("master ("),
+    "with the box, master and the branches follow the releases, disabled, as entries of the desktop app");
+  check(JSON.stringify(await developmentEntries("ethos-suite")) === JSON.stringify([["master / branches | desktop app only", true]]),
+    "where GitHub does not answer, a single disabled line stands for master and the branches");
+  check((await scriptsRow.locator(".development-note a").getAttribute("href")).length > 0 &&
+    (await scriptsRow.locator(".development-note").textContent()).includes("desktop app"), "the row points to the desktop app");
   await fallback.page.locator("#include-test").uncheck();
+  check(await fallback.page.locator("option[data-development]").count() === 0 && await fallback.page.locator(".development-note").count() === 0,
+    "without the box no development entry is listed");
   check(await fallback.page.locator("h1").textContent() === "Update your radio", "the page starts in the browser's language (English)");
   await fallback.page.locator("#ui-language").selectOption("de");
   await fallback.page.waitForFunction((title) => document.querySelector("h1").textContent === title &&

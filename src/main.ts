@@ -9,6 +9,7 @@ import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 import { setTraceSink, setVerbose } from "./trace.js";
+import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -24,6 +25,21 @@ let session: CardSession | null = null;
 let busy = true;
 let catalogueFailed = false;
 const choices = new Map<PackageId, { release: Release; checked: boolean }>();
+// Master and the official branches per package, looked up once when test versions are first
+// shown. The desktop app builds and installs them; the page lists them, disabled, so both show
+// the same Version list.
+const development = new Map<PackageId, VersionEntry[]>();
+let developmentRequested = false;
+let developmentRender = false;
+function discoverDevelopment() {
+  if (developmentRequested) return;
+  developmentRequested = true;
+  for (const id of Object.keys(policies) as PackageId[]) {
+    discoverVersionEntries(id).then((entries) => { development.set(id, entries); },
+      (error) => logActivity(t("development.branchesFailed", { package: policyFor(id).name, error: errorText(error) })))
+      .then(() => { if (busy) developmentRender = true; else renderPackages(); });
+  }
+}
 // The first lines (version, browser, support) stay when the log is trimmed, so a saved log
 // always says where it came from.
 const activityHead: string[] = [];
@@ -202,6 +218,14 @@ function renderPackages() {
       changeLanguage();
     };
     for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0], { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") })));
+    if (includeTest) {
+      // Built from source by the desktop app only; listed so the page offers the same choices.
+      const entries = development.get(id);
+      const offered = entries?.length ? entries.map((entry) => versionEntry(entry) + " | " + t("packages.desktopOnly")) : [t("packages.developmentDesktopOnly")];
+      for (const text of offered) {
+        const entry = option("", text); entry.disabled = true; entry.dataset.development = "1"; versions.append(entry);
+      }
+    }
     versions.value = preferred.tag;
     versions.addEventListener("change", changeVersion); languages.addEventListener("change", changeLanguage);
     changeVersion();
@@ -217,9 +241,21 @@ function renderPackages() {
     const fields = document.createElement("div"); fields.className = "fields";
     fields.append(field(t("packages.version"), versions), field(t("packages.language"), languages));
     const footer = document.createElement("div"); footer.className = "package-footer"; footer.append(metadata, download);
-    row.append(fields, footer); list.append(row);
+    row.append(fields, footer);
+    if (includeTest) row.append(developmentNote());
+    list.append(row);
   }
   updateAvailability();
+}
+
+function developmentNote() {
+  const note = document.createElement("p"); note.className = "muted development-note";
+  const link = document.createElement("a");
+  link.textContent = t("packages.developmentLink");
+  link.href = desktopRelease ? "#desktop-panel" : "https://github.com/rotorflight/radio-updater/releases";
+  if (!desktopRelease) link.rel = "noopener";
+  note.append(t("packages.developmentNote") + " ", link);
+  return note;
 }
 
 async function refreshCard() {
@@ -241,7 +277,10 @@ async function runAction(work: () => Promise<void>) {
         try { await refreshCard(); } catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); }
       }
     }
-  } finally { busy = false; updateAvailability(); }
+  } finally {
+    busy = false; updateAvailability();
+    if (developmentRender) { developmentRender = false; renderPackages(); }
+  }
 }
 
 function catalogueLabel() {
@@ -340,7 +379,7 @@ button("choose-card").addEventListener("click", () => void runAction(async () =>
   }
 }));
 button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
-input("include-test").addEventListener("change", renderPackages);
+input("include-test").addEventListener("change", () => { if (input("include-test").checked) discoverDevelopment(); renderPackages(); });
 button("install-selected").addEventListener("click", () => void runAction(installSelected));
 el<HTMLFormElement>("local-form").addEventListener("submit", (event) => { event.preventDefault(); void runAction(installLocal); });
 button("resume").addEventListener("click", () => void runAction(() => resume()));

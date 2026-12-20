@@ -203,5 +203,15 @@
  "desktop.system.macos": "macOS",
  "desktop.system.linux": "Linux",
  "desktop.appleSilicon": "Apple-Chip",
- "desktop.intel": "Intel"
+ "desktop.intel": "Intel",
+ "packages.developmentBuild": "Entwicklungsversion | wird beim Installieren auf diesem Computer aus dem Quellcode gebaut",
+ "packages.desktopOnly": "nur in der Desktop-App",
+ "packages.developmentDesktopOnly": "master / Branches | nur in der Desktop-App",
+ "packages.developmentNote": "Master und Branches baut die Desktop-App aus dem Quellcode; die Webseite kann sie nicht bauen.",
+ "packages.developmentLink": "Zur Desktop-App",
+ "development.loadingLanguages": "Die Sprachen dieses Commits werden ermittelt...",
+ "development.languagesFailed": "Die Sprachen von {branch} konnten nicht ermittelt werden: {error}",
+ "development.branchesFailed": "Die Branches von {package} konnten nicht ermittelt werden, daher werden keine angeboten: {error}",
+ "development.building": "{branch} {commit} wird gebaut ...",
+ "development.built": "{branch} {commit} gebaut | SHA-256 des gebauten Pakets {sha}"
 }

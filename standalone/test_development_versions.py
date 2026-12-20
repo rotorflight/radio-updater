@@ -1,0 +1,148 @@
+"""Master and the official branches in each package's Version list (desktop app): offered only
+with test versions, discovered in the background, built and installed through the installer."""
+from pathlib import Path
+import tempfile
+import time
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+import i18n
+from app import App, catalogue_path
+from core import CardStore, Catalogue, Installer, recognise
+from development import Branch, build_archive
+from self_test import EDGE_CARD, populate
+from test_development import LUA, SHA, source_archive
+
+MASTER = Branch("master", SHA, default=True)
+OTHER = Branch("RF-1.0.x", "b" * 40)
+ENTRIES = [(MASTER, "2026-12-01"), (OTHER, "")]
+
+
+class DevelopmentVersions(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"no display: {error}")
+        self.root.withdraw()
+        self.settings = tempfile.TemporaryDirectory()
+        self.card = tempfile.TemporaryDirectory()
+        populate(Path(self.card.name), EDGE_CARD)
+        catalogue = Catalogue(catalogue_path())
+        self.patches = [
+            patch.object(i18n, "settings_path", lambda: Path(self.settings.name) / "settings.json"),
+            # No network in these tests: the catalogue stays the bundled one, no card search, no update check.
+            patch.object(catalogue, "refresh", lambda: catalogue.releases),
+            patch("app.detect.find_cards", return_value=[]),
+            patch("app.detect.usb_hint", return_value=None),
+            patch("app.update_check.check", return_value=None),
+            patch("app.discover_languages", return_value=["all"]),
+            patch("tkinter.messagebox.askyesno", return_value=True),
+            patch("tkinter.filedialog.asksaveasfilename", side_effect=AssertionError("no ZIP is saved")),
+        ]
+        for item in self.patches:
+            item.start()
+        i18n.load("en")
+        self.app = App(self.root, catalogue)
+        self.app.store = CardStore(self.card.name)
+        self.app.info = recognise(self.app.store)
+        self.app.render()
+        self.settle()
+
+    def tearDown(self):
+        if hasattr(self, "root"):
+            self.root.destroy()
+            for item in reversed(self.patches):
+                item.stop()
+            i18n.load("en")
+            self.card.cleanup()
+            self.settings.cleanup()
+
+    def settle(self, until=lambda: True, seconds=30):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            self.root.update()
+            if not self.app.busy and until():
+                return
+            time.sleep(0.02)
+        self.fail("the window did not settle: busy=%s status=%s log=%s" % (self.app.busy, self.app.status.get(), self.log()))
+
+    def row(self, package="lua-scripts"):
+        return next(row for row in self.app.rows if row.policy["id"] == package)
+
+    def tick_test_versions(self):
+        self.app.include_test.set(True)
+        self.app.toggle_test()
+
+    def log(self):
+        return self.app.log.get("1.0", "end")
+
+    def test_entries_only_with_test_versions_after_the_releases(self):
+        with patch("app.discover_version_entries", return_value=ENTRIES) as discover:
+            self.assertNotIn("master (1234567, 2026-12-01)", self.row().versions["values"])
+            self.tick_test_versions()
+            self.settle(lambda: "lua-scripts" in self.app.development)
+            values = list(self.row().versions["values"])
+            self.assertEqual(values[-2:], ["master (1234567, 2026-12-01)", "RF-1.0.x (bbbbbbb)"])
+            releases = self.row().visible
+            self.assertEqual(len(values), len({r["tag"] for r in releases}) + 2, "the releases come first")
+            self.app.include_test.set(False)
+            self.app.toggle_test()
+            self.assertNotIn("master (1234567, 2026-12-01)", self.row().versions["values"])
+            self.tick_test_versions()
+            self.assertEqual(discover.call_count, 3, "looked up once per package, not again on every tick")
+
+    def test_discovery_failure_is_logged_and_offers_nothing(self):
+        with patch("app.discover_version_entries", side_effect=OSError("rate limit exceeded")):
+            self.tick_test_versions()
+            self.settle(lambda: "rate limit exceeded" in self.log())
+        self.assertFalse(any("(" + SHA[:7] in value for value in self.row().versions["values"]))
+        self.assertIn("Branches of", self.log())
+
+    def test_discovery_does_not_block_the_window(self):
+        def slow(_package):
+            time.sleep(1.0)
+            return ENTRIES
+        with patch("app.discover_version_entries", side_effect=slow):
+            started = time.monotonic()
+            self.tick_test_versions()
+            self.assertLess(time.monotonic() - started, 0.5)
+            self.assertFalse(self.app.busy, "the app stays usable while branches are looked up")
+            self.settle(lambda: "lua-scripts" in self.app.development)
+
+    def test_choosing_master_builds_and_installs_without_a_zip(self):
+        source = source_archive("lua-scripts", LUA)
+        built = []
+
+        def build(policies, package, branch, language, progress):
+            built.append((package, branch, language))
+            progress("Building development package", 0, 1, branch.name)
+            return build_archive(policies, package, branch, language, source)
+
+        with patch("app.discover_version_entries", return_value=ENTRIES), patch("app.download_and_build", side_effect=build):
+            self.tick_test_versions()
+            self.settle(lambda: "lua-scripts" in self.app.development)
+            row = self.row()
+            row.versions.set("master (1234567, 2026-12-01)")
+            row.change_version()
+            self.settle(lambda: row.selected_development() is not None)
+            self.assertIsNone(row.selected(), "a development entry is no release")
+            self.assertEqual(str(row.download["state"]), "disabled", "no ZIP to save for a development entry")
+            for other in self.app.rows:
+                other.checked.set(False)  # only the development build is installed here
+            row.checked.set(True)
+            row.ticked()
+            self.assertEqual(str(self.app.install_button["state"]), "normal")
+            self.app.install()
+            self.settle(lambda: "lua-scripts" in recognise(self.app.store)["packages"]
+                        and SHA[:12] in recognise(self.app.store)["packages"]["lua-scripts"][0])
+        self.assertEqual(built, [("lua-scripts", MASTER, "all")], "the pinned commit, with the row's language")
+        self.assertIsNone(Installer(self.app.catalog.policies, self.app.store).pending())
+        self.assertEqual(self.app.store.read("SCRIPTS/RF2/settings.lua"), b"rf2 settings")
+        self.assertIn("Building master 1234567", self.log())
+        self.assertIn("Verifying installation", self.log())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

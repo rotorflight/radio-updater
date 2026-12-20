@@ -203,5 +203,15 @@
  "desktop.system.macos": "macOS",
  "desktop.system.linux": "Linux",
  "desktop.appleSilicon": "Apple silicon",
- "desktop.intel": "Intel"
+ "desktop.intel": "Intel",
+ "packages.developmentBuild": "Development build | built from source on this computer when installed",
+ "packages.desktopOnly": "desktop app only",
+ "packages.developmentDesktopOnly": "master / branches | desktop app only",
+ "packages.developmentNote": "Master and branches are built from source by the desktop app; the web page cannot build them.",
+ "packages.developmentLink": "Get the desktop app",
+ "development.loadingLanguages": "Looking up the languages of this commit...",
+ "development.languagesFailed": "Languages of {branch} could not be looked up: {error}",
+ "development.branchesFailed": "Branches of {package} could not be looked up, so none are offered: {error}",
+ "development.building": "Building {branch} {commit} ...",
+ "development.built": "Built {branch} {commit} | SHA-256 of the built package {sha}"
 }
