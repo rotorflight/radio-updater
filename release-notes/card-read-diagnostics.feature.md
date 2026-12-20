@@ -1,0 +1,1 @@
+- The web page writes each step of choosing and reading a card into the activity log, names a step that takes longer than five seconds while it is still running, and has a debug log switch that records every card access with its duration. The saved log starts with the updater version, the browser and what it supports.

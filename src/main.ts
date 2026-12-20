@@ -8,6 +8,7 @@ import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
+import { setTraceSink, setVerbose } from "./trace.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -27,7 +28,8 @@ const activityLines: string[] = [];
 let lastPhase = "";
 function logActivity(message: string) {
   activityLines.push("[" + new Date().toLocaleTimeString() + "] " + message);
-  if (activityLines.length > 200) activityLines.shift();
+  // Long enough for a debug run through a whole card, so a saved log still holds its start.
+  if (activityLines.length > 5000) activityLines.shift();
   const log = el("activity-text"); log.textContent = activityLines.join("\n"); log.scrollTop = log.scrollHeight;
   button("save-log").disabled = false;
 }
@@ -299,7 +301,11 @@ select("local-package").addEventListener("change", () => {
   updateAvailability();
 });
 button("choose-card").addEventListener("click", () => void runAction(async () => {
-  const chosen = await service.select();
+  // Shown while the picker is open and the card is read, which on Android can take a while.
+  el("progress-label").textContent = t("card.reading");
+  let chosen: CardSession | null;
+  try { chosen = await service.select(); }
+  finally { el("progress-label").textContent = t("status.ready"); }
   if (chosen) {
     session = chosen; choices.clear();
     el("card-hint").classList.remove("card-step"); button("choose-card").classList.remove("attention");
@@ -430,6 +436,19 @@ languageSelect.addEventListener("change", () => void runAction(async () => {
 translatePage();
 showCapabilities();
 showSteps();
+setTraceSink(logActivity);
+// Off by default; remembered in this browser while testing goes on.
+const debugLog = input("debug-log");
+debugLog.checked = localStorage.getItem("updater.debugLog") === "1";
+setVerbose(debugLog.checked);
+debugLog.addEventListener("change", () => {
+  setVerbose(debugLog.checked);
+  localStorage.setItem("updater.debugLog", debugLog.checked ? "1" : "0");
+  logActivity("Debug log " + (debugLog.checked ? "on" : "off"));
+});
+// The head of every saved log: which build, which browser, and what it supports.
+logActivity("Updater " + el("updater-version").textContent + " | " + navigator.userAgent);
+logActivity("Supported: " + capabilities(environment()).map((c) => c.id + "=" + (c.available ? "yes" : "no")).join(", "));
 void ethosUsbState().then(showEthosState).catch(() => {});
 watchEthos(showEthosState);
 el("progress-label").textContent = t("status.ready");

@@ -3,6 +3,7 @@ import { downloadRelease, validateCatalog } from "./catalog.js";
 import { BrowserCardStore } from "./browser-store.js";
 import { arrayBuffer } from "./hash.js";
 import { recognise } from "./recognise.js";
+import { note, traced } from "./trace.js";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "./transaction.js";
 
 export type CatalogueSource = "github" | "hosted" | "bundled" | "bundled-metadata";
@@ -28,19 +29,29 @@ export class UpdaterService {
 
   async select(): Promise<CardSession | null> {
     if (this.native) return this.native.select();
+    note("Opening the folder picker");
     const root = await window.showDirectoryPicker({ mode: "readwrite", id: "rotorflight-card" });
+    const permission = await root.queryPermission?.({ mode: "readwrite" }).catch((error: unknown) => String(error));
+    note("Folder chosen: " + root.name + " | write permission: " + (permission ?? "not reported"));
     const candidate = new BrowserCardStore(root);
-    const card = await recognise(candidate);
-    const pending = card.system === "unknown" ? null : await pendingTransaction(candidate);
+    const session = await this.read(candidate);
     this.store = candidate;
-    return { label: candidate.label, card, pending };
+    return session;
+  }
+
+  /** Reads what is on the card and whether an installation was left unfinished, naming each step. */
+  private async read(store: BrowserCardStore): Promise<CardSession> {
+    const start = performance.now();
+    const card = await traced("recognising the card", () => recognise(store));
+    note("Card read: " + card.system + (card.storage ? " (" + card.storage + ")" : "") + " in " + Math.round(performance.now() - start) + " ms");
+    const pending = card.system === "unknown" ? null : await traced("checking for an unfinished installation", () => pendingTransaction(store));
+    if (pending) note("Unfinished installation found: " + pending.phase);
+    return { label: store.label, card, pending };
   }
 
   async inspect(): Promise<CardSession> {
     if (this.native) return this.native.inspect();
-    const store = this.requireStore();
-    const card = await recognise(store);
-    return { label: store.label, card, pending: card.system === "unknown" ? null : await pendingTransaction(store) };
+    return this.read(this.requireStore());
   }
 
   async loadCatalog(base: URL): Promise<LoadedCatalogue> {
