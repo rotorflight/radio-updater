@@ -1,0 +1,104 @@
+"""Translations of the updater's own text, shared with the web page (src/i18n.ts):
+i18n/<code>.json holds one flat key -> text map per language, English is the base and the
+fallback for a missing key. {name} in a text is replaced by a value."""
+import json
+import locale
+import os
+from pathlib import Path
+import sys
+
+_base = {}
+_strings = {}
+_current = "en"
+languages = {"en": "English"}
+
+
+def folder():
+    bundled = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) / "dist" / "i18n"
+    return bundled if bundled.is_dir() else Path(__file__).resolve().parents[1] / "i18n"
+
+
+def settings_path():
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home())
+        return base / "Rotorflight Updater" / "settings.json"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Rotorflight Updater" / "settings.json"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "rotorflight-updater" / "settings.json"
+
+
+def system_languages():
+    """The operating system's language tags, most preferred first."""
+    found = []
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            found.append(locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), ""))
+        except (AttributeError, OSError):
+            pass
+    for name in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        found += [part for part in os.environ.get(name, "").split(":") if part]
+    try:
+        found.append(locale.getlocale()[0] or "")
+    except ValueError:
+        pass
+    return [tag for tag in found if tag]
+
+
+def pick(available, stored, preferred):
+    """The stored choice, else the first system language there is a translation for, else English."""
+    if stored in available:
+        return stored
+    names = {"german": "de", "english": "en"}
+    for tag in preferred:
+        code = tag.lower().replace("-", "_").split("_")[0].split(".")[0]
+        code = names.get(code, code)
+        if code in available:
+            return code
+    return "en"
+
+
+def _read(name):
+    return json.loads((folder() / name).read_text(encoding="utf-8"))
+
+
+def stored_choice():
+    try:
+        return json.loads(settings_path().read_text(encoding="utf-8")).get("language")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def load(code=None, remember=False):
+    global _base, _strings, _current, languages
+    try:
+        languages = _read("languages.json")
+        _base = _read("en.json")
+    except (OSError, ValueError):
+        languages, _base = {"en": "English"}, {}
+    _current = code if code in languages else pick(list(languages), stored_choice(), system_languages())
+    try:
+        _strings = _base if _current == "en" else _read(_current + ".json")
+    except (OSError, ValueError):
+        _strings = _base
+    if remember:
+        try:
+            path = settings_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"language": _current}), encoding="utf-8")
+        except OSError:
+            pass
+    return _current
+
+
+def current():
+    return _current
+
+
+def t(key, **values):
+    if not _base:
+        load()
+    text = _strings.get(key) or _base.get(key) or key
+    for name, value in values.items():
+        text = text.replace("{" + name + "}", str(value))
+    return text

@@ -4,6 +4,7 @@ import { arrayBuffer, isHash, sha256 } from "./hash.js";
 import { canSwitchEthos, switchEthosToStorage } from "./hid.js";
 import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
+import { language, languages, loadLanguage, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -40,7 +41,7 @@ function progress(event: Progress) {
   if (lastPhase !== event.phase || event.done === 0) { logActivity(event.phase); lastPhase = event.phase; }
   const bar = el<HTMLProgressElement>("progress");
   bar.hidden = false; bar.max = Math.max(1, event.total); bar.value = event.total ? event.done : 0;
-  el("progress-label").textContent = event.phase + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
+  el("progress-label").textContent = t(event.phase) + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
   el("progress-file").textContent = event.detail ?? "";
 }
 function finishProgress(message: string) {
@@ -59,30 +60,30 @@ function showCard() {
   const dot = el("card-dot");
   dot.classList.toggle("ready", !!session && session.card.system !== "unknown");
   dot.classList.toggle("warning", session?.card.system === "unknown");
-  el("card-name").textContent = session ? session.label + " | " + session.card.system : "No card selected";
+  el("card-name").textContent = session ? session.label + " | " + session.card.system : t("card.none");
   el("card-hint").textContent = session ? session.card.system === "unknown" ?
-    "This folder does not look like the root of a supported radio card. Choose the correct root." :
-    "Card recognised. Select the packages to update." :
-    "Connect your radio in USB storage mode or insert its SD card. Select the root folder when prompted.";
+    t("card.hint.unknown") :
+    t("card.hint.ready") :
+    t("card.hint.none");
   const details = el("card-details"); details.replaceChildren(); details.hidden = !session || session.card.system === "unknown";
   const add = (name: string, value: string) => {
     const term = document.createElement("dt"), description = document.createElement("dd");
     term.textContent = name; description.textContent = value; details.append(term, description);
   };
-  if (session?.card.board) add("Radio", session.card.board);
-  if (session?.card.firmware) add("Firmware", session.card.firmware);
-  for (const installed of session?.card.packages ?? []) add(policyFor(installed.id).name, (installed.version ?? "Version unknown") + (installed.language ? " | " + installed.language : ""));
-  if (session?.card.leftovers.length) add("Previous code", session.card.leftovers.join(", "));
+  if (session?.card.board) add(t("card.radio"), session.card.board);
+  if (session?.card.firmware) add(t("card.firmware"), session.card.firmware);
+  for (const installed of session?.card.packages ?? []) add(policyFor(installed.id).name, (installed.version ?? t("card.versionUnknown")) + (installed.language ? " | " + installed.language : ""));
+  if (session?.card.leftovers.length) add(t("card.previous"), session.card.leftovers.join(", "));
   const pending = session?.pending;
   el("recovery").hidden = !pending;
   if (pending) {
-    el("recovery-detail").textContent = policyFor(pending.release.packageId).name + " " + pending.release.version + " | " + pending.phase +
-      (pending.phase === "staging" ? ". Use the original release ZIP to finish staging." : ". Keep the card connected while the updater recovers.");
+    el("recovery-detail").textContent = t(pending.phase === "staging" ? "recovery.staging" : "recovery.other",
+      { name: policyFor(pending.release.packageId).name, version: pending.release.version, phase: pending.phase });
     button("cancel").hidden = pending.phase !== "staging" && pending.phase !== "ready";
     el("repair-label").hidden = pending.phase === "complete";
   }
-  el("compatibility").textContent = !window.isSecureContext ? "Open this page over HTTPS to verify downloads or access the card." : service.supported ? "The browser or desktop app will ask for permission to access the selected card." :
-    "Folder access is unavailable in this browser. Download a verified ZIP, or use the desktop app.";
+  el("compatibility").textContent = !window.isSecureContext ? t("card.secure") : service.supported ? t("card.permission") :
+    t("card.noFolderAccess");
 }
 
 function updateAvailability() {
@@ -131,12 +132,12 @@ function renderPackages() {
     const name = document.createElement("label"), checkbox = document.createElement("input");
     checkbox.type = "checkbox"; name.append(checkbox, document.createTextNode(policyFor(id).name));
     const status = document.createElement("span"); status.className = "installed";
-    status.textContent = installed ? "Installed: " + (installed.version ?? "unknown") : session ? "Not installed" : policyFor(id).system;
+    status.textContent = installed ? t("packages.installed", { version: installed.version ?? t("packages.unknown") }) : session ? t("packages.notInstalled") : policyFor(id).system;
     head.append(name, status); row.append(head);
     if (!available.length) {
       choices.delete(id); checkbox.disabled = true;
       const explanation = document.createElement("p"); explanation.className = "muted";
-      explanation.textContent = emptyHint(all, includeTest);
+      explanation.textContent = t(emptyHint(all, includeTest));
       row.append(explanation); list.append(row); continue;
     }
     const previous = choices.get(id);
@@ -152,35 +153,35 @@ function renderPackages() {
       const entries = groups.get(release.tag) ?? []; entries.push(release); groups.set(release.tag, entries);
     }
     const metadata = document.createElement("span"), download = document.createElement("button");
-    download.type = "button"; download.textContent = "Download verified ZIP"; download.className = "secondary";
+    download.type = "button"; download.textContent = t("packages.download"); download.className = "secondary";
     const changeLanguage = () => {
       choice.release = groups.get(versions.value)!.find((release) => release.language === languages.value)!;
-      metadata.textContent = fileSize(choice.release.size) + (choice.release.channel === "release" ? "" : " | test version");
+      metadata.textContent = fileSize(choice.release.size) + (choice.release.channel === "release" ? "" : " | " + t("packages.testVersion"));
     };
     const changeVersion = () => {
       const releases = groups.get(versions.value)!;
       const language = choice.release.language;
       languages.replaceChildren();
-      for (const release of releases) languages.append(option(release.language, release.language === "all" ? "All" : release.language));
+      for (const release of releases) languages.append(option(release.language, release.language === "all" ? t("packages.languageAll") : release.language));
       languages.value = releases.find((release) => release.language === language)?.language ??
         releases.find((release) => release.language === "en")?.language ?? releases[0].language;
       changeLanguage();
     };
-    for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0])));
+    for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0], { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") })));
     versions.value = preferred.tag;
     versions.addEventListener("change", changeVersion); languages.addEventListener("change", changeLanguage);
     changeVersion();
     download.addEventListener("click", () => void runAction(async () => {
-      progress({ phase: "Downloading and verifying ZIP", done: 0, total: 1 });
+      progress({ phase: t("status.downloading"), done: 0, total: 1 });
       const { bytes, verifiedBy } = await service.download(choice.release, base);
       const url = URL.createObjectURL(new Blob([arrayBuffer(bytes)], { type: "application/zip" }));
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = choice.release.asset; anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      finishProgress("Verified ZIP ready.");
+      finishProgress(t("status.zipReady"));
       result("SHA-256 " + choice.release.sha256 + (verifiedBy === "github" ? catalogueSource === "github" ? " | matches the official GitHub asset digest." : " | checked against GitHub and catalogue." : " | checked against catalogue; GitHub digest unavailable."));
     }));
     const fields = document.createElement("div"); fields.className = "fields";
-    fields.append(field("Version", versions), field("Language", languages));
+    fields.append(field(t("packages.version"), versions), field(t("packages.language"), languages));
     const footer = document.createElement("div"); footer.className = "package-footer"; footer.append(metadata, download);
     row.append(fields, footer); list.append(row);
   }
@@ -197,13 +198,13 @@ async function runAction(work: () => Promise<void>) {
   busy = true; updateAvailability(); result("");
   try { await work(); }
   catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") result("Selection cancelled.");
+    if (error instanceof DOMException && error.name === "AbortError") result(t("status.cancelled"));
     else {
       result(errorText(error), true);
       el<HTMLProgressElement>("progress").hidden = true;
-      el("progress-label").textContent = "Operation stopped.";
+      el("progress-label").textContent = t("status.stopped");
       if (session) {
-        try { await refreshCard(); } catch (reason) { notice("Card could not be read: " + errorText(reason), true); }
+        try { await refreshCard(); } catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); }
       }
     }
   } finally { busy = false; updateAvailability(); }
@@ -214,66 +215,65 @@ async function loadCatalogue() {
     const loaded = await service.loadCatalog(base);
     catalogue = loaded.catalogue;
     catalogueSource = loaded.source;
-    const label = { github: "GitHub releases", hosted: "Hosted catalogue", bundled: "Bundled catalogue", "bundled-metadata": "Offline catalogue" }[catalogueSource];
+    const label = t({ github: "catalogue.github", hosted: "catalogue.hosted", bundled: "catalogue.bundled", "bundled-metadata": "catalogue.offline" }[catalogueSource]);
     el("catalog-state").textContent = label + " | " + new Date(catalogue.generatedAt).toLocaleDateString();
-    logActivity(label + ": " + catalogue.releases.length + " packages.");
-    notice(catalogueSource === "bundled-metadata" ? "GitHub is unavailable. Use a verified local ZIP or refresh when connected." : "");
+    logActivity(t("catalogue.count", { source: label, count: catalogue.releases.length }));
+    notice(catalogueSource === "bundled-metadata" ? t("catalogue.githubUnavailable") : "");
   } catch (error) {
-    el("catalog-state").textContent = catalogue ? "Using loaded catalogue" : "Catalogue unavailable";
-    notice("Could not load the catalogue: " + errorText(error) + ". A verified local ZIP can still be installed.", true);
+    el("catalog-state").textContent = catalogue ? t("catalogue.usingLoaded") : t("catalogue.unavailable");
+    notice(t("catalogue.loadFailed", { error: errorText(error) }), true);
   }
   renderPackages();
 }
 
 async function installSelected() {
   const selected = [...choices].filter(([id, choice]) => compatible(id) && choice.checked).map(([, choice]) => choice.release);
-  if (!selected.length) throw new Error("Select at least one package.");
-  if (!window.confirm("Install " + selected.map((release) => policyFor(release.packageId).name + " " + release.version).join(", ") +
-    " on " + session!.label + "? Keep the card connected and close other radio updaters until the update finishes.")) return;
+  if (!selected.length) throw new Error(t("error.selectPackage"));
+  if (!window.confirm(t("confirm.installSelected", { list: selected.map((release) => policyFor(release.packageId).name + " " + release.version).join(", "), card: session!.label }))) return;
   const verified: string[] = [];
   for (const release of selected) {
-    progress({ phase: "Downloading " + release.asset, done: 0, total: 1 });
+    progress({ phase: t("status.downloadingAsset", { asset: release.asset }), done: 0, total: 1 });
     const { bytes, verifiedBy } = await service.download(release, base);
     verified.push(release.asset + (verifiedBy === "github" ? catalogueSource === "github" ? " (GitHub asset digest)" : " (GitHub + catalogue)" : " (catalogue)"));
     await service.install(release, bytes, progress);
     const choice = choices.get(release.packageId); if (choice) choice.checked = false;
     await refreshCard();
   }
-  finishProgress("Installation complete.");
-  result("Installed " + selected.length + " package(s). SHA-256 verified: " + verified.join(", ") + ". Protected pilot data retained. Eject the card through your operating system and restart the radio.");
+  finishProgress(t("status.complete"));
+  result(t("status.installed", { count: selected.length, list: verified.join(", ") }));
 }
 
 async function installLocal() {
   const file = input("local-file").files?.[0];
   const expected = input("local-sha").value.trim().toLowerCase();
-  if (!file || !isHash(expected)) throw new Error("Choose a ZIP and enter its expected 64-character SHA-256.");
-  if (file.size > 128 * 1024 * 1024) throw new Error("ZIP exceeds the supported archive size.");
+  if (!file || !isHash(expected)) throw new Error(t("error.zipAndHash"));
+  if (file.size > 128 * 1024 * 1024) throw new Error(t("error.zipSize"));
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (await sha256(bytes) !== expected) throw new Error("The local ZIP does not match the expected SHA-256.");
+  if (await sha256(bytes) !== expected) throw new Error(t("error.hashMismatch"));
   const id = select("local-package").value as PackageId;
   const official = catalogue?.releases.find((release) => release.packageId === id && release.sha256 === expected && release.size === file.size);
   const release = official ?? validateRelease({ packageId: id, tag: "local", version: input("local-version").value.trim(),
     language: input("local-language").value.trim().toLowerCase(), channel: "local", asset: file.name, file: "", size: file.size, sha256: expected });
-  if (!compatible(id)) throw new Error("Select the correct radio card before installing.");
-  if (!window.confirm("Install " + policyFor(id).name + " " + release.version + " on " + session!.label + "? Keep the card connected.")) return;
+  if (!compatible(id)) throw new Error(t("error.wrongCard"));
+  if (!window.confirm(t("confirm.installOn", { name: policyFor(id).name, version: release.version, card: session!.label }))) return;
   await service.install(release, bytes, progress);
-  await refreshCard(); finishProgress("Installation complete."); result("Local ZIP verified and installed. Eject the card and restart the radio.");
+  await refreshCard(); finishProgress(t("status.complete")); result(t("local.done"));
 }
 
 async function resume(file?: File) {
   const tx = session?.pending;
-  if (!tx) throw new Error("There is no interrupted installation.");
+  if (!tx) throw new Error(t("error.noInterrupted"));
   let bytes: Uint8Array | undefined;
   if (file) {
-    if (file.size !== tx.release.size) throw new Error("Choose the exact original ZIP.");
+    if (file.size !== tx.release.size) throw new Error(t("error.exactOriginal"));
     bytes = new Uint8Array(await file.arrayBuffer());
   } else if (tx.phase === "staging") {
     const original = catalogue?.releases.find((release) => release.packageId === tx.release.packageId && release.sha256 === tx.release.sha256);
-    if (!original) throw new Error("Original ZIP unavailable in the catalogue. Choose the original file.");
+    if (!original) throw new Error(t("error.originalUnavailable"));
     const downloaded = await service.download(original, base); bytes = downloaded.bytes;
   }
   await service.resume(bytes, progress);
-  await refreshCard(); finishProgress("Installation recovered."); result("Recovery and verification complete. Eject the card and restart the radio.");
+  await refreshCard(); finishProgress(t("status.recovered")); result(t("status.recoveredText"));
 }
 
 for (const policy of Object.values(policies)) select("local-package").append(option(policy.id, policy.name));
@@ -296,21 +296,29 @@ input("repair-file").addEventListener("change", () => {
   input("repair-file").value = "";
 });
 button("cancel").addEventListener("click", () => void runAction(async () => {
-  if (!window.confirm("Discard the staged package? The previous installation remains available.")) return;
-  await service.cancel(); await refreshCard(); finishProgress("Preparation cancelled.");
+  if (!window.confirm(t("confirm.discard"))) return;
+  await service.cancel(); await refreshCard(); finishProgress(t("status.prepCancelled"));
 }));
 button("switch-ethos").hidden = !canSwitchEthos();
 button("switch-ethos").addEventListener("click", () => void runAction(async () => {
-  if (await switchEthosToStorage()) result("Storage-mode request sent. Wait for the radio volume to appear, then choose its root.");
+  if (await switchEthosToStorage()) result(t("status.ethosSent"));
 }));
 button("save-log").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([activityLines.join("\n") + "\n"], { type: "text/plain" }));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = "rotorflight-updater-log.txt"; anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 });
+await loadLanguage(base).catch((error) => console.error(error));
+const languageSelect = select("ui-language");
+for (const [code, name] of Object.entries(languages)) languageSelect.append(option(code, name));
+languageSelect.value = language();
+languageSelect.addEventListener("change", () => void loadLanguage(base, languageSelect.value).then(() => {
+  translatePage(); showCard(); renderPackages(); if (catalogue) void loadCatalogue();
+}));
+translatePage();
 showCard(); renderPackages();
 void runAction(loadCatalogue);
 // Installable as an app and usable offline, like the Configurator's web build.
 if ("serviceWorker" in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity("Offline support unavailable: " + errorText(error)));
+  navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));
 }

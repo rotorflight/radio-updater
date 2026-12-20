@@ -13,6 +13,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, empty_hint, preferred_release,
                   preselected, recognise, visible_releases, version_label as release_label)
 import theme
+import i18n
+from i18n import t
 from development import Branch, download_and_build, local_development_release
 from development_ui import DevelopmentDialog, confirm_translation_warnings
 
@@ -47,6 +49,7 @@ class PackageRow:
         self.releases = []
         self.visible = []
         self.groups = {}
+        self.words = {"candidate": t("packages.candidate"), "snapshot": t("packages.snapshot")}
         self.language_codes = {}
         self.checked = tk.BooleanVar()
         self.touched = False
@@ -65,13 +68,13 @@ class PackageRow:
         ttk.Label(self.frame, textvariable=self.status, style="Muted.TLabel").grid(row=0, column=1, sticky="e")
         self.hint_label = ttk.Label(self.frame, textvariable=self.hint, style="Muted.TLabel", wraplength=480)
         self.versions, self.languages = [ttk.Combobox(self.frame, state="readonly", width=26) for _ in range(2)]
-        self.version_label = ttk.Label(self.frame, text="Version", style="Panel.TLabel")
-        self.language_label = ttk.Label(self.frame, text="Language", style="Panel.TLabel")
+        self.version_label = ttk.Label(self.frame, text=t("packages.version"), style="Panel.TLabel")
+        self.language_label = ttk.Label(self.frame, text=t("packages.language"), style="Panel.TLabel")
         self.versions.bind("<<ComboboxSelected>>", lambda _event: self.change_version())
         self.languages.bind("<<ComboboxSelected>>", lambda _event: self.change_language())
         self.footer = ttk.Frame(self.frame, style="Row.TFrame")
         ttk.Label(self.footer, textvariable=self.metadata, style="Muted.TLabel").pack(side="left")
-        self.download = ttk.Button(self.footer, text="Download verified ZIP", command=lambda: app.save_zip(self))
+        self.download = ttk.Button(self.footer, text=t("packages.download"), command=lambda: app.save_zip(self))
         self.download.pack(side="right")
         self.changed = changed
 
@@ -89,11 +92,11 @@ class PackageRow:
             self.checked.set(False)
             return
         self.border.grid()
-        self.status.set(f"Installed: {installed[0] or 'unknown'}" if installed else "Not installed" if compatible else self.policy["system"])
+        self.status.set(t("packages.installed", version=installed[0] or t("packages.unknown")) if installed else t("packages.notInstalled") if compatible else self.policy["system"])
         for widget in (self.hint_label, self.version_label, self.language_label, self.versions, self.languages, self.footer):
             widget.grid_remove()
         if not self.visible:
-            self.hint.set(empty_hint(self.releases, include_test))
+            self.hint.set(t(empty_hint(self.releases, include_test)))
             self.hint_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
             self.checked.set(False)
             self.changed()
@@ -106,11 +109,11 @@ class PackageRow:
         self.groups = {}
         for release in self.visible:
             self.groups.setdefault(release["tag"], []).append(release)
-        self.labels = {release_label(entries[0]): tag for tag, entries in self.groups.items()}
+        self.labels = {release_label(entries[0], self.words): tag for tag, entries in self.groups.items()}
         self.versions["values"] = tuple(self.labels)
         preferred = preferred_release(self.visible, {"version": installed[0], "language": installed[1]} if installed else None,
                                       old["file"] if old else None)
-        self.versions.set(release_label(preferred))
+        self.versions.set(release_label(preferred, self.words))
         self.checked.set(preselected(installed, self.checked.get() if self.touched else None))
         self.change_version(preferred["language"])
 
@@ -119,16 +122,17 @@ class PackageRow:
         languages = tuple(dict.fromkeys(r["language"] for r in rows))
         current = self.language_codes.get(self.languages.get(), self.languages.get())
         chosen = next((lang for lang in (language, current, "en", "all") if lang in languages), languages[0] if languages else "")
-        self.language_codes = {("All" if lang == "all" else lang): lang for lang in languages}
+        everything = t("packages.languageAll")
+        self.language_codes = {(everything if lang == "all" else lang): lang for lang in languages}
         self.languages["values"] = tuple(self.language_codes)
-        self.languages.set("All" if chosen == "all" else chosen)
+        self.languages.set(everything if chosen == "all" else chosen)
         self.change_language()
 
     def change_language(self):
         release = self.selected()
         if release:
             size = f"{release['size'] / (1024 * 1024):.1f} MiB"
-            self.metadata.set(size + ("" if release["channel"] == "release" else " | test version"))
+            self.metadata.set(size + ("" if release["channel"] == "release" else " | " + t("packages.testVersion")))
         self.changed()
 
     def selected(self):
@@ -144,7 +148,7 @@ class PackageRow:
 
 
 class App:
-    def __init__(self, root, catalog):
+    def __init__(self, root, catalog, first=True):
         self.root, self.catalog = root, catalog
         self.store = None
         self.info = None
@@ -153,7 +157,7 @@ class App:
         self.events = queue.Queue()
         self.last_phase = ""
         self.development_dialog = None
-        root.title("Rotorflight Updater " + version_label())
+        root.title(t("app.title") + " " + version_label())
         root.geometry("1060x860")
         root.minsize(900, 700)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -171,16 +175,21 @@ class App:
             ttk.Label(header, text="RF", style="Mark.TLabel").pack(side="left")
         ttk.Label(header, text="Rotorflight", style="Wordmark.TLabel").pack(side="left", padx=(9, 14))
         tk.Frame(header, background=theme.CHROME_BORDER, width=1, height=20).pack(side="left", padx=(0, 14))
-        ttk.Label(header, text="Radio software updater", style="Subtitle.TLabel").pack(side="left")
-        self.refresh_button = ttk.Button(header, text="Refresh catalogue", command=self.refresh, style="Chrome.TButton")
+        ttk.Label(header, text=t("header.subtitle"), style="Subtitle.TLabel").pack(side="left")
+        self.refresh_button = ttk.Button(header, text=t("header.refresh"), command=self.refresh, style="Chrome.TButton")
+        # Language of the updater itself: the system's at first, then the pilot's choice.
+        self.language = ttk.Combobox(header, values=list(i18n.languages.values()), state="readonly", width=9)
+        self.language.set(i18n.languages.get(i18n.current(), "English"))
+        self.language.bind("<<ComboboxSelected>>", lambda _event: self.change_language())
         self.refresh_button.pack(side="right")
+        self.language.pack(side="right", padx=(8, 0))
         # The desktop app's extra: official branches built from source.
-        self.development_button = ttk.Button(header, text="Master / Branches", command=self.open_development, style="Chrome.TButton")
+        self.development_button = ttk.Button(header, text=t("header.development"), command=self.open_development, style="Chrome.TButton")
         self.development_button.pack(side="right", padx=8)
         page = ttk.Frame(root, padding=(22, 16, 22, 8))
         page.pack(fill="both", expand=True)
-        ttk.Label(page, text="Update your radio", style="Intro.TLabel").pack(anchor="w")
-        ttk.Label(page, text="Choose your radio card, select the software and install verified packages.",
+        ttk.Label(page, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
+        ttk.Label(page, text=t("intro.text"),
                   style="PageMuted.TLabel").pack(anchor="w", pady=(0, 12))
         layout = ttk.Frame(page)
         layout.pack(fill="x")
@@ -189,40 +198,40 @@ class App:
         # Radio card panel.
         card_outer, card = theme.panel(layout)
         card_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-        ttk.Label(card, text="Radio card", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(card, text=t("card.title"), style="Title.TLabel").pack(anchor="w")
         theme.divider(card)
         state = ttk.Frame(card, style="Panel.TFrame")
         state.pack(fill="x", pady=(10, 4))
         self.card_dot = tk.Canvas(state, width=11, height=11, background=theme.SURFACE, highlightthickness=0)
         self.dot = self.card_dot.create_oval(1, 1, 10, 10, fill=theme.IDLE, outline="")
         self.card_dot.pack(side="left", padx=(0, 7))
-        self.card_name = tk.StringVar(value="No card selected")
+        self.card_name = tk.StringVar(value=t("card.none"))
         ttk.Label(state, textvariable=self.card_name, style="Strong.TLabel", wraplength=230).pack(side="left")
-        self.card_label = tk.StringVar(value="Connect your radio in USB storage mode or insert its SD card. Select the root folder when prompted.")
+        self.card_label = tk.StringVar(value=t("card.hint.none"))
         ttk.Label(card, textvariable=self.card_label, style="Muted.TLabel", wraplength=250).pack(anchor="w", fill="x")
-        self.choose = ttk.Button(card, text="Choose radio card", command=self.choose_card, style="Primary.TButton")
+        self.choose = ttk.Button(card, text=t("card.choose"), command=self.choose_card, style="Primary.TButton")
         self.choose.pack(fill="x", pady=(12, 0))
         self.recovery = ttk.Frame(card, style="Panel.TFrame")
-        ttk.Label(self.recovery, text="Interrupted installation", style="Strong.TLabel").pack(anchor="w", pady=(12, 2))
+        ttk.Label(self.recovery, text=t("recovery.title"), style="Strong.TLabel").pack(anchor="w", pady=(12, 2))
         self.recovery_detail = tk.StringVar()
         ttk.Label(self.recovery, textvariable=self.recovery_detail, style="Muted.TLabel", wraplength=250).pack(anchor="w")
-        self.resume_button = ttk.Button(self.recovery, text="Resume installation", command=lambda: self.resume(False), style="Primary.TButton")
+        self.resume_button = ttk.Button(self.recovery, text=t("recovery.resume"), command=lambda: self.resume(False), style="Primary.TButton")
         self.resume_button.pack(fill="x", pady=(8, 0))
-        self.repair_button = ttk.Button(self.recovery, text="Resume using original ZIP", command=lambda: self.resume(True))
+        self.repair_button = ttk.Button(self.recovery, text=t("recovery.repair"), command=lambda: self.resume(True))
         self.repair_button.pack(fill="x", pady=(5, 0))
-        self.cancel_button = ttk.Button(self.recovery, text="Cancel preparation", command=self.cancel)
+        self.cancel_button = ttk.Button(self.recovery, text=t("recovery.cancel"), command=self.cancel)
         self.cancel_button.pack(fill="x", pady=(5, 0))
         # Software packages panel.
         packages_outer, packages = theme.panel(layout)
         packages_outer.grid(row=0, column=1, sticky="nsew")
         head = ttk.Frame(packages, style="Panel.TFrame")
         head.pack(fill="x")
-        ttk.Label(head, text="Software packages", style="Title.TLabel").pack(side="left")
+        ttk.Label(head, text=t("packages.title"), style="Title.TLabel").pack(side="left")
         self.source = tk.StringVar(value=catalog.source)
         ttk.Label(head, textvariable=self.source, style="Muted.TLabel").pack(side="right")
         theme.divider(packages)
         self.include_test = tk.BooleanVar(value=False)
-        self.test_toggle = ttk.Checkbutton(packages, text="Include test versions (release candidates and snapshots)",
+        self.test_toggle = ttk.Checkbutton(packages, text=t("packages.includeTest"),
                                            variable=self.include_test, command=self.render)
         self.test_toggle.pack(anchor="w", pady=(8, 2))
         group = ttk.Frame(packages, style="Panel.TFrame")
@@ -233,51 +242,73 @@ class App:
             self.rows.append(PackageRow(self, group, i, policy, self.availability))
         actions = ttk.Frame(packages, style="Panel.TFrame")
         actions.pack(fill="x", pady=(8, 0))
-        self.install_button = ttk.Button(actions, text="Install selected packages", command=self.install, style="Primary.TButton")
+        self.install_button = ttk.Button(actions, text=t("packages.install"), command=self.install, style="Primary.TButton")
         self.install_button.pack(side="right")
         # Install from a verified local ZIP, folded like the web page's details element.
         tk.Frame(packages, background=theme.LINE, height=1).pack(fill="x", pady=(12, 6))
         self.local_open = tk.BooleanVar(value=False)
-        self.local_toggle = ttk.Button(packages, text="▸ Install from a verified local ZIP", style="Link.TButton",
+        self.local_toggle = ttk.Button(packages, text="▸ " + t("local.title"), style="Link.TButton",
                                        command=self.toggle_local)
         self.local_toggle.pack(anchor="w")
         self.local = ttk.Frame(packages, style="Panel.TFrame")
-        ttk.Label(self.local, text="Use an original release ZIP and its expected SHA-256 checksum.", style="Muted.TLabel").pack(anchor="w")
+        ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel").pack(anchor="w")
         local_row = ttk.Frame(self.local, style="Panel.TFrame")
         local_row.pack(fill="x", pady=(6, 0))
-        ttk.Label(local_row, text="Package", style="Panel.TLabel").pack(side="left", padx=(0, 6))
+        ttk.Label(local_row, text=t("local.package"), style="Panel.TLabel").pack(side="left", padx=(0, 6))
         self.local_package = ttk.Combobox(local_row, values=list(catalog.policies), state="readonly", width=20)
         self.local_package.set(next(iter(catalog.policies)))
         self.local_package.pack(side="left")
-        self.local_button = ttk.Button(local_row, text="Install local ZIP", command=self.install_local, style="Primary.TButton")
+        self.local_button = ttk.Button(local_row, text=t("local.install"), command=self.install_local, style="Primary.TButton")
         self.local_button.pack(side="right")
         # Installation status panel.
         status_outer, status = theme.panel(page, fill="both", expand=True, pady=(12, 0))
-        ttk.Label(status, text="Installation status", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(status, text=t("status.title"), style="Title.TLabel").pack(anchor="w")
         theme.divider(status)
-        self.status = tk.StringVar(value="Ready.")
+        self.status = tk.StringVar(value=t("status.ready"))
         ttk.Label(status, textvariable=self.status, style="Panel.TLabel", wraplength=960).pack(fill="x", pady=(6, 4))
         self.progress = ttk.Progressbar(status, mode="determinate")
         self.progress.pack(fill="x")
-        ttk.Label(status, text="Activity log", style="Strong.TLabel").pack(anchor="w", pady=(10, 4))
+        ttk.Label(status, text=t("status.log"), style="Strong.TLabel").pack(anchor="w", pady=(10, 4))
         self.log = tk.Text(status, height=5, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
                            relief="flat", highlightthickness=1, highlightbackground=theme.LINE, font=("Consolas", 9) if sys.platform == "win32" else ("Menlo", 10) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9))
         # Packed from the bottom first, so a short window shrinks the log and never hides the button.
-        ttk.Button(status, text="Save log", command=self.save_log).pack(side="bottom", anchor="w", pady=(6, 0))
+        ttk.Button(status, text=t("status.saveLog"), command=self.save_log).pack(side="bottom", anchor="w", pady=(6, 0))
         self.log.pack(fill="both", expand=True)
-        ttk.Label(root, text="Rotorflight Updater " + version_label(), style="PageMuted.TLabel").pack(pady=(4, 8))
+        ttk.Label(root, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(4, 8))
         self.render()
-        root.after(100, self.poll)
-        root.after(200, self.refresh)
+        if first:
+            root.after(100, self.poll)
+            root.after(200, self.refresh)
+
+    def change_language(self):
+        """Rebuild the window in the chosen language; the card and the catalogue stay."""
+        code = next((code for code, name in i18n.languages.items() if name == self.language.get()), "en")
+        if self.busy or code == i18n.current():
+            self.language.set(i18n.languages.get(i18n.current(), "English"))
+            return
+        i18n.load(code, remember=True)
+        if self.development_dialog and not self.development_dialog.closed:
+            self.development_dialog.close()
+        kept = (self.store, self.info, self.pending, self.include_test.get(), self.log.get("1.0", "end-1c"))
+        for widget in self.root.winfo_children():
+            widget.destroy()
+        self.__init__(self.root, self.catalog, first=False)
+        self.store, self.info, self.pending = kept[:3]
+        self.include_test.set(kept[3])
+        self.source.set(self.catalog.source)
+        self.log.configure(state="normal")
+        self.log.insert("end", kept[4] + ("\n" if kept[4] else ""))
+        self.log.configure(state="disabled")
+        self.render()
 
     def toggle_local(self):
         self.local_open.set(not self.local_open.get())
         if self.local_open.get():
             self.local.pack(fill="x", pady=(4, 0))
-            self.local_toggle.configure(text="▾ Install from a verified local ZIP")
+            self.local_toggle.configure(text="▾ " + t("local.title"))
         else:
             self.local.pack_forget()
-            self.local_toggle.configure(text="▸ Install from a verified local ZIP")
+            self.local_toggle.configure(text="▸ " + t("local.title"))
 
     def log_line(self, text):
         self.log.configure(state="normal")
@@ -291,7 +322,7 @@ class App:
             try:
                 Path(path).write_text(self.log.get("1.0", "end-1c"), encoding="utf-8")
             except OSError as error:
-                messagebox.showerror("Save log", str(error))
+                messagebox.showerror(t("status.saveLog"), str(error))
 
     def report(self, phase, done, total, detail):
         self.events.put(("progress", (phase, done, total, detail)))
@@ -319,14 +350,14 @@ class App:
                     if phase != self.last_phase:
                         self.log_line(phase)
                         self.last_phase = phase
-                    self.status.set(f"{phase} ({done}/{total})" + (f" — {detail}" if detail else ""))
+                    self.status.set(f"{t(phase)} ({done}/{total})" + (f" — {detail}" if detail else ""))
                     self.progress.configure(maximum=max(1, total), value=done)
                 else:
                     self.busy = False
                     if event == "error":
                         self.status.set(value)
                         self.log_line(value)
-                        messagebox.showerror("Rotorflight Updater", value)
+                        messagebox.showerror(t("app.title"), value)
                         self.inspect()
                     else:
                         callback, result = value
@@ -339,7 +370,7 @@ class App:
         self.root.after(70, self.poll)
 
     def refresh(self):
-        self.status.set("Loading GitHub releases…")
+        self.status.set(t("catalogue.loadingGithub"))
         def refresh_catalogue():
             try:
                 return self.catalog.refresh(), None
@@ -348,29 +379,29 @@ class App:
         def loaded(result):
             releases, error = result
             self.source.set(self.catalog.source + f" | {len(releases)} packages")
-            self.log_line(f"{self.catalog.source}: {len(releases)} packages")
+            self.log_line(t("catalogue.count", source=self.catalog.source, count=len(releases)))
             if error:
-                self.status.set("GitHub unavailable. Local ZIPs remain available.")
+                self.status.set(t("catalogue.githubUnavailable"))
                 self.log_line(error)
             else:
-                self.status.set("Release catalogue updated.")
+                self.status.set(t("catalogue.updated"))
             self.render()
         self.worker(refresh_catalogue, loaded)
 
     def choose_card(self):
-        path = filedialog.askdirectory(title="Choose the root of your radio SD card")
+        path = filedialog.askdirectory(title=t("card.chooseTitle"))
         if path:
             try:
                 candidate = CardStore(path)
                 info = recognise(candidate)
                 if info["system"] == "unknown":
-                    raise ValueError("Select the root of an EdgeTX or Ethos radio SD card.")
+                    raise ValueError(t("card.notCard"))
                 pending = Installer(self.catalog.policies, candidate).pending()
                 self.store, self.info, self.pending = candidate, info, pending
-                self.log_line(f"Selected {path} ({info['system']})")
+                self.log_line(t("status.selected", path=path, system=info["system"]))
                 self.render()
             except Exception as error:
-                messagebox.showerror("Choose card", str(error))
+                messagebox.showerror(t("card.choose"), str(error))
 
     def inspect(self):
         if not self.store:
@@ -391,22 +422,22 @@ class App:
         if self.store and self.info:
             ready = self.info["system"] != "unknown"
             self.card_name.set(f"{self.store.root} | {self.info['system']}")
-            details = [f"Radio: {self.info['board']}" if self.info["board"] else "",
-                       f"Firmware: {self.info['firmware']}" if self.info["firmware"] else ""]
+            details = [f"{t('card.radio')}: {self.info['board']}" if self.info["board"] else "",
+                       f"{t('card.firmware')}: {self.info['firmware']}" if self.info["firmware"] else ""]
             for package, installed in self.info["packages"].items():
-                details.append(f"{self.catalog.policies[package]['name']}: {installed[0] or 'Version unknown'}" +
+                details.append(f"{self.catalog.policies[package]['name']}: {installed[0] or t('card.versionUnknown')}" +
                                (f" | {installed[1]}" if installed[1] else ""))
-            self.card_label.set("\n".join(x for x in details if x) or "Card recognised. Select the packages to update.")
+            self.card_label.set("\n".join(x for x in details if x) or t("card.hint.ready"))
             self.card_dot.itemconfigure(self.dot, fill=theme.SUCCESS if ready else theme.WARNING)
         else:
-            self.card_name.set("No card selected")
-            self.card_label.set("Connect your radio in USB storage mode or insert its SD card. Select the root folder when prompted.")
+            self.card_name.set(t("card.none"))
+            self.card_label.set(t("card.hint.none"))
             self.card_dot.itemconfigure(self.dot, fill=theme.IDLE)
         if self.pending:
             release = self.pending["release"]
-            self.recovery_detail.set(f"{self.catalog.policies[release['packageId']]['name']} {release['version']} | {self.pending['phase']}" +
-                                     (". Use the original release ZIP to finish staging." if self.pending["phase"] == "staging"
-                                      else ". Keep the card connected while the updater recovers."))
+            self.recovery_detail.set(t("recovery.staging" if self.pending["phase"] == "staging" else "recovery.other",
+                                       name=self.catalog.policies[release["packageId"]]["name"], version=release["version"],
+                                       phase=self.pending["phase"]))
             self.recovery.pack(fill="x")
         else:
             self.recovery.pack_forget()
@@ -444,18 +475,18 @@ class App:
         self.local_package.configure(state="readonly" if ready else "disabled")
 
     def confirm(self, title):
-        return messagebox.askyesno("Rotorflight Updater", f"{title}\n\nCard: {self.store.root}\nKeep the card connected until the update finishes.")
+        return messagebox.askyesno(t("app.title"), t("confirm.card", action=title, card=self.store.root))
 
     def install(self):
         releases = [row.selected() for row in self.rows if row.checked.get() and self.compatible(row.policy["id"])]
         releases = [release for release in releases if release]
-        if not releases or not self.confirm("Install " + ", ".join(r["asset"] for r in releases) + "?"):
+        if not releases or not self.confirm(t("confirm.install", list=", ".join(r["asset"] for r in releases))):
             return
         installer = Installer(self.catalog.policies, self.store, self.report)
         def run():
             packages = []
             for release in releases:
-                self.report("Downloading and verifying ZIP", 0, 1, release["asset"])
+                self.report(t("status.downloading"), 0, 1, release["asset"])
                 packages.append((release, self.catalog.download(release)))
             for release, data in packages:
                 installer.install(release, data)
@@ -472,18 +503,18 @@ class App:
                 data = self.catalog.download(release)
                 Path(path).write_bytes(data)
                 return path
-            self.worker(save, lambda result: self.log_line(f"Saved verified ZIP: {result} | SHA-256 {release['sha256']}"))
+            self.worker(save, lambda result: self.log_line(t("status.savedZip", path=result, sha=release["sha256"])))
 
     def install_local(self):
         package = self.local_package.get()
         if not self.compatible(package):
             return
-        path = filedialog.askopenfilename(title="Choose local ZIP", filetypes=[("ZIP archive", "*.zip")])
+        path = filedialog.askopenfilename(title=t("local.chooseFile"), filetypes=[("ZIP archive", "*.zip")])
         if not path:
             return
-        expected = simpledialog.askstring("Install local ZIP", "Expected SHA-256 of the ZIP (64 hexadecimal characters):",
+        expected = simpledialog.askstring(t("local.install"), t("local.shaPrompt"),
                                           parent=self.root)
-        if expected and self.confirm(f"Install {Path(path).name}?"):
+        if expected and self.confirm(t("confirm.install", list=Path(path).name)):
             installer = Installer(self.catalog.policies, self.store, self.report)
             def run():
                 data = read_zip(path)
@@ -494,7 +525,7 @@ class App:
                 if confirm_translation_warnings(release, self.root):
                     self.worker(lambda: installer.install(release, data))
                 else:
-                    self.status.set("Development installation cancelled before card writes.")
+                    self.status.set(t("development.cancelled"))
 
             self.worker(run, verified)
 
@@ -510,12 +541,12 @@ class App:
         source = original.get("sourceBuild")
         rebuild = source and source["builder"] == DEVELOPMENT_BUILDER and tx["phase"] == "staging"
         if repair or (tx["phase"] == "staging" and remote is None and not rebuild):
-            path = filedialog.askopenfilename(title="Choose the original ZIP", filetypes=[("ZIP archive", "*.zip")])
+            path = filedialog.askopenfilename(title=t("confirm.chooseOriginal"), filetypes=[("ZIP archive", "*.zip")])
             if not path:
                 return
-        detail = "Resume the interrupted installation?"
+        detail = t("confirm.resume")
         if rebuild and not path:
-            detail += "\nRebuild the original pinned commit " + source["commit"] + "."
+            detail += "\n" + t("confirm.rebuild", commit=source["commit"])
         if self.confirm(detail):
             installer = Installer(self.catalog.policies, self.store, self.report)
             def run():
@@ -532,7 +563,7 @@ class App:
             self.worker(run)
 
     def cancel(self):
-        if self.pending and self.confirm("Cancel the pending update and remove staging?"):
+        if self.pending and self.confirm(t("confirm.cancelDesktop")):
             installer = Installer(self.catalog.policies, self.store, self.report)
             self.worker(installer.cancel)
 
@@ -545,7 +576,7 @@ class App:
             self.development_dialog = DevelopmentDialog(self)
     def close(self):
         if self.busy:
-            messagebox.showinfo("Rotorflight Updater", "Wait for the current operation to finish.")
+            messagebox.showinfo(t("app.title"), t("status.wait"))
         else:
             self.root.destroy()
 
@@ -573,13 +604,14 @@ def single_instance():
 def main():
     hosted = next((arg.split("=", 1)[1] for arg in sys.argv[1:] if arg.startswith("--catalog-url=")), os.environ.get("ROTORFLIGHT_CATALOG_URL"))
     catalogue = Catalogue(catalogue_path(), hosted)
+    i18n.load()
     root = tk.Tk()
     try:
         with single_instance():
             App(root, catalogue)
             root.mainloop()
     except RuntimeError as error:
-        messagebox.showerror("Rotorflight Updater", str(error))
+        messagebox.showerror(t("app.title"), str(error))
         root.destroy()
 
 

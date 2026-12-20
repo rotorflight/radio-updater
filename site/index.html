@@ -13,54 +13,54 @@
   <script type="module" src="app/main.js"></script>
 </head>
 <body>
-  <header class="topbar"><div class="topbar-inner"><div class="wordmark"><img class="mark" src="images/favicon-192.png" alt="" width="34" height="34"><span>Rotorflight</span></div><span class="top-subtitle">Radio software updater</span><button id="refresh-catalog" class="quiet" type="button">Refresh catalogue</button></div></header>
+  <header class="topbar"><div class="topbar-inner"><div class="wordmark"><img class="mark" src="images/favicon-192.png" alt="" width="34" height="34"><span>Rotorflight</span></div><span class="top-subtitle" data-i18n="header.subtitle">Radio software updater</span><label class="language-switch"><span class="visually-hidden" data-i18n="header.language">Language</span><select id="ui-language"></select></label><button id="refresh-catalog" class="quiet" type="button" data-i18n="header.refresh">Refresh catalogue</button></div></header>
   <main>
-    <div class="intro"><h1>Update your radio</h1><p>Choose your radio card, select the software and install verified packages.</p></div>
+    <div class="intro"><h1 data-i18n="intro.title">Update your radio</h1><p data-i18n="intro.text">Choose your radio card, select the software and install verified packages.</p></div>
     <div id="notice" role="status" class="notice" hidden></div>
     <div class="layout">
       <section class="panel card-panel" aria-labelledby="radio-title">
-        <h2 id="radio-title">Radio card</h2>
+        <h2 id="radio-title" data-i18n="card.title">Radio card</h2>
         <div class="card-state"><span class="state-dot" id="card-dot" aria-hidden="true"></span><strong id="card-name">No card selected</strong></div>
         <p id="card-hint">Connect your radio in USB storage mode or insert its SD card. Select the root folder when prompted.</p>
         <dl id="card-details" hidden></dl>
-        <button class="primary" id="choose-card" type="button">Choose radio card</button>
-        <button id="switch-ethos" class="secondary" type="button" hidden>Switch Ethos to storage mode</button>
+        <button class="primary" id="choose-card" type="button" data-i18n="card.choose">Choose radio card</button>
+        <button id="switch-ethos" class="secondary" type="button" hidden data-i18n="card.switchEthos">Switch Ethos to storage mode</button>
         <p id="compatibility" class="muted"></p>
         <div id="recovery" class="recovery" hidden>
-          <h3>Interrupted installation</h3><p id="recovery-detail"></p>
-          <button id="resume" class="primary" type="button">Resume installation</button>
-          <label class="file-label" id="repair-label">Resume using original ZIP<input id="repair-file" type="file" accept=".zip,application/zip"></label>
-          <button id="cancel" class="secondary" type="button">Cancel preparation</button>
+          <h3 data-i18n="recovery.title">Interrupted installation</h3><p id="recovery-detail"></p>
+          <button id="resume" class="primary" type="button" data-i18n="recovery.resume">Resume installation</button>
+          <label class="file-label" id="repair-label"><span data-i18n="recovery.repair">Resume using original ZIP</span><input id="repair-file" type="file" accept=".zip,application/zip"></label>
+          <button id="cancel" class="secondary" type="button" data-i18n="recovery.cancel">Cancel preparation</button>
         </div>
       </section>
       <section class="panel packages-panel" aria-labelledby="packages-title">
-        <div class="section-head"><h2 id="packages-title">Software packages</h2><span id="catalog-state" class="muted">Loading catalogue...</span></div>
-        <label class="test-toggle"><input type="checkbox" id="include-test"> Include test versions (release candidates and snapshots)</label>
+        <div class="section-head"><h2 id="packages-title" data-i18n="packages.title">Software packages</h2><span id="catalog-state" class="muted" data-i18n="packages.loading">Loading catalogue...</span></div>
+        <label class="test-toggle"><input type="checkbox" id="include-test"> <span data-i18n="packages.includeTest">Include test versions (release candidates and snapshots)</span></label>
         <div id="packages"></div>
-        <div class="actions"><button id="install-selected" type="button" class="primary" disabled>Install selected packages</button></div>
-        <details id="local-panel"><summary>Install from a verified local ZIP</summary>
-          <p>Use an original release ZIP and its expected SHA-256 checksum.</p>
+        <div class="actions"><button id="install-selected" type="button" class="primary" disabled data-i18n="packages.install">Install selected packages</button></div>
+        <details id="local-panel"><summary data-i18n="local.title">Install from a verified local ZIP</summary>
+          <p data-i18n="local.text">Use an original release ZIP and its expected SHA-256 checksum.</p>
           <form id="local-form">
-            <label>Package<select id="local-package" required></select></label>
-            <div class="fields"><label>Version<input id="local-version" required placeholder="2.3.0"></label><label>Language<input id="local-language" required placeholder="en"></label></div>
-            <label>Expected SHA-256<input id="local-sha" required spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters"></label>
-            <label>ZIP file<input id="local-file" required type="file" accept=".zip,application/zip"></label>
-            <button type="submit" class="primary" id="install-local">Install local ZIP</button>
+            <label><span data-i18n="local.package">Package</span><select id="local-package" required></select></label>
+            <div class="fields"><label><span data-i18n="local.version">Version</span><input id="local-version" required placeholder="2.3.0"></label><label><span data-i18n="local.language">Language</span><input id="local-language" required placeholder="en"></label></div>
+            <label><span data-i18n="local.sha">Expected SHA-256</span><input id="local-sha" required spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters" data-i18n-placeholder="local.shaPlaceholder"></label>
+            <label><span data-i18n="local.file">ZIP file</span><input id="local-file" required type="file" accept=".zip,application/zip"></label>
+            <button type="submit" class="primary" id="install-local" data-i18n="local.install">Install local ZIP</button>
           </form>
         </details>
       </section>
     </div>
     <section class="panel progress-panel" aria-labelledby="progress-title">
-      <h2 id="progress-title">Installation status</h2><p id="progress-label" role="status" aria-live="polite">Ready.</p>
+      <h2 id="progress-title" data-i18n="status.title">Installation status</h2><p id="progress-label" role="status" aria-live="polite" data-i18n="status.ready">Ready.</p>
       <progress id="progress" value="0" max="1" hidden></progress><p id="progress-file" class="muted current-file"></p>
       <div id="result" class="result" role="status" aria-live="polite" hidden></div>
-      <details id="activity-log" open><summary>Activity log</summary>
+      <details id="activity-log" open><summary data-i18n="status.log">Activity log</summary>
         <pre id="activity-text" aria-label="Updater activity"></pre>
-        <button id="save-log" class="secondary" type="button" disabled>Save log</button>
+        <button id="save-log" class="secondary" type="button" disabled data-i18n="status.saveLog">Save log</button>
       </details>
     </section>
-    <details class="help"><summary>Manual ZIP installation</summary><p>Use Download ZIP to verify and save a published package. For EdgeTX, back up your card and extract the software to its root, making sure the package's user/settings folders are preserved. For Ethos, use the Ethos Suite local-package installer or extract the app into scripts/rfsuite. Eject the card through the operating system when finished.</p></details>
+    <details class="help"><summary data-i18n="help.manualTitle">Manual ZIP installation</summary><p data-i18n="help.manualText">Use Download ZIP to verify and save a published package. For EdgeTX, back up your card and extract the software to its root, making sure the package's user/settings folders are preserved. For Ethos, use the Ethos Suite local-package installer or extract the app into scripts/rfsuite. Eject the card through the operating system when finished.</p></details>
   </main>
-  <footer>Rotorflight Updater <span id="updater-version">__UPDATER_VERSION__</span> &middot; Card access requires your permission.</footer>
+  <footer>Rotorflight Updater <span id="updater-version">__UPDATER_VERSION__</span> &middot; <span data-i18n="footer.permission">Card access requires your permission.</span></footer>
 </body>
 </html>

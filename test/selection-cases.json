@@ -364,7 +364,7 @@
    "installed": null,
    "visible": [],
    "preferred": null,
-   "hint": "Only test versions are published yet. Tick Include test versions to see them."
+   "hint": "packages.hintTestOnly"
   },
   {
    "name": "only snapshots: English with the box",
@@ -402,7 +402,7 @@
    "installed": null,
    "visible": [],
    "preferred": null,
-   "hint": "No published package in the current catalogue. A verified local ZIP can be used."
+   "hint": "packages.hintNothing"
   }
  ],
  "labels": [

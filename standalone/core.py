@@ -106,8 +106,8 @@ def validate_package_paths(policy, paths):
 # What a package row offers and preselects: the same rule as src/selection.ts, checked
 # against the same cases in test/selection-cases.json.
 CHANNEL_ORDER = {"release": 0, "candidate": 1, "snapshot": 2, "local": 3}
-TEST_ONLY_HINT = "Only test versions are published yet. Tick Include test versions to see them."
-NOTHING_HINT = "No published package in the current catalogue. A verified local ZIP can be used."
+TEST_ONLY_HINT = "packages.hintTestOnly"   # translation keys (i18n/<code>.json)
+NOTHING_HINT = "packages.hintNothing"
 
 
 def _published(release):
@@ -142,9 +142,10 @@ def empty_hint(releases, include_test):
     return TEST_ONLY_HINT if releases else NOTHING_HINT
 
 
-def version_label(release):
-    suffix = {"candidate": " (release candidate)", "snapshot": " (snapshot)"}.get(release.get("channel"), "")
-    return release["version"] + suffix
+def version_label(release, words=None):
+    words = words or {"candidate": "release candidate", "snapshot": "snapshot"}
+    channel = release.get("channel")
+    return release["version"] + (f" ({words[channel]})" if channel in ("candidate", "snapshot") else "")
 
 
 def preferred_release(visible, installed=None, previous_file=None):

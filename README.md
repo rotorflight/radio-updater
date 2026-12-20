@@ -13,6 +13,8 @@ It comes in two forms that share one package layout and one install sequence:
 
 Both take releases only from the three official repositories and check each download's SHA-256 before anything is written to the card: against the digest GitHub publishes for the file where there is one, otherwise against the digest the catalogue recorded when it fetched and checked the file. A local ZIP is installed only with its expected SHA-256 entered by the pilot. Folders a package owns are replaced as a whole, so keep your own files in the user folders the packages keep for them; models, preferences and logs are left in place.
 
+Both look alike, after the Rotorflight Configurator, and offer the same steps. They are in English and German: they start in the language of the browser or the computer and can be switched in the header; the choice is kept. Test versions (release candidates and snapshots) appear only after ticking **Include test versions**. The web page can be installed as an app and opens offline with the last catalogue it loaded.
+
 How to contribute, how versions are numbered and how a release is cut: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Run the web page locally
@@ -65,7 +67,7 @@ npm run test:browser -- chrome
 npm run test:desktop
 ```
 
-The tests run on isolated, temporary file systems. Browser tests need a generated catalogue and an installed browser channel. The Python tests cover recovery and the preservation of the pilot's own files. A run on a real radio card is still to be done before the first release.
+The tests run on isolated, temporary file systems. Browser tests need a generated catalogue and an installed browser channel. The Python tests cover recovery and the preservation of the pilot's own files. `test/selection-cases.json` holds the cases the web page and the desktop app both have to pass for what a package row offers and preselects. A run on a real radio card is still to be done before the first release.
 
 `docs/architecture.md` describes how a source is chosen, which folders a package owns, the journal steps and how an interrupted install is handled; `docs/development-builds.md` covers the Master / Branches builds.
 

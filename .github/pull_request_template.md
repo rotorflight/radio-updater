@@ -12,6 +12,7 @@ See CONTRIBUTING.md for each rule.
 
 - [ ] A release note is added under `release-notes/`, or a line below says why not.
 - [ ] The web page and the desktop app still offer the same steps, or the description says where they differ and why.
+- [ ] Every text a pilot reads goes through `i18n/`, with the key in every language file.
 
 <!--
 If no release note is needed, write a line of its own here, outside this comment,

@@ -18,16 +18,15 @@ export function visibleReleases(releases: Release[], includeTest: boolean): Rele
   return sortReleases(releases).filter((release) => includeTest || release.channel === "release");
 }
 
-/** The hint a row shows when it offers nothing, or "" when it offers something. */
+/** The translation key of the hint a row shows when it offers nothing, or "" when it offers something. */
 export function emptyHint(releases: Release[], includeTest: boolean): string {
   if (visibleReleases(releases, includeTest).length) return "";
-  return releases.length ? "Only test versions are published yet. Tick Include test versions to see them."
-    : "No published package in the current catalogue. A verified local ZIP can be used.";
+  return releases.length ? "packages.hintTestOnly" : "packages.hintNothing";
 }
 
-/** The version shown in the list; a test version says what it is. */
-export function versionLabel(release: Release): string {
-  return release.version + (release.channel === "candidate" ? " (release candidate)" : release.channel === "snapshot" ? " (snapshot)" : "");
+/** The version shown in the list; a test version says what it is (words from the translation). */
+export function versionLabel(release: Pick<Release, "channel" | "version">, words = { candidate: "release candidate", snapshot: "snapshot" }): string {
+  return release.version + (release.channel === "candidate" ? " (" + words.candidate + ")" : release.channel === "snapshot" ? " (" + words.snapshot + ")" : "");
 }
 
 /** The kept choice, else the installed version and language, else the installed language, else English. */

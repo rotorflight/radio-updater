@@ -1,5 +1,6 @@
 """Native branch selection and explicit source-build confirmation."""
 from pathlib import Path
+from i18n import t
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -19,13 +20,13 @@ def confirm_translation_warnings(release, parent):
         "Some labels or help text may display untranslated markers.\n\n"
         f"Examples: {examples}\n\nContinue with this development package?"
     )
-    return messagebox.askyesno("Development translation warning", message, parent=parent)
+    return messagebox.askyesno(t("development.warning"), message, parent=parent)
 
 class DevelopmentDialog:
     def __init__(self, app):
         self.app = app
         self.window = tk.Toplevel(app.root)
-        self.window.title("Development builds — Master and branches")
+        self.window.title(t("development.title"))
         self.window.transient(app.root)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.minsize(630, 290)
@@ -36,9 +37,9 @@ class DevelopmentDialog:
         frame = ttk.Frame(self.window, padding=16)
         frame.pack(fill="both", expand=True)
         frame.columnconfigure(1, weight=1)
-        ttk.Label(frame, text="Build a development version from GitHub source",
+        ttk.Label(frame, text=t("development.heading"),
                   font=("TkDefaultFont", 13, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
-        ttk.Label(frame, text="The selected commit is fixed before downloading. Source packages are built locally.",
+        ttk.Label(frame, text=t("development.text"),
                   wraplength=590).grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 10))
         self.packages = {policy["name"]: key for key, policy in app.catalog.policies.items()}
         self.package = ttk.Combobox(frame, values=list(self.packages), state="readonly")
@@ -48,20 +49,20 @@ class DevelopmentDialog:
         self.branch = ttk.Combobox(frame, state="readonly")
         self.branch.bind("<<ComboboxSelected>>", lambda _event: self.choose_branch())
         self.language = ttk.Combobox(frame, state="readonly")
-        for r, (label, field) in enumerate((("Package", self.package), ("Branch", self.branch),
-                                           ("Language", self.language)), 2):
+        for r, (label, field) in enumerate(((t("development.package"), self.package), (t("development.branch"), self.branch),
+                                           (t("development.language"), self.language)), 2):
             ttk.Label(frame, text=label).grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
             field.grid(row=r, column=1, sticky="ew", pady=4)
-        self.refresh = ttk.Button(frame, text="Refresh", command=self.load_branches)
+        self.refresh = ttk.Button(frame, text=t("development.refresh"), command=self.load_branches)
         self.refresh.grid(row=3, column=2, padx=(8, 0), pady=4)
-        self.commit = tk.StringVar(value="Select an official branch.")
+        self.commit = tk.StringVar(value=t("development.selectBranch"))
         ttk.Label(frame, textvariable=self.commit, wraplength=590).grid(row=5, column=0, columnspan=3, sticky="w", pady=(7, 0))
         ttk.Label(frame, textvariable=app.status, wraplength=590).grid(row=6, column=0, columnspan=3, sticky="w", pady=(6, 8))
         actions = ttk.Frame(frame)
         actions.grid(row=7, column=0, columnspan=3, sticky="ew")
-        self.export = ttk.Button(actions, text="Build and save ZIP", command=lambda: self.build(False))
+        self.export = ttk.Button(actions, text=t("development.save"), command=lambda: self.build(False))
         self.export.pack(side="left")
-        self.install = ttk.Button(actions, text="Build and install", command=lambda: self.build(True))
+        self.install = ttk.Button(actions, text=t("development.install"), command=lambda: self.build(True))
         self.install.pack(side="right")
         self.window.grab_set()
         self.window.after(100, self.load_branches)
@@ -96,7 +97,7 @@ class DevelopmentDialog:
         self.branch.set("")
         self.language.set("")
         self.current_branch = None
-        self.commit.set("Loading official branches…")
+        self.commit.set(t("development.loading"))
 
         def loaded(rows):
             if self.closed:
@@ -114,7 +115,7 @@ class DevelopmentDialog:
         key = self.packages[self.package.get()]
         selected = self.branches[self.branch.get()]
         self.current_branch = selected
-        self.commit.set(f"Commit {selected.commit}")
+        self.commit.set(t("development.commit", commit=selected.commit))
         self.languages = []
         self.language.set("")
 
@@ -124,7 +125,7 @@ class DevelopmentDialog:
             self.languages = languages
             self.language["values"] = languages
             self.language.set("en" if "en" in languages else languages[0])
-            self.app.status.set("Ready to build the selected development commit.")
+            self.app.status.set(t("development.ready"))
 
         self.app.worker(lambda: discover_languages(key, selected), loaded)
 
@@ -143,7 +144,7 @@ class DevelopmentDialog:
             details += f"\n\nInstall on {self.app.store.root}? Keep the card connected until the update finishes."
         else:
             details += "\n\nBuild and export a ZIP?"
-        if not messagebox.askyesno("Confirm development build", details, parent=self.window):
+        if not messagebox.askyesno(t("development.confirm"), details, parent=self.window):
             return
         if not install:
             path = filedialog.asksaveasfilename(parent=self.window, defaultextension=".zip",
@@ -156,13 +157,13 @@ class DevelopmentDialog:
         def finished(release):
             source = release["sourceBuild"]
             self.app.log_line(f"Development build {source['branch']} {source['commit']} | source-derived ZIP SHA-256 {release['sha256']}")
-            self.app.status.set("Development installation complete." if install else f"Saved verified development ZIP: {path}")
+            self.app.status.set(t("development.complete") if install else f"Saved verified development ZIP: {path}")
             self.close()
 
         def prepared(result):
             release, data = result
             if not confirm_translation_warnings(release, self.window):
-                self.app.status.set("Development installation cancelled before card writes.")
+                self.app.status.set(t("development.cancelled"))
                 return
 
             def apply():

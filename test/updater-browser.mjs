@@ -18,7 +18,7 @@ const byId = (id) => catalog.releases.filter((r) => r.packageId === id && (r.lan
   .sort((a, b) => channelRank[a.channel] - channelRank[b.channel] || Date.parse(b.published ?? "1970-01-01") - Date.parse(a.published ?? "1970-01-01"))[0];
 
 async function newContext(support = true) {
-  const context = await browser.newContext({ acceptDownloads: true });
+  const context = await browser.newContext({ acceptDownloads: true, locale: "en-US" });
   await context.addInitScript((enabled) => {
     Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: enabled ? async () => navigator.storage.getDirectory() : undefined });
     Object.defineProperty(navigator, "hid", { configurable: true, value: {
@@ -103,6 +103,18 @@ try {
   check(withTest.some((name) => name.includes("(release candidate)")) && withTest.some((name) => name.includes("(snapshot)")), "the box adds release candidates and snapshots");
   check(!/\(/.test(withTest[0]), "releases stay first with the box");
   await fallback.page.locator("#include-test").uncheck();
+  check(await fallback.page.locator("h1").textContent() === "Update your radio", "the page starts in the browser's language (English)");
+  await fallback.page.locator("#ui-language").selectOption("de");
+  await fallback.page.waitForFunction(() => document.querySelector("h1").textContent === "Funke aktualisieren" &&
+    !document.querySelector("#catalog-state").textContent.includes("..."));
+  check(await fallback.page.locator("h1").textContent() === "Funke aktualisieren" &&
+    (await scriptsRow.getByRole("button", { name: "Geprüftes ZIP herunterladen" }).count()) === 1, "switching to German translates the page and the package rows");
+  await fallback.page.reload();
+  await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
+  check(await fallback.page.locator("h1").textContent() === "Funke aktualisieren", "the language choice is kept");
+  await fallback.page.locator("#ui-language").selectOption("en");
+  await fallback.page.waitForFunction(() => document.querySelector("h1").textContent === "Update your radio" &&
+    !document.querySelector("#catalog-state").textContent.includes("..."));
   const log = fallback.page.waitForEvent("download");
   await fallback.page.locator("#save-log").click();
   check((await readFile(await (await log).path(), "utf8")).includes("Hosted catalogue"), "activity log can be saved");
