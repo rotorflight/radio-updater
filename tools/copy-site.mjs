@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { releaseTag, versionInfo } from "./version.mjs";
@@ -13,3 +13,11 @@ const page = path.join(dist, "index.html");
 const html = await readFile(page, "utf8");
 if (!html.includes("__UPDATER_VERSION__")) throw new Error("site/index.html has no version placeholder.");
 await writeFile(page, html.replaceAll("__UPDATER_VERSION__", info.label));
+// The service worker caches exactly this build's page files, under this build's label.
+const app = (await readdir(path.join(dist, "app"))).filter((name) => name.endsWith(".js")).sort().map((name) => "./app/" + name);
+const shell = ["./", "./index.html", "./style.css", "./manifest.webmanifest", "./version.json",
+  "./images/favicon-192.png", "./images/favicon-512.png", "./images/apple-touch-icon.png", ...app];
+const worker = path.join(dist, "service-worker.js");
+const source = await readFile(worker, "utf8");
+if (!source.includes("__APP_SHELL__") || !source.includes("__UPDATER_VERSION__")) throw new Error("site/service-worker.js has no build placeholders.");
+await writeFile(worker, source.replace("__APP_SHELL__", JSON.stringify(shell)).replaceAll("__UPDATER_VERSION__", info.label + "-" + (info.commit || "unknown")));

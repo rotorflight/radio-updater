@@ -39,7 +39,8 @@ def main():
     name = "rotorflight-updater"
     args = [sys.executable, "-m", "PyInstaller", "--onefile", "--noupx", "--clean",
             "--name", name, "--distpath", str(output), "--workpath", str(output / "build"),
-            "--specpath", str(output), "--add-data", f"{metadata}:dist", "--add-data", f"{version_file}:dist"]
+            "--specpath", str(output), "--add-data", f"{metadata}:dist", "--add-data", f"{version_file}:dist",
+            "--add-data", f"{root / 'dist' / 'images' / 'favicon-192.png'}:dist/images"]
     if options.bundle_packages:
         catalogue = json.loads(metadata.read_text(encoding="utf-8"))
         for release in catalogue["releases"]:

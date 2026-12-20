@@ -1,0 +1,32 @@
+"""The desktop rows follow the same selection rule as the web page (test/selection-cases.json)."""
+import json
+from pathlib import Path
+import unittest
+
+from core import empty_hint, preferred_release, preselected, version_label, visible_releases
+
+CASES = json.loads((Path(__file__).resolve().parents[1] / "test" / "selection-cases.json").read_text(encoding="utf-8"))
+
+
+class Selection(unittest.TestCase):
+    def test_shared_cases(self):
+        for case in CASES["cases"]:
+            with self.subTest(case["name"]):
+                visible = visible_releases(case["releases"], case["includeTest"])
+                self.assertEqual([r["file"] for r in visible], case["visible"])
+                chosen = preferred_release(visible, case["installed"])
+                self.assertEqual(chosen["file"] if chosen else None, case["preferred"])
+                self.assertEqual(empty_hint(case["releases"], case["includeTest"]), case["hint"])
+
+    def test_labels(self):
+        for label in CASES["labels"]:
+            self.assertEqual(version_label(label), label["label"])
+
+    def test_preselection(self):
+        self.assertTrue(preselected(("1.0.0", "en")))
+        self.assertFalse(preselected(None))
+        self.assertFalse(preselected(("1.0.0", "en"), False))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

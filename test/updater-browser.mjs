@@ -47,6 +47,7 @@ async function newContext(support = true) {
   assert.notEqual(await page.locator("#catalog-state").textContent(), "Catalogue unavailable");
   check(errors.length === 0, "page loaded without JavaScript errors");
   check(/^\d+\.\d+\.\d+(-snapshot|\+([0-9a-f]{7}|unknown))?$/.test(await page.locator("#updater-version").textContent()), "page shows the updater version");
+  check(await page.evaluate(() => navigator.serviceWorker.ready.then((registration) => !!registration.active)), "the service worker is active (installable, opens offline)");
   return { context, page, errors };
 }
 
@@ -77,7 +78,8 @@ async function choose(page, id) {
   const row = page.locator('[data-package="' + id + '"]');
   const release = byId(id);
   assert(release);
-  await row.locator("select[data-field=channel]").selectOption(release.channel);
+  // Ticking the box re-renders every row, so it is set before any row is chosen and never cleared here.
+  if (release.channel !== "release") await page.locator("#include-test").check();
   await row.locator("select[data-field=version]").selectOption(release.tag);
   await row.locator("select[data-field=language]").selectOption(release.language);
   await row.locator("input[type=checkbox]").check();
@@ -92,16 +94,20 @@ try {
   const fallback = await newContext(false);
   check(await fallback.page.locator("#choose-card").isDisabled(), "unsupported-browser folder access is disabled");
   const scriptsRow = fallback.page.locator('[data-package="lua-scripts"]');
-  const channelControl = scriptsRow.locator("select[data-field=channel]");
-  const channels = await channelControl.locator("option").allTextContents();
-  check(channels.includes("Releases") && channels.includes("Release candidates") && channels.includes("Snapshots"), "explicit channel selection includes release, candidate and snapshot");
-  await channelControl.selectOption("candidate");
-  check((await scriptsRow.locator("select[data-field=version] option").allTextContents()).every((name) => /RC/i.test(name)), "candidate channel filters versions");
+  const versionNames = () => scriptsRow.locator("select[data-field=version] option").allTextContents();
+  check(!(await fallback.page.locator("#include-test").isChecked()), "test versions are off by default");
+  check((await versionNames()).every((name) => !/\((release candidate|snapshot)\)/.test(name)), "without the box only releases are offered");
+  check((await fallback.page.locator('[data-package="edgetx-suite"]').textContent()).includes("Only test versions are published yet"), "a package with only test versions says how to see them");
+  await fallback.page.locator("#include-test").check();
+  const withTest = await versionNames();
+  check(withTest.some((name) => name.includes("(release candidate)")) && withTest.some((name) => name.includes("(snapshot)")), "the box adds release candidates and snapshots");
+  check(!/\(/.test(withTest[0]), "releases stay first with the box");
+  await fallback.page.locator("#include-test").uncheck();
   const log = fallback.page.waitForEvent("download");
   await fallback.page.locator("#save-log").click();
   check((await readFile(await (await log).path(), "utf8")).includes("Hosted catalogue"), "activity log can be saved");
 
-  await scriptsRow.locator("select[data-field=channel]").selectOption(byId("lua-scripts").channel);
+  await fallback.page.locator("#include-test").setChecked(byId("lua-scripts").channel !== "release");
   await scriptsRow.locator("select[data-field=version]").selectOption(byId("lua-scripts").tag);
   const downloaded = fallback.page.waitForEvent("download");
   await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).click();

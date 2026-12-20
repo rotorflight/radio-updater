@@ -3,6 +3,7 @@ import { validateRelease } from "./catalog.js";
 import { arrayBuffer, isHash, sha256 } from "./hash.js";
 import { canSwitchEthos, switchEthosToStorage } from "./hid.js";
 import { policies, policyFor } from "./policies.js";
+import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -16,7 +17,6 @@ let catalogueSource: CatalogueSource = "hosted";
 let session: CardSession | null = null;
 let busy = false;
 const choices = new Map<PackageId, { release: Release; checked: boolean }>();
-const channelOrder = { release: 0, candidate: 1, snapshot: 2, local: 3 };
 const activityLines: string[] = [];
 let lastPhase = "";
 function logActivity(message: string) {
@@ -49,11 +49,8 @@ function finishProgress(message: string) {
 }
 const fileSize = (size: number) => (size / (1024 * 1024)).toFixed(1) + " MiB";
 
-function sortedReleases(id: PackageId): Release[] {
-  return (catalogue?.releases ?? []).filter((release) => release.packageId === id)
-    .sort((a, b) => channelOrder[a.channel] - channelOrder[b.channel] ||
-      Date.parse(b.published ?? "1970-01-01") - Date.parse(a.published ?? "1970-01-01") ||
-      b.version.localeCompare(a.version, undefined, { numeric: true }));
+function packageReleases(id: PackageId): Release[] {
+  return (catalogue?.releases ?? []).filter((release) => release.packageId === id);
 }
 
 function compatible(id: PackageId) { return session?.card.system === policyFor(id).system && !session.pending; }
@@ -91,6 +88,7 @@ function showCard() {
 function updateAvailability() {
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
+  input("include-test").disabled = busy;
   button("switch-ethos").disabled = busy;
   button("install-selected").disabled = busy || catalogueSource === "bundled-metadata" || !!session?.pending ||
     ![...choices].some(([id, choice]) => choice.checked && compatible(id));
@@ -125,7 +123,9 @@ function renderPackages() {
       choices.delete(id); continue;
     }
     const installed = session?.card.packages.find((p) => p.id === id);
-    const available = sortedReleases(id);
+    const all = packageReleases(id);
+    const includeTest = input("include-test").checked;
+    const available = visibleReleases(all, includeTest);
     const row = document.createElement("article"); row.className = "package"; row.dataset.package = id;
     const head = document.createElement("div"); head.className = "package-head";
     const name = document.createElement("label"), checkbox = document.createElement("input");
@@ -136,32 +136,26 @@ function renderPackages() {
     if (!available.length) {
       choices.delete(id); checkbox.disabled = true;
       const explanation = document.createElement("p"); explanation.className = "muted";
-      explanation.textContent = "No published package in the current catalogue. A verified local ZIP can be used.";
+      explanation.textContent = emptyHint(all, includeTest);
       row.append(explanation); list.append(row); continue;
     }
     const previous = choices.get(id);
-    const preferred = available.find((release) => release.file === previous?.release.file) ??
-      available.find((release) => release.version === installed?.version && release.language === installed?.language) ??
-      available.find((release) => release.language === installed?.language) ??
-      available.find((release) => release.language === "en" || release.language === "all") ?? available[0];
-    let choice = { release: preferred, checked: previous?.checked ?? !!installed };
+    const preferred = preferredRelease(available, installed, previous?.release.file)!;
+    let choice = { release: preferred, checked: preselected(installed, previous?.checked) };
     choices.set(id, choice);
     checkbox.checked = choice.checked;
     checkbox.addEventListener("change", () => { choice.checked = checkbox.checked; updateAvailability(); });
-    const channels = document.createElement("select"), versions = document.createElement("select"), languages = document.createElement("select");
-    channels.dataset.field = "channel"; versions.dataset.field = "version"; languages.dataset.field = "language";
+    const versions = document.createElement("select"), languages = document.createElement("select");
+    versions.dataset.field = "version"; languages.dataset.field = "language";
     const groups = new Map<string, Release[]>();
     for (const release of available) {
       const entries = groups.get(release.tag) ?? []; entries.push(release); groups.set(release.tag, entries);
     }
-    const channelLabels = { release: "Releases", candidate: "Release candidates", snapshot: "Snapshots", local: "Local ZIP" };
-    for (const channel of [...new Set(available.map((release) => release.channel))]) channels.append(option(channel, channelLabels[channel]));
-    channels.value = preferred.channel;
     const metadata = document.createElement("span"), download = document.createElement("button");
     download.type = "button"; download.textContent = "Download verified ZIP"; download.className = "secondary";
     const changeLanguage = () => {
       choice.release = groups.get(versions.value)!.find((release) => release.language === languages.value)!;
-      metadata.textContent = fileSize(choice.release.size) + " | " + choice.release.channel;
+      metadata.textContent = fileSize(choice.release.size) + (choice.release.channel === "release" ? "" : " | test version");
     };
     const changeVersion = () => {
       const releases = groups.get(versions.value)!;
@@ -172,16 +166,10 @@ function renderPackages() {
         releases.find((release) => release.language === "en")?.language ?? releases[0].language;
       changeLanguage();
     };
-    const changeChannel = () => {
-      const currentTag = choice.release.tag;
-      versions.replaceChildren();
-      for (const [tag, entries] of groups) if (entries[0].channel === channels.value) versions.append(option(tag, entries[0].version));
-      if ([...versions.options].some((entry) => entry.value === currentTag)) versions.value = currentTag;
-      changeVersion();
-    };
-    channels.addEventListener("change", changeChannel);
+    for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0])));
+    versions.value = preferred.tag;
     versions.addEventListener("change", changeVersion); languages.addEventListener("change", changeLanguage);
-    changeChannel();
+    changeVersion();
     download.addEventListener("click", () => void runAction(async () => {
       progress({ phase: "Downloading and verifying ZIP", done: 0, total: 1 });
       const { bytes, verifiedBy } = await service.download(choice.release, base);
@@ -192,7 +180,7 @@ function renderPackages() {
       result("SHA-256 " + choice.release.sha256 + (verifiedBy === "github" ? catalogueSource === "github" ? " | matches the official GitHub asset digest." : " | checked against GitHub and catalogue." : " | checked against catalogue; GitHub digest unavailable."));
     }));
     const fields = document.createElement("div"); fields.className = "fields";
-    fields.append(field("Build channel", channels), field("Version", versions), field("Language", languages));
+    fields.append(field("Version", versions), field("Language", languages));
     const footer = document.createElement("div"); footer.className = "package-footer"; footer.append(metadata, download);
     row.append(fields, footer); list.append(row);
   }
@@ -299,6 +287,7 @@ button("choose-card").addEventListener("click", () => void runAction(async () =>
   if (chosen) { session = chosen; choices.clear(); showCard(); renderPackages(); }
 }));
 button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
+input("include-test").addEventListener("change", renderPackages);
 button("install-selected").addEventListener("click", () => void runAction(installSelected));
 el<HTMLFormElement>("local-form").addEventListener("submit", (event) => { event.preventDefault(); void runAction(installLocal); });
 button("resume").addEventListener("click", () => void runAction(() => resume()));
@@ -321,3 +310,7 @@ button("save-log").addEventListener("click", () => {
 });
 showCard(); renderPackages();
 void runAction(loadCatalogue);
+// Installable as an app and usable offline, like the Configurator's web build.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity("Offline support unavailable: " + errorText(error)));
+}

@@ -6,10 +6,14 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Rotorflight Updater</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="images/favicon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+  <meta name="theme-color" content="#202428">
   <script type="module" src="app/main.js"></script>
 </head>
 <body>
-  <header class="topbar"><div class="topbar-inner"><div class="wordmark"><span class="mark" aria-hidden="true">RF</span><span>Rotorflight</span></div><span class="top-subtitle">Radio software updater</span><button id="refresh-catalog" class="quiet" type="button">Refresh catalogue</button></div></header>
+  <header class="topbar"><div class="topbar-inner"><div class="wordmark"><img class="mark" src="images/favicon-192.png" alt="" width="34" height="34"><span>Rotorflight</span></div><span class="top-subtitle">Radio software updater</span><button id="refresh-catalog" class="quiet" type="button">Refresh catalogue</button></div></header>
   <main>
     <div class="intro"><h1>Update your radio</h1><p>Choose your radio card, select the software and install verified packages.</p></div>
     <div id="notice" role="status" class="notice" hidden></div>
@@ -31,6 +35,7 @@
       </section>
       <section class="panel packages-panel" aria-labelledby="packages-title">
         <div class="section-head"><h2 id="packages-title">Software packages</h2><span id="catalog-state" class="muted">Loading catalogue...</span></div>
+        <label class="test-toggle"><input type="checkbox" id="include-test"> Include test versions (release candidates and snapshots)</label>
         <div id="packages"></div>
         <div class="actions"><button id="install-selected" type="button" class="primary" disabled>Install selected packages</button></div>
         <details id="local-panel"><summary>Install from a verified local ZIP</summary>

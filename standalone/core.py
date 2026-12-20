@@ -103,6 +103,68 @@ def validate_package_paths(policy, paths):
             raise ValueError("Suite archive must contain exactly one recognised core layout.")
 
 
+# What a package row offers and preselects: the same rule as src/selection.ts, checked
+# against the same cases in test/selection-cases.json.
+CHANNEL_ORDER = {"release": 0, "candidate": 1, "snapshot": 2, "local": 3}
+TEST_ONLY_HINT = "Only test versions are published yet. Tick Include test versions to see them."
+NOTHING_HINT = "No published package in the current catalogue. A verified local ZIP can be used."
+
+
+def _published(release):
+    from datetime import datetime, timezone
+    try:
+        stamp = datetime.fromisoformat((release.get("published") or "1970-01-01").replace("Z", "+00:00"))
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _natural(version):
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part.lower()) for part in re.split(r"(\d+)", version or "") if part]
+
+
+def sort_releases(releases):
+    """Releases first, then release candidates and snapshots; newest first within each."""
+    ordered = sorted(releases, key=lambda r: _natural(r.get("version")), reverse=True)
+    ordered.sort(key=_published, reverse=True)
+    ordered.sort(key=lambda r: CHANNEL_ORDER.get(r.get("channel"), 9))
+    return ordered
+
+
+def visible_releases(releases, include_test):
+    """Without "Include test versions" a row offers releases only."""
+    return [r for r in sort_releases(releases) if include_test or r.get("channel") == "release"]
+
+
+def empty_hint(releases, include_test):
+    if visible_releases(releases, include_test):
+        return ""
+    return TEST_ONLY_HINT if releases else NOTHING_HINT
+
+
+def version_label(release):
+    suffix = {"candidate": " (release candidate)", "snapshot": " (snapshot)"}.get(release.get("channel"), "")
+    return release["version"] + suffix
+
+
+def preferred_release(visible, installed=None, previous_file=None):
+    """The kept choice, else the installed version and language, else the installed language, else English."""
+    version, language = (installed or {}).get("version"), (installed or {}).get("language")
+    for test in (lambda r: previous_file is not None and r.get("file") == previous_file,
+                 lambda r: r.get("version") == version and r.get("language") == language,
+                 lambda r: r.get("language") == language,
+                 lambda r: r.get("language") in ("en", "all")):
+        found = next((r for r in visible if test(r)), None)
+        if found:
+            return found
+    return visible[0] if visible else None
+
+
+def preselected(installed, previous=None):
+    """A package already on the card starts ticked; a choice the pilot made is kept."""
+    return bool(installed) if previous is None else previous
+
+
 def channel(tag):
     match = TAG.fullmatch(tag)
     if not match:
