@@ -27,7 +27,11 @@ export async function recognise(store: CardStore): Promise<CardInfo> {
     system: radioYml !== null ? "EdgeTX" : ethos ? "Ethos" : scripts && hints >= 3 ? "EdgeTX" : "unknown",
     board: pick(radioYml, /^board:\s*["']?([\w-]+)/m),
     firmware: pick(radioYml, /^semver:\s*["']?([\w.-]+)/m),
-    packages: [], leftovers: []
+    packages: [], leftovers: [],
+    storage: await has(store, "sdcard.cpuid", "file") ? "sdcard" : await has(store, "radio.cpuid", "file") ? "radio" :
+      await has(store, "flash.cpuid", "file") ? "flash" : null,
+    firmwareDrive: radioYml === null && await has(store, "INFO_UF2.TXT", "file"),
+    scripts
   };
 
   if (result.system === "EdgeTX") {

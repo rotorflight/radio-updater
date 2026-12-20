@@ -126,3 +126,33 @@ def find_cards(paths=None):
         if info["system"] != "unknown":
             found.append((path, info))
     return sorted(found, key=lambda row: (row[1]["system"] != "EdgeTX", row[0]))
+
+
+# A radio on USB that is not in storage mode, by the IDs its firmware uses (EdgeTX
+# radio/src/targets/common/arm/stm32/usbd_desc.c; the Ethos debug port as in ethos_usb).
+EDGETX_JOYSTICK = (0x1209, 0x4F54)
+ETHOS_DEBUG = (0x0483, 0x5750)
+# EdgeTX's serial mode uses 0483:5740, ST's generic serial ID, which a flight controller uses
+# too, so it is not taken as a sign of a radio.
+
+
+def usb_hint(hid_entries=None, serial_ports=None):
+    """"edgetx-joystick", "ethos-debug" or None, for a radio connected without
+    its card showing. Missing libraries mean no hint, never an error."""
+    if hid_entries is None:
+        try:
+            import hid
+            hid_entries = [(e.get("vendor_id"), e.get("product_id")) for e in hid.enumerate()]
+        except Exception:
+            hid_entries = []
+    if serial_ports is None:
+        try:
+            from serial.tools import list_ports
+            serial_ports = [(p.vid, p.pid) for p in list_ports.comports()]
+        except Exception:
+            serial_ports = []
+    if ETHOS_DEBUG in hid_entries or ETHOS_DEBUG in serial_ports:
+        return "ethos-debug"
+    if EDGETX_JOYSTICK in hid_entries:
+        return "edgetx-joystick"
+    return None

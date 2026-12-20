@@ -1,0 +1,1 @@
+- The updater picks the Ethos drive the Ethos updater installs to (the SD card, else the internal storage, the first with a scripts folder), names EdgeTX's bootloader drive and a wrong Ethos drive instead of installing there silently, and in the desktop app says what to choose on the radio when it is connected as a joystick or in Ethos debug mode.

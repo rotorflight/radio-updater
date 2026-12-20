@@ -682,7 +682,9 @@ def recognise(store):
             labels.append(meta)
         if labels:
             packages[package] = (" / ".join(meta["version"] for meta in labels), labels[0]["language"])
-    return dict(system=system, board=value(radio, r'^board:\s*["\x27]?([\w-]+)'),
+    storage = next((name for name in ("sdcard", "radio", "flash") if store.kind(name + ".cpuid") == "file"), None)
+    firmware_drive = radio is None and store.kind("INFO_UF2.TXT") == "file"
+    return dict(system=system, storage=storage, firmwareDrive=firmware_drive, scripts=scripts, board=value(radio, r'^board:\s*["\x27]?([\w-]+)'),
                 firmware=value(radio, r'^semver:\s*["\x27]?([\w.-]+)'), packages=packages)
 
 

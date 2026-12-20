@@ -49,6 +49,12 @@ export interface CardInfo {
   firmware: string | null;
   packages: InstalledPackage[];
   leftovers: string[];
+  /** Which radio storage the folder is, from its marker file (Ethos: sdcard.cpuid, radio.cpuid, flash.cpuid). */
+  storage: "sdcard" | "radio" | "flash" | null;
+  /** EdgeTX's virtual firmware drive in its bootloader (EDGETX_UF2), which is not the SD card. */
+  firmwareDrive: boolean;
+  /** Whether the folder has a scripts folder (any casing). */
+  scripts: boolean;
 }
 
 export interface Entry {

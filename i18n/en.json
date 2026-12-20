@@ -157,5 +157,12 @@
  "ethos.noDrive": "The Ethos card did not appear. Choose it by hand once the radio shows its storage mode.",
  "development.defaultBranch": "(default)",
  "development.unreviewed": "from a fork, not reviewed",
- "development.pullWarning": "This is an open pull request: its code is not reviewed and may come from someone else's fork. Install it only to test it."
+ "development.pullWarning": "This is an open pull request: its code is not reviewed and may come from someone else's fork. Install it only to test it.",
+ "storage.sdcard": "SD card",
+ "storage.radio": "internal storage",
+ "storage.flash": "flash storage",
+ "card.firmwareDrive": "This is the drive EdgeTX shows in its bootloader (EDGETX_UF2), not the SD card. Choose the radio's other drive, the one with the RADIO folder.",
+ "usb.edgetx-joystick": "An EdgeTX radio is connected as a joystick. On the radio, choose USB Storage when you plug in the cable (or set the USB mode to Storage); its card then appears.",
+ "usb.ethos-debug": "An Ethos radio is connected in its debug mode. Use Switch Ethos to storage mode, or choose storage mode on the radio.",
+ "ethos.notScriptsDrive": "This is not the drive the Ethos updater installs to: it takes the SD card (sdcard.cpuid), else the internal storage (radio.cpuid), the first with a scripts folder. Choose that drive unless you mean to install here."
 }

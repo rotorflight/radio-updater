@@ -218,7 +218,7 @@ try {
   await ethos.page.locator("#switch-ethos").click();
   await waitOperation(ethos.page);
   check(JSON.stringify(await ethos.page.evaluate(() => window.hidReport)) === "[0,129,105]", "mocked Ethos storage-mode report ID and payload");
-  check(JSON.stringify(await ethos.page.evaluate(() => window.hidFilter)) === '[{"vendorId":1155,"productId":22352}]', "Ethos chooser is filtered to the expected USB device");
+  check(JSON.stringify(await ethos.page.evaluate(() => window.hidFilter)) === '[{"vendorId":1155,"productId":22352},{"vendorId":1155,"productId":22336}]', "Ethos chooser is filtered to the expected USB device");
   await cardSelected(ethos.page, "Ethos");
   await choose(ethos.page, "ethos-suite");
   await ethos.page.locator("#install-selected").click();
