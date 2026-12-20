@@ -381,6 +381,12 @@ class App:
         try:
             while True:
                 event, value = self.events.get_nowait()
+                if event == "installed":
+                    for row in self.rows:
+                        if row.policy["id"] == value:
+                            row.checked.set(False)
+                            row.touched = True
+                    continue
                 if event == "progress":
                     phase, done, total, detail = value
                     if phase != self.last_phase:
@@ -528,16 +534,11 @@ class App:
                 packages.append((release, self.catalog.download(release)))
             for release, data in packages:
                 installer.install(release, data)
-            return [release["packageId"] for release in releases]
+                # As on the web page: each package is unticked as soon as it is installed,
+                # so a later failure does not offer it again.
+                self.events.put(("installed", release["packageId"]))
 
-        def installed(packages):
-            # As on the web page: an installed package is unticked afterwards.
-            for row in self.rows:
-                if row.policy["id"] in packages:
-                    row.checked.set(False)
-                    row.touched = True
-            self.status.set(t("status.complete"))
-        self.worker(run, installed)
+        self.worker(run, lambda _result: self.status.set(t("status.complete")))
 
     def save_zip(self, row):
         release = row.selected()

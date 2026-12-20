@@ -137,7 +137,8 @@ try {
   const fresh = await newContext(false);
   await fresh.page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
-    while (!(await caches.keys()).length || !(await Promise.all((await caches.keys()).map(async (name) => (await caches.open(name)).match(new URL("catalog.json", registration.scope).pathname)))).some(Boolean)) {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline && (!(await caches.keys()).length || !(await Promise.all((await caches.keys()).map(async (name) => (await caches.open(name)).match(new URL("catalog.json", registration.scope).pathname)))).some(Boolean))) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   });

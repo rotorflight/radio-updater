@@ -259,7 +259,7 @@ def smoke(catalogue_path, result):
         if "version unknown" in root.title():
             raise RuntimeError("Version label missing from the package.")
         import i18n
-        if i18n.t("card.title") == "card.title":
+        if i18n.t("card.title") == "card.title" or any(not i18n.folder().joinpath(code + ".json").is_file() for code in i18n.languages):
             raise RuntimeError("Translations missing from the package.")
         if not catalogue_path.with_name("images").joinpath("favicon-192.png").is_file():
             raise RuntimeError("Icon missing from the package.")
