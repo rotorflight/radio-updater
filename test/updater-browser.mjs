@@ -140,6 +140,20 @@ try {
   await fallback.page.reload();
   await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("Loading"));
   check(await selected(fallback.page) === "Ethos", "the chosen tab is remembered");
+  // Keyboard: the open tab is in the Tab order, the arrows move between the tabs, Enter opens one.
+  await tab(fallback.page, "Ethos").focus();
+  await fallback.page.keyboard.press("ArrowRight");
+  const focused = () => fallback.page.evaluate(() => document.activeElement?.textContent);
+  check(await focused() === "EdgeTX" && await selected(fallback.page) === "Ethos", "the arrow keys move the focus to the other tab without opening it");
+  await fallback.page.keyboard.press("Enter");
+  check(await selected(fallback.page) === "EdgeTX", "Enter opens the focused tab");
+  await fallback.page.keyboard.press("End");
+  const atEnd = await focused();
+  await fallback.page.keyboard.press("Home");
+  check(atEnd === "Ethos" && await focused() === "EdgeTX", "End and Home move to the last and the first tab");
+  await fallback.page.keyboard.press("ArrowLeft");
+  await fallback.page.keyboard.press(" ");
+  check(await selected(fallback.page) === "Ethos", "Space opens the focused tab");
   // Taken from the catalogue: the check holds whether or not a package has a release yet.
   for (const id of ["edgetx-suite", "lua-scripts", "ethos-suite"]) {
     await tab(fallback.page, id === "ethos-suite" ? "Ethos" : "EdgeTX").click();
@@ -269,6 +283,12 @@ try {
   await cardSelected(edge.page, "EdgeTX");
   check(await selected(edge.page) === "EdgeTX" && (await edge.page.locator("#activity-text").textContent()).includes("switched to the EdgeTX tab"),
     "an EdgeTX card selects the EdgeTX tab by itself");
+  const logLines = async (text) => (await edge.page.locator("#activity-text").textContent()).split(text).length - 1;
+  await tab(edge.page, "Ethos").click();
+  check(await logLines("Switched to the Ethos tab; the selected card is an EdgeTX card") === 1, "a switch by the pilot away from the card's tab is logged once");
+  await edge.page.locator("#include-test").check(); await edge.page.locator("#include-test").uncheck();
+  check(await logLines("Switched to the Ethos tab; the selected card is an EdgeTX card") === 1, "a re-render logs nothing more");
+  await tab(edge.page, "EdgeTX").click();
   const activity = await edge.page.locator("#activity-text").textContent();
   check(/Updater \S+ \| Mozilla/.test(activity) && /Supported: secure=yes, cardAccess=yes/.test(activity), "activity log starts with version, browser and support");
   check(activity.includes("Folder chosen: ") && /Card read: EdgeTX in \d+ ms/.test(activity), "card selection steps are logged");
@@ -280,12 +300,26 @@ try {
   if (quick) await edge.page.locator('[data-package="edgetx-suite"] input[type=checkbox]').uncheck();
   else await choose(edge.page, "edgetx-suite");
   await choose(edge.page, "lua-scripts");
+  // A choice survives a round trip through the other tab (an installed package is ticked by
+  // default, so a lost choice would come back ticked), and nothing of a hidden tab is installed.
+  const scriptsBox = edge.page.locator('[data-package="lua-scripts"] input[type=checkbox]');
+  await scriptsBox.uncheck();
+  await tab(edge.page, "Ethos").click();
+  await tab(edge.page, "EdgeTX").click();
+  check(!(await scriptsBox.isChecked()), "an unticked package stays unticked after a round trip through the other tab");
+  await scriptsBox.check();
+  await tab(edge.page, "Ethos").click();
+  check(await edge.page.locator("#install-selected").isDisabled(), "on the other tab the ticked EdgeTX packages are not installable");
+  await tab(edge.page, "EdgeTX").click();
+  check(await edge.page.locator('[data-package="lua-scripts"] input[type=checkbox]').isChecked() &&
+    await edge.page.locator("#install-selected").isEnabled(), "back on the EdgeTX tab the tick is still there");
   // From the top of the page the status panel is out of view, so the fixed bar must appear.
   await edge.page.evaluate(() => window.scrollTo(0, 0));
   check(await edge.page.locator("#progress-label").evaluate((label) => label.getBoundingClientRect().top > window.innerHeight), "status panel starts out of view");
   await edge.page.locator("#install-selected").click();
   await edge.page.waitForFunction(() => !document.querySelector("#status-bar").hidden && document.querySelector("#status-bar-label").textContent !== "", undefined, { polling: "raf", timeout: 60_000 });
   check(true, "status bar shows the step while the status panel is out of view");
+  check(await tab(edge.page, "Ethos").isDisabled() && await tab(edge.page, "EdgeTX").isDisabled(), "the tabs are disabled while an action runs");
   const installed = await waitOperation(edge.page);
   check(await edge.page.locator("#status-bar").isHidden(), "status bar hidden once the action is over");
   const installLog = await edge.page.locator("#activity-text").textContent();
@@ -352,6 +386,12 @@ try {
   check(await ethos.page.locator("#card-hint").textContent() === (await readFile(new URL("../i18n/en.json", import.meta.url), "utf8").then(JSON.parse))["ethos.chooseNow"] &&
     await ethos.page.locator("#choose-card").evaluate((b) => b.classList.contains("attention")),
     "after the switch the card panel says to press Choose radio card and points at it");
+  await tab(ethos.page, "EdgeTX").click();
+  check(!(await ethos.page.locator("#card-hint").evaluate((hint) => hint.classList.contains("card-step"))) &&
+    await ethos.page.locator("#card-hint").textContent() !== (await readFile(new URL("../i18n/en.json", import.meta.url), "utf8").then(JSON.parse))["ethos.chooseNow"] &&
+    !(await ethos.page.locator("#choose-card").evaluate((b) => b.classList.contains("attention"))), "the Ethos step hint is not shown on the EdgeTX tab");
+  await tab(ethos.page, "Ethos").click();
+  check(await ethos.page.locator("#card-hint").evaluate((hint) => hint.classList.contains("card-step")), "and comes back on the Ethos tab");
   check(await ethos.page.locator('[data-capability="cardAccess"]').getAttribute("data-available") === "true" &&
     await ethos.page.locator('[data-capability="ethosSwitch"]').getAttribute("data-available") === "true", "the capability box lists card access and the Ethos switch");
   check(JSON.stringify(await ethos.page.evaluate(() => window.hidFilter)) === '[{"vendorId":1155,"productId":22352},{"vendorId":1155,"productId":22336}]', "Ethos chooser is filtered to the expected USB device");

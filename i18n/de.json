@@ -228,5 +228,6 @@
  "phase.Verifying code and resources": "Code und Ressourcen werden geprüft",
  "tabs.label": "Funksystem",
  "tabs.switched": "Die Karte ist eine {system}-Karte: zum Reiter {system} gewechselt",
- "tabs.otherCard": "Die gewählte Karte ist eine {system}-Karte. Ihre Pakete stehen im Reiter {system}."
+ "tabs.otherCard": "Die gewählte Karte ist eine {system}-Karte. Ihre Pakete stehen im Reiter {system}.",
+ "tabs.manual": "Zum Reiter {system} gewechselt; die gewählte Karte ist eine {card}-Karte"
 }

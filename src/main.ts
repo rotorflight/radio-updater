@@ -34,8 +34,11 @@ let systemTab: SystemTab = (() => {
   try { const stored = localStorage.getItem(TAB_KEY); return stored === "Ethos" || stored === "EdgeTX" ? stored : "EdgeTX"; }
   catch { return "EdgeTX"; }
 })();
+// The WAI-ARIA tabs pattern: the open tab is in the Tab order, Left/Right/Home/End move the focus
+// between the tabs, Enter or Space (a button's own click) opens the focused one.
+const tabButtons = () => [...document.querySelectorAll<HTMLButtonElement>("#system-tabs [role=tab]")];
 function showTabs() {
-  for (const tab of document.querySelectorAll<HTMLButtonElement>("#system-tabs [role=tab]")) {
+  for (const tab of tabButtons()) {
     tab.setAttribute("aria-selected", String(tab.dataset.system === systemTab));
     tab.tabIndex = tab.dataset.system === systemTab ? 0 : -1;
   }
@@ -47,7 +50,11 @@ function selectTab(system: SystemTab, byCard = false) {
   systemTab = system;
   try { localStorage.setItem(TAB_KEY, system); } catch { /* not remembered */ }
   if (byCard) logActivity(t("tabs.switched", { system }));
-  showTabs(); showSteps(); showEthosState(ethosState); showCapabilities(); fillLocalPackages(); renderPackages();
+  // Once per switch by the pilot, not on a re-render: the card does not belong to this tab.
+  else if (session && session.card.system !== "unknown" && session.card.system !== system) {
+    logActivity(t("tabs.manual", { system, card: session.card.system }));
+  }
+  showTabs(); showSteps(); showCard(); showEthosState(ethosState); showCapabilities(); fillLocalPackages(); renderPackages();
 }
 function fillLocalPackages() {
   const local = select("local-package"), kept = local.value;
@@ -147,16 +154,22 @@ function packageReleases(id: PackageId): Release[] {
 }
 
 function compatible(id: PackageId) { return session?.card.system === policyFor(id).system && !session.pending; }
+/** Only the open tab's packages are installed; a tick on the other tab is kept for when it is open again. */
+function onTab(id: PackageId) { return policyFor(id).system === systemTab; }
 
 function showCard() {
   const dot = el("card-dot");
   dot.classList.toggle("ready", !!session && session.card.system !== "unknown");
   dot.classList.toggle("warning", session?.card.system === "unknown");
   el("card-name").textContent = session ? session.label + " | " + session.card.system : t("card.none");
-  el("card-hint").textContent = session ? session.card.system === "unknown" ?
+  // After the Ethos storage switch the hint says to do step 2, on the Ethos tab only.
+  const step = !session && ethosSwitched && systemTab === "Ethos";
+  el("card-hint").textContent = step ? t("ethos.chooseNow") : session ? session.card.system === "unknown" ?
     t("card.hint.unknown") :
     t("card.hint.ready") :
     t("card.hint.none");
+  el("card-hint").classList.toggle("card-step", step);
+  button("choose-card").classList.toggle("attention", step || (ethosState === "left" && systemTab === "Ethos"));
   const details = el("card-details"); details.replaceChildren(); details.hidden = !session || session.card.system === "unknown";
   const add = (name: string, value: string) => {
     const term = document.createElement("dt"), description = document.createElement("dd");
@@ -185,8 +198,10 @@ function updateAvailability() {
   input("include-test").disabled = busy;
   select("ui-language").disabled = busy;
   button("switch-ethos").disabled = busy;
+  // A card chosen during an action still opens its own tab (selectTab is not a click).
+  for (const tab of tabButtons()) tab.disabled = busy;
   button("install-selected").disabled = busy || catalogueSource === "bundled-metadata" || !!session?.pending ||
-    ![...choices].some(([id, choice]) => choice.checked && compatible(id));
+    ![...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id));
   const pending = session?.pending;
   const remoteAvailable = catalogueSource !== "bundled-metadata" && !!pending && pending.release.channel !== "local" &&
     catalogue?.releases.some((release) => release.sha256 === pending.release.sha256 && release.packageId === pending.release.packageId);
@@ -221,9 +236,10 @@ function renderPackages() {
     other.textContent = t("tabs.otherCard", { system: session.card.system }); list.append(other);
   }
   for (const id of ids) {
-    if (policyFor(id).system !== systemTab || (session && session.card.system !== "unknown" && policyFor(id).system !== session.card.system)) {
+    if (session && session.card.system !== "unknown" && policyFor(id).system !== session.card.system) {
       choices.delete(id); continue;
     }
+    if (!onTab(id)) continue; // the choice stays for when its tab is open again
     const installed = session?.card.packages.find((p) => p.id === id);
     const all = packageReleases(id);
     const includeTest = input("include-test").checked;
@@ -372,7 +388,7 @@ async function loadCatalogue() {
 }
 
 async function installSelected() {
-  const selected = [...choices].filter(([id, choice]) => compatible(id) && choice.checked).map(([, choice]) => choice.release);
+  const selected = [...choices].filter(([id, choice]) => compatible(id) && onTab(id) && choice.checked).map(([, choice]) => choice.release);
   if (!selected.length) throw new Error(t("error.selectPackage"));
   if (!window.confirm(t("confirm.installSelected", { list: selected.map((release) => policyFor(release.packageId).name + " " + release.version).join(", "), card: session!.label }))) return;
   const verified: string[] = [];
@@ -442,7 +458,7 @@ button("choose-card").addEventListener("click", () => void runAction(async () =>
   finally { el("progress-label").textContent = t("status.ready"); }
   if (chosen) {
     session = chosen; choices.clear();
-    el("card-hint").classList.remove("card-step"); button("choose-card").classList.remove("attention");
+    ethosSwitched = false;
     showEthosState(null);
     if (chosen.card.system === "EdgeTX" || chosen.card.system === "Ethos") selectTab(chosen.card.system, true);
     showCard(); renderPackages(); checkDrive();
@@ -470,13 +486,15 @@ function showSteps() {
   button("choose-card").textContent = steps ? t("card.step2") : t("card.choose");
 }
 let ethosState: "debug" | "left" | null = null;
+// Set by the storage-mode switch, until a card is chosen: the hint then says to do step 2.
+let ethosSwitched = false;
 function showEthosState(state: "debug" | "left" | null) {
   ethosState = state;
   const line = el("ethos-state");
   line.hidden = !state || systemTab !== "Ethos";
   // A radio that goes away may have switched or been unplugged; the text says both.
   line.textContent = state === "debug" ? t("ethos.inDebug") : state === "left" ? t("ethos.leftDebug") : "";
-  button("choose-card").classList.toggle("attention", state === "left");
+  button("choose-card").classList.toggle("attention", (state === "left" || (!session && ethosSwitched)) && systemTab === "Ethos");
 }
 
 let desktopRelease: DesktopRelease | null = null;
@@ -539,16 +557,23 @@ function checkDrive() {
   else notice("");
 }
 
-for (const tab of document.querySelectorAll<HTMLButtonElement>("#system-tabs [role=tab]")) {
+for (const tab of tabButtons()) {
   tab.addEventListener("click", () => selectTab(tab.dataset.system as SystemTab));
+  tab.addEventListener("keydown", (event) => {
+    const tabs = tabButtons(), here = tabs.indexOf(tab);
+    const next = { ArrowRight: here + 1, ArrowLeft: here - 1 + tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const target = tabs[next % tabs.length];
+    for (const other of tabs) other.tabIndex = other === target ? 0 : -1;
+    target.focus();
+  });
 }
 button("switch-ethos").addEventListener("click", () => void runAction(async () => {
   if (await switchEthosToStorage()) {
     result(t("status.ethosSent"));
-    showEthosState(null);
-    el("card-hint").textContent = t("ethos.chooseNow");
-    el("card-hint").classList.add("card-step");
-    button("choose-card").classList.add("attention");
+    ethosSwitched = true;
+    showEthosState(null); showCard();
     button("choose-card").focus();
   }
 }));
@@ -567,8 +592,6 @@ languageSelect.addEventListener("change", () => void runAction(async () => {
   const ready = el("progress-label").textContent === t("status.ready");
   await loadLanguage(base, languageSelect.value);
   translatePage(); showTabs(); showCard(); renderPackages(); showCatalogueState(); showCapabilities(); showSteps(); void showDesktop();
-  // The step hint after the switch survives the new language.
-  if (!session && el("card-hint").classList.contains("card-step")) el("card-hint").textContent = t("ethos.chooseNow");
   showEthosState(ethosState);
   void ethosUsbState().then(showEthosState).catch(() => {});
   if (ready) el("progress-label").textContent = t("status.ready");

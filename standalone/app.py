@@ -116,10 +116,12 @@ class PackageRow:
         self.releases = [release for release in releases if release["packageId"] == self.policy["id"]]
         self.visible = visible_releases(self.releases, include_test)
         # Only the open tab's packages; a card of the other radio system hides the package, as the web page does.
-        if self.policy["system"] != self.app.system_tab.get() or (
-                self.app.store is not None and self.app.info and self.app.info["system"] != "unknown" and not compatible):
+        if self.app.store is not None and self.app.info and self.app.info["system"] != "unknown" and not compatible:
             self.border.grid_remove()
             self.checked.set(False)
+            return
+        if not self.on_tab():
+            self.border.grid_remove()  # the tick stays for when its tab is open again
             return
         self.border.grid()
         self.status.set(t("packages.installed", version=installed[0] or t("packages.unknown")) if installed else t("packages.notInstalled") if compatible else self.policy["system"])
@@ -191,6 +193,10 @@ class PackageRow:
             size = f"{release['size'] / (1024 * 1024):.1f} MiB"
             self.metadata.set(size + ("" if release["channel"] == "release" else " | " + t("packages.testVersion")))
         self.changed()
+
+    def on_tab(self):
+        """Only the open tab's packages are shown and installed."""
+        return self.policy["system"] == self.app.system_tab.get()
 
     def selected_branch(self):
         """The development branch chosen in the Version list, else None."""
@@ -291,6 +297,14 @@ class App:
             self.tab_buttons[system] = ttk.Radiobutton(tabs, text=system, value=system, variable=self.system_tab,
                                                        command=lambda: self.choose_tab(self.system_tab.get()), style="Tab.Toolbutton")
             self.tab_buttons[system].grid(row=0, column=column, sticky="ew", padx=(0, 6) if column == 0 else (6, 0))
+            # Keyboard as on the web page (the WAI-ARIA tabs pattern): Tab reaches the tabs, the
+            # arrows and Home/End move between them, Enter or Space opens the focused one.
+            button = self.tab_buttons[system]
+            button.configure(takefocus=True)
+            for key in ("<Return>", "<KP_Enter>", "<space>"):
+                button.bind(key, lambda _event, button=button: (button.invoke(), "break")[1])
+            for key, step in (("<Right>", 1), ("<Left>", -1), ("<Home>", "first"), ("<End>", "last")):
+                button.bind(key, lambda _event, here=column, step=step: (self.focus_tab(here, step), "break")[1])
         layout = ttk.Frame(page)
         layout.pack(fill="x")
         self.page_layout = layout
@@ -412,6 +426,11 @@ class App:
         elif getattr(self, "newer", None):
             self.show_update(self.newer)
 
+    def focus_tab(self, here, step):
+        buttons = list(self.tab_buttons.values())
+        target = 0 if step == "first" else len(buttons) - 1 if step == "last" else (here + step) % len(buttons)
+        buttons[target].focus_set()
+
     def show_steps(self):
         """The Ethos storage-mode step belongs to the Ethos tab only."""
         steps = ethos_usb.available() and self.system_tab.get() == "Ethos"
@@ -429,6 +448,9 @@ class App:
         i18n.store_setting("systemTab", system)
         if by_card and changed:
             self.log_line(t("tabs.switched", system=system))
+        elif changed and self.info is not None and self.info["system"] in SYSTEMS and self.info["system"] != system:
+            # Once per switch by the pilot, not on a re-render: the card does not belong to this tab.
+            self.log_line(t("tabs.manual", system=system, card=self.info["system"]))
         self.show_steps()
         self.render()
 
@@ -801,9 +823,11 @@ class App:
         else:
             self.other_card_label.pack_forget()
         available = [p for p, policy in self.catalog.policies.items() if policy["system"] == tab and (self.info is None or self.compatible(p))]
-        self.local_package["values"] = available or [p for p, policy in self.catalog.policies.items() if policy["system"] == tab]
-        if available and self.local_package.get() not in available:
-            self.local_package.set(available[0])
+        shown = available or [p for p, policy in self.catalog.policies.items() if policy["system"] == tab]
+        self.local_package["values"] = shown
+        # Never a package of the other tab: the value is one of the choices shown.
+        if self.local_package.get() not in shown:
+            self.local_package.set(shown[0])
         self.availability()
 
     def availability(self):
@@ -827,10 +851,11 @@ class App:
         for tab in self.tab_buttons.values():
             state(tab, enabled)
         state(self.install_button, ready and any(
-            row.checked.get() and self.compatible(row.policy["id"]) and (
+            row.checked.get() and self.compatible(row.policy["id"]) and row.on_tab() and (
                 row.selected_development() or (row.selected() and self.catalog.downloadable(row.selected())))
             for row in self.rows))
-        state(self.local_button, ready)
+        local = self.local_package.get()
+        state(self.local_button, ready and self.compatible(local) and self.catalog.policies[local]["system"] == self.system_tab.get())
         state(self.resume_button, enabled and self.pending is not None)
         state(self.repair_button, enabled and self.pending is not None and self.pending["phase"] != "complete")
         state(self.cancel_button, enabled and self.pending is not None and self.pending["phase"] in ("staging", "ready"))
@@ -845,7 +870,7 @@ class App:
         dialog's way (download the pinned commit, build, verify), without a ZIP being saved."""
         chosen = []
         for row in self.rows:
-            if not row.checked.get() or not self.compatible(row.policy["id"]):
+            if not row.checked.get() or not self.compatible(row.policy["id"]) or not row.on_tab():
                 continue
             development = row.selected_development()
             if development:
@@ -910,7 +935,7 @@ class App:
 
     def install_local(self):
         package = self.local_package.get()
-        if not self.compatible(package):
+        if not self.compatible(package) or self.catalog.policies[package]["system"] != self.system_tab.get():
             return
         path = filedialog.askopenfilename(title=t("local.chooseFile"), filetypes=[("ZIP archive", "*.zip")])
         if not path:

@@ -228,5 +228,6 @@
  "phase.Verifying code and resources": "Verifying code and resources",
  "tabs.label": "Radio system",
  "tabs.switched": "The card is an {system} card: switched to the {system} tab",
- "tabs.otherCard": "The selected card is an {system} card. Its packages are on the {system} tab."
+ "tabs.otherCard": "The selected card is an {system} card. Its packages are on the {system} tab.",
+ "tabs.manual": "Switched to the {system} tab; the selected card is an {card} card"
 }

@@ -13,7 +13,8 @@ from core import Catalogue
 from self_test import EDGE_CARD, ETHOS_CARD, populate
 
 
-class SystemTabs(unittest.TestCase):
+class Window(unittest.TestCase):
+    """The desktop window on a settings file of its own."""
     def setUp(self):
         try:
             self.root = tk.Tk()
@@ -47,6 +48,8 @@ class SystemTabs(unittest.TestCase):
     def log(self):
         return self.app.log.get("1.0", "end")
 
+
+class SystemTabs(Window):
     def test_first_visit_is_edgetx_and_shows_its_packages_only(self):
         self.assertEqual(self.app.system_tab.get(), "EdgeTX")
         self.assertEqual(self.shown(), ["edgetx-suite", "lua-scripts"])
@@ -88,6 +91,79 @@ class SystemTabs(unittest.TestCase):
             populate(Path(directory), EDGE_CARD)
             self.app.select_card(directory)
         self.assertNotIn("switched to", self.log())
+
+
+class TabsWithCard(Window):
+    """The same window with an EdgeTX card chosen."""
+    def setUp(self):
+        super().setUp()
+        self.card = tempfile.TemporaryDirectory()
+        populate(Path(self.card.name), EDGE_CARD)
+        self.app.select_card(self.card.name)
+
+    def tearDown(self):
+        super().tearDown()
+        self.card.cleanup()
+
+    def row(self, package):
+        return next(row for row in self.app.rows if row.policy["id"] == package)
+
+    def test_a_switch_by_the_pilot_away_from_the_card_is_logged_once(self):
+        line = "Switched to the Ethos tab; the selected card is an EdgeTX card"
+        self.app.choose_tab("Ethos")
+        self.app.render()
+        self.app.include_test.set(True)
+        self.app.toggle_test()
+        self.assertEqual(self.log().count(line), 1)
+        self.app.choose_tab("EdgeTX")
+        self.assertNotIn("Switched to the EdgeTX tab", self.log(), "back to the card's own tab is nothing to report")
+
+    def test_a_tick_survives_a_round_trip_and_a_hidden_one_is_not_installed(self):
+        scripts = self.row("lua-scripts")
+        scripts.checked.set(False)
+        scripts.ticked()
+        suite = self.row("edgetx-suite")
+        suite.checked.set(False)
+        suite.ticked()
+        scripts.checked.set(True)
+        scripts.ticked()
+        self.app.choose_tab("Ethos")
+        self.assertEqual(str(self.app.install_button["state"]), "disabled", "a tick on the hidden tab is not installable")
+        with patch.object(self.app, "confirm", side_effect=AssertionError("nothing to install")):
+            self.app.install()
+        self.app.choose_tab("EdgeTX")
+        self.assertTrue(scripts.checked.get(), "the tick is kept")
+        self.assertFalse(suite.checked.get(), "and so is the untick")
+        self.assertEqual(str(self.app.install_button["state"]), "normal")
+
+    def test_the_local_zip_package_is_one_of_the_open_tab(self):
+        self.app.local_package.set("lua-scripts")
+        self.app.choose_tab("Ethos")
+        self.assertEqual(self.app.local_package.get(), "ethos-suite")
+        self.assertEqual(str(self.app.local_button["state"]), "disabled", "an EdgeTX card takes no Ethos ZIP")
+        self.app.choose_tab("EdgeTX")
+        self.assertIn(self.app.local_package.get(), ("edgetx-suite", "lua-scripts"))
+        self.assertEqual(str(self.app.local_button["state"]), "normal")
+
+    def test_the_tabs_are_reached_and_opened_by_keyboard(self):
+        self.root.deiconify()
+        edgetx, ethos = self.app.tab_buttons["EdgeTX"], self.app.tab_buttons["Ethos"]
+        self.assertTrue(int(str(edgetx["takefocus"])) and int(str(ethos["takefocus"])))
+        edgetx.focus_force()
+        self.root.update()
+        edgetx.event_generate("<Right>")
+        self.root.update()
+        self.assertIs(self.root.focus_get(), ethos)
+        self.assertEqual(self.app.system_tab.get(), "EdgeTX", "moving the focus opens nothing")
+        ethos.event_generate("<Return>")
+        self.root.update()
+        self.assertEqual(self.app.system_tab.get(), "Ethos")
+        ethos.event_generate("<Home>")
+        self.root.update()
+        self.assertIs(self.root.focus_get(), edgetx)
+        edgetx.event_generate("<space>")
+        self.root.update()
+        self.assertEqual(self.app.system_tab.get(), "EdgeTX")
 
 
 if __name__ == "__main__":
