@@ -72,3 +72,29 @@ test("a downloaded ZIP that differs from the published digest is rejected", asyn
     return new Response(changed);
   }), /GitHub asset verification failed/);
 });
+
+test("every release with a digest is kept, newest test versions only, across listing pages", async () => {
+  const lua = fixtures[1];
+  const at = (n) => new Date(Date.UTC(2026, 0, 1 + n)).toISOString();
+  const release = (tag, n) => {
+    const name = "rotorflight-lua-scripts-" + tag.split("/")[1] + ".zip";
+    return { tag_name: tag, draft: false, published_at: at(n), assets: [{ id: 1000 + n, name, size: lua.bytes.length,
+      digest: lua.release.assets[0].digest, browser_download_url: "https://github.com/" + lua.repository + "/releases/download/" + tag + "/" + name }] };
+  };
+  // 120 releases, so the listing needs a second page, plus two release candidates.
+  const finals = Array.from({ length: 120 }, (_, i) => release("release/1." + i + ".0", i));
+  const tests = [release("release/2.0.0-RC1", 200), release("release/2.0.0-RC2", 201)];
+  const all = [...tests, ...finals];
+  const calls = [];
+  const fetcher = async (value) => {
+    const url = new URL(String(value)); calls.push(url.href);
+    const other = fixtures.find((fixture) => fixture.id !== "lua-scripts" && url.pathname.startsWith("/repos/" + fixture.repository + "/releases"));
+    if (other) return Response.json(url.searchParams.get("page") === "1" ? [other.release] : []);
+    const page = Number(url.searchParams.get("page")), size = Number(url.searchParams.get("per_page"));
+    return Response.json(all.slice((page - 1) * size, page * size));
+  };
+  const assets = (await discoverOfficialAssets({ requireDigest: true, fetcher })).filter((asset) => asset.packageId === "lua-scripts");
+  assert.equal(assets.filter((asset) => asset.channel === "release").length, 120);
+  assert.deepEqual(assets.filter((asset) => asset.channel !== "release").map((asset) => asset.tag).sort(), ["release/2.0.0-RC2"]);
+  assert.ok(calls.some((url) => url.includes("page=2")));
+});

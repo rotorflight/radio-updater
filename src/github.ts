@@ -15,7 +15,10 @@ interface DiscoveryOptions {
   requireDigest?: boolean;
   fetcher?: typeof fetch;
 }
-const retention = { release: 2, candidate: 1, snapshot: 1 };
+// Every release with a verified digest stays selectable, so a pilot can go back to an older
+// one; release candidates and snapshots keep only the newest.
+const retention = { release: Number.POSITIVE_INFINITY, candidate: 1, snapshot: 1 };
+const RELEASE_PAGES = 3; // 100 releases a page
 
 function officialAddress(id: PackageId, tag: string, asset: string, value: unknown): string {
   if (typeof value !== "string") throw new Error("Missing GitHub download URL.");
@@ -42,12 +45,17 @@ export async function discoverOfficialAssets(options: DiscoveryOptions = {}): Pr
     ...(options.token ? { Authorization: "Bearer " + options.token } : {}) };
   const assets: OfficialAsset[] = [];
   for (const policy of Object.values(policies)) {
-    const response = await request("https://api.github.com/repos/" + policy.repository + "/releases?per_page=50", {
-      headers, redirect: "error", signal: AbortSignal.timeout(15_000)
-    });
-    if (!response.ok) throw new Error(policy.repository + " release listing: HTTP " + response.status);
-    const found = await response.json();
-    if (!Array.isArray(found)) throw new Error("Unexpected release API response.");
+    const found: any[] = [];
+    for (let page = 1; page <= RELEASE_PAGES; page++) {
+      const response = await request("https://api.github.com/repos/" + policy.repository + "/releases?per_page=100&page=" + page, {
+        headers, redirect: "error", signal: AbortSignal.timeout(15_000)
+      });
+      if (!response.ok) throw new Error(policy.repository + " release listing: HTTP " + response.status);
+      const listed = await response.json();
+      if (!Array.isArray(listed)) throw new Error("Unexpected release API response.");
+      found.push(...listed);
+      if (listed.length < 100) break;
+    }
     const used: Record<Exclude<Channel, "local">, number> = { release: 0, candidate: 0, snapshot: 0 };
     const seen = new Set<string>();
     const previousCount = assets.length;

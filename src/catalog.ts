@@ -61,7 +61,7 @@ export function validateRelease(value: unknown): Release {
 export function validateCatalog(value: unknown): Catalog {
   const source = record(value);
   if (source.format !== 1 || typeof source.generatedAt !== "string" || !Number.isFinite(Date.parse(source.generatedAt)) ||
-      !Array.isArray(source.releases) || source.releases.length > 300) throw new Error("Invalid catalogue.");
+      !Array.isArray(source.releases) || source.releases.length > 3000) throw new Error("Invalid catalogue.");
   if (!Array.isArray(source.packages) || source.packages.length !== Object.keys(policies).length) throw new Error("Missing package policies in the catalogue.");
   const policyIds = new Set<PackageId>();
   for (const rawPolicy of source.packages) {

@@ -21,6 +21,10 @@ STAGING = f"{WORKSPACE}/staging"
 RESERVE = f"{WORKSPACE}/reserve.bin"
 SCRATCH = f"{WORKSPACE}/native-writes"
 CHANNELS = ("release", "candidate", "snapshot", "local")
+# Every release with a verified digest stays selectable (going back to an older one);
+# release candidates and snapshots keep only the newest. Same as src/github.ts.
+RETENTION = {"release": float("inf"), "candidate": 1, "snapshot": 1}
+RELEASE_PAGES = 3  # 100 releases a page
 PHASES = ("staging", "ready", "applying", "complete")
 TAG = re.compile(r"(release|snapshot)/([0-9][0-9A-Za-z.-]{0,80})")
 HASH = re.compile(r"[0-9a-f]{64}")
@@ -303,20 +307,25 @@ class Catalogue:
                 raise
             return self.refresh_hosted()
 
-    def refresh_github(self):
+    def refresh_github(self):  # noqa: C901 -- mirrors discoverOfficialAssets in src/github.ts
         releases, urls = [], {}
         for package, policy in self.policies.items():
-            address = f"https://api.github.com/repos/{policy['repository']}/releases?per_page=50"
-            records = json.loads(fetch(address, 8 * 1024 * 1024))
-            if not isinstance(records, list):
-                raise ValueError("Unexpected GitHub release listing.")
+            records = []
+            for page in range(1, RELEASE_PAGES + 1):
+                address = f"https://api.github.com/repos/{policy['repository']}/releases?per_page=100&page={page}"
+                listed = json.loads(fetch(address, 16 * 1024 * 1024))
+                if not isinstance(listed, list):
+                    raise ValueError("Unexpected GitHub release listing.")
+                records += listed
+                if len(listed) < 100:
+                    break
             counts = dict.fromkeys(CHANNELS[:3], 0)
             seen = set()
             previous = len(releases)
             for record in sorted(records, key=lambda row: row.get("published_at") or "", reverse=True):
                 tag = record.get("tag_name")
                 track = channel(tag) if isinstance(tag, str) else None
-                if record.get("draft") or not track or tag in seen or counts[track] >= (2 if track == "release" else 1):
+                if record.get("draft") or not track or tag in seen or counts[track] >= RETENTION[track]:
                     continue
                 found = []
                 for asset in record.get("assets", []):
@@ -358,7 +367,7 @@ class Catalogue:
             raise ValueError("Hosted catalogue ownership differs from the reviewed policy.")
         releases = [release_metadata(row) for row in source["releases"]]
         files = {row["file"] for row in releases}
-        if len(releases) > 300 or len(files) != len(releases) or "" in files:
+        if len(releases) > 3000 or len(files) != len(releases) or "" in files:
             raise ValueError("Invalid hosted catalogue.")
         self.releases = releases
         self.urls = {row["file"]: urljoin(base, row["file"]) for row in releases}
