@@ -247,6 +247,7 @@ class App:
         self.scan_button = ttk.Button(found_row, text="\u27f3", width=3, command=self.scan)
         self.scan_button.pack(side="left", padx=(6, 0))
         self.found_paths = {}
+        self.found_cards = []
         self.usb_hint = tk.StringVar()
         ttk.Label(found, textvariable=self.usb_hint, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
         self.choose = ttk.Button(card, text=t("card.choose"), command=self.choose_card, style="Primary.TButton")
@@ -491,6 +492,7 @@ class App:
         threading.Thread(target=run, daemon=True).start()
 
     def show_found(self, cards, choose_single, hint=None):
+        self.found_cards = cards
         self.found_paths = {f"{path} | {info['system']}" + (f" {info['board']}" if info.get("board") else "") +
                             (f" ({t('storage.' + info['storage'])})" if info.get("storage") else ""): path
                             for path, info in cards}
@@ -502,14 +504,16 @@ class App:
         self.usb_hint.set(t("usb." + hint) if hint else "")
         if hint:
             self.log_line(t("usb." + hint))
-        ethos = [row for row in cards if row[1]["system"] == "Ethos"]
-        if choose_single and self.store is None and len(cards) > 1 and len(ethos) == len(cards):
-            cards = [(ethos_usb.pick(ethos), None)]
-        if choose_single and self.store is None and len(cards) == 1:
+        if choose_single and self.store is None:
             if self.busy:
                 self.root.after(300, lambda: self.show_found(cards, choose_single, hint))
-            else:
+                return
+            # One card, or the drives of one Ethos radio: then the drive the Ethos updater uses.
+            ethos = [row for row in cards if row[1]["system"] == "Ethos"]
+            if len(cards) == 1:
                 self.select_card(cards[0][0])
+            elif ethos and len(ethos) == len(cards) and ethos_usb.pick(ethos):
+                self.select_card(ethos_usb.pick(ethos))
 
     def choose_found(self):
         path = self.found_paths.get(self.found.get())
@@ -547,8 +551,13 @@ class App:
                 info = recognise(candidate)
                 if info["system"] == "unknown":
                     raise ValueError(t("card.firmwareDrive") if info.get("firmwareDrive") else t("card.notCard"))
-                if info["system"] == "Ethos" and (info.get("storage") == "flash" or not info.get("scripts")):
-                    messagebox.showwarning(t("card.choose"), t("ethos.notScriptsDrive"))
+                if info["system"] == "Ethos":
+                    others = [(p, i) for p, i in self.found_cards if i["system"] == "Ethos"]
+                    preferred = ethos_usb.pick(others)
+                    if not info.get("scripts"):
+                        messagebox.showwarning(t("card.choose"), t("ethos.notScriptsDrive"))
+                    elif preferred and Path(preferred).resolve() != Path(path).resolve():
+                        messagebox.showwarning(t("card.choose"), t("ethos.otherDrive", path=preferred))
                 pending = Installer(self.catalog.policies, candidate).pending()
                 self.store, self.info, self.pending = candidate, info, pending
                 for row in self.rows:

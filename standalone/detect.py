@@ -151,7 +151,9 @@ def usb_hint(hid_entries=None, serial_ports=None):
             serial_ports = [(p.vid, p.pid) for p in list_ports.comports()]
         except Exception:
             serial_ports = []
-    if ETHOS_DEBUG in hid_entries or ETHOS_DEBUG in serial_ports:
+    # An Ethos radio's HID device (5750, or 5740 while it re-enumerates) or its debug serial port;
+    # the serial 5740 is ST's generic ID and stays out.
+    if ETHOS_DEBUG in hid_entries or (0x0483, 0x5740) in hid_entries or ETHOS_DEBUG in serial_ports:
         return "ethos-debug"
     if EDGETX_JOYSTICK in hid_entries:
         return "edgetx-joystick"

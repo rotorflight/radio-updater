@@ -154,7 +154,7 @@
  "ethos.notConnected": "Am USB wurde kein Ethos-Sender gefunden. Verbinde den Sender per USB im Debug-Modus und versuche es noch einmal.",
  "ethos.waiting": "Der Ethos-Sender wird in den Speichermodus geschaltet; bis zu 60 s Warten auf seine Karte...",
  "ethos.appeared": "Die Ethos-Karte ist unter {path} erschienen.",
- "ethos.noDrive": "Die Ethos-Karte ist nicht erschienen. Wähle sie von Hand, sobald der Sender seinen Speichermodus zeigt.",
+ "ethos.noDrive": "Innerhalb von 60 s ist kein Ethos-Laufwerk mit scripts-Ordner erschienen. Wähle das Laufwerk des Senders von Hand, sobald er seinen Speichermodus zeigt.",
  "development.defaultBranch": "(Standard)",
  "development.unreviewed": "aus einem Fork, nicht geprüft",
  "development.pullWarning": "Das ist ein offener Pull Request: Sein Code ist nicht geprüft und kann aus dem Fork einer anderen Person stammen. Installiere ihn nur zum Testen.",
@@ -164,5 +164,6 @@
  "card.firmwareDrive": "Das ist das Laufwerk, das EdgeTX im Bootloader zeigt (EDGETX_UF2), nicht die SD-Karte. Wähle das andere Laufwerk des Senders, das mit dem Ordner RADIO.",
  "usb.edgetx-joystick": "Ein EdgeTX-Sender ist als Joystick verbunden. Wähle am Sender beim Einstecken des Kabels „USB Storage“ (oder stelle den USB-Modus auf Speicher); dann erscheint seine Karte.",
  "usb.ethos-debug": "Ein Ethos-Sender ist im Debug-Modus verbunden. Nutze „Ethos in den Speichermodus schalten“ oder wähle am Sender den Speichermodus.",
- "ethos.notScriptsDrive": "Auf dieses Laufwerk installiert der Ethos-Updater nicht: Er nimmt die SD-Karte (sdcard.cpuid), sonst den internen Speicher (radio.cpuid), jeweils das erste mit einem scripts-Ordner. Wähle dieses Laufwerk, außer du willst bewusst hier installieren."
+ "ethos.notScriptsDrive": "Dieses Laufwerk hat keinen scripts-Ordner, deshalb würde der Ethos-Updater hier nicht installieren. Er nimmt die SD-Karte (sdcard.cpuid), sonst den internen Speicher (radio.cpuid), sonst den Flash-Speicher (flash.cpuid), jeweils das erste mit einem scripts-Ordner. Wähle stattdessen das Laufwerk, das diese Regel ergibt, außer du willst bewusst hier installieren.",
+ "ethos.otherDrive": "Der Ethos-Updater würde stattdessen auf {path} installieren (die SD-Karte, sonst der interne Speicher, sonst der Flash-Speicher, jeweils das erste mit einem scripts-Ordner). Wähle stattdessen {path}, außer du willst bewusst hier installieren."
 }

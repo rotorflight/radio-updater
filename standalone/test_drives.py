@@ -18,6 +18,8 @@ class Drives(unittest.TestCase):
         self.assertEqual(pick([flash, internal, sd_empty]), "INT")
         self.assertEqual(pick([flash]), "FLASH")
         self.assertIsNone(pick([]))
+        # No drive with a scripts folder: no guess, as the Ethos updater.
+        self.assertIsNone(pick([sd_empty, ("INT0", {"storage": "radio", "scripts": False})]))
 
     def test_recognise_names_storage_and_bootloader_drive(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -37,6 +39,7 @@ class Drives(unittest.TestCase):
         self.assertEqual(usb_hint([], [(0x0483, 0x5750)]), "ethos-debug")
         # ST's generic serial ID is also a flight controller's: no hint.
         self.assertIsNone(usb_hint([], [(0x0483, 0x5740)]))
+        self.assertEqual(usb_hint([(0x0483, 0x5740)], []), "ethos-debug")
         self.assertIsNone(usb_hint([], []))
 
 

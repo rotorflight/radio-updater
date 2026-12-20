@@ -313,13 +313,14 @@ button("cancel").addEventListener("click", () => void runAction(async () => {
   if (!window.confirm(t("confirm.discard"))) return;
   await service.cancel(); await refreshCard(); finishProgress(t("status.prepCancelled"));
 }));
-// As the Ethos updater chooses: the SD card, then the internal storage, then the flash
-// storage, the first that has a scripts folder. A wrong drive is named, not refused.
+// The Ethos updater installs to the SD card, then the internal storage, then the flash
+// storage, the first that has a scripts folder. A drive without one is named, not refused;
+// the page cannot see the radio's other drives.
 function checkDrive() {
   const card = session?.card;
   if (!card) return;
   if (card.system === "unknown" && card.firmwareDrive) { notice(t("card.firmwareDrive"), true); return; }
-  if (card.system === "Ethos" && (card.storage === "flash" || !card.scripts)) notice(t("ethos.notScriptsDrive"), true);
+  if (card.system === "Ethos" && !card.scripts) notice(t("ethos.notScriptsDrive"), true);
   else notice("");
 }
 
