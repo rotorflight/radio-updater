@@ -36,6 +36,12 @@ async function newContext(support = true) {
     window.fireHid = (type) => window.hidListeners?.[type]?.({ device: { vendorId: 0x0483, productId: 0x5750 } });
   }, support);
   await context.route("https://api.github.com/**", async (route) => {
+    if (route.request().url().includes("/repos/rotorflight/radio-updater/releases")) {
+      const asset = (t) => ({ name: "rotorflight-updater-0.1.1-" + t + ".zip", size: 1, browser_download_url: "https://github.com/rotorflight/radio-updater/releases/download/release/0.1.1/rotorflight-updater-0.1.1-" + t + ".zip" });
+      return route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" }, body: JSON.stringify([
+        { tag_name: "release/0.1.1", name: "Rotorflight Updater 0.1.1", prerelease: false, draft: false, html_url: "https://github.com/rotorflight/radio-updater/releases/tag/release/0.1.1",
+          assets: ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"].map(asset) }]) });
+    }
     const id = Number(route.request().url().split("/").at(-1));
     const release = catalog.releases.find((item) => item.githubAssetId === id);
     if (!release) return route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" }, body: "{}" });
@@ -97,6 +103,11 @@ async function cardSelected(page, name) {
 try {
   const fallback = await newContext(false);
   check(await fallback.page.locator("#choose-card").isDisabled(), "unsupported-browser folder access is disabled");
+  await fallback.page.waitForSelector("#desktop-panel:not([hidden])");
+  check((await fallback.page.locator("#desktop-builds a.primary-link").textContent()).startsWith("Download for") &&
+    await fallback.page.locator("#desktop-builds a").count() === 5 &&
+    await fallback.page.locator("#desktop-panel").evaluate((p) => p.classList.contains("highlight")),
+    "the desktop app is offered for this computer first, highlighted where the page cannot write");
   check(await fallback.page.locator("#capabilities").evaluate((d) => d.open) &&
     await fallback.page.locator('[data-capability="cardAccess"]').getAttribute("data-available") === "false",
     "the capability box opens by itself and says the card cannot be written in this browser");

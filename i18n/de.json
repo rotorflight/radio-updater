@@ -189,5 +189,15 @@
  "card.step1": "1. Ethos in den Speichermodus schalten (nur Ethos)",
  "card.step2": "2. Senderkarte wählen",
  "ethos.inDebug": "Ein Ethos-Sender ist im Debug-Modus verbunden: zuerst Schritt 1.",
- "ethos.leftDebug": "Der Ethos-Sender hat den Debug-Modus verlassen: Sobald sein Laufwerk erscheint, Schritt 2 und dieses Laufwerk wählen."
+ "ethos.leftDebug": "Der Ethos-Sender hat den Debug-Modus verlassen: Sobald sein Laufwerk erscheint, Schritt 2 und dieses Laufwerk wählen.",
+ "desktop.title": "Desktop-App",
+ "desktop.download": "Herunterladen für {build}",
+ "desktop.releasePage": "Release Notes und SHA-256-Dateien",
+ "desktop.text": "{name}: derselbe Updater als portable App für Windows, macOS und Linux, für einen Browser, der die Karte nicht erreicht, oder um Branches zu bauen. Entpacken und starten.",
+ "desktop.textSnapshot": "{name} (Testversion): derselbe Updater als portable App für Windows, macOS und Linux, für einen Browser, der die Karte nicht erreicht, oder um Branches zu bauen. Entpacken und starten.",
+ "desktop.system.windows": "Windows",
+ "desktop.system.macos": "macOS",
+ "desktop.system.linux": "Linux",
+ "desktop.appleSilicon": "Apple-Chip",
+ "desktop.intel": "Intel"
 }

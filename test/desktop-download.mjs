@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pickRelease, rankBuilds } from "../dist/app/desktop-download.js";
+
+const asset = (name) => ({ name, size: 1, browser_download_url: "https://github.com/rotorflight/radio-updater/releases/download/x/" + name });
+const releases = [
+  { tag_name: "snapshot/0.2.0", prerelease: true, draft: false, html_url: "https://github.com/x/s", assets: [asset("rotorflight-updater-0.2.0-snapshot-windows-x64.zip")] },
+  { tag_name: "release/0.1.1", prerelease: false, draft: false, name: "Rotorflight Updater 0.1.1", html_url: "https://github.com/x/r",
+    assets: ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"].map((t) => asset("rotorflight-updater-0.1.1-" + t + ".zip")).concat([asset("rotorflight-updater-0.1.1-windows-x64.sha256")]) }
+];
+
+test("the newest final release is offered before a snapshot, ZIPs only", () => {
+  const chosen = pickRelease(releases);
+  assert.equal(chosen.tag, "release/0.1.1");
+  assert.equal(chosen.builds.length, 4);
+});
+
+test("only snapshots: the newest snapshot", () => {
+  assert.equal(pickRelease([releases[0]]).tag, "snapshot/0.2.0");
+  assert.equal(pickRelease([]), null);
+});
+
+test("this computer's build comes first", () => {
+  const builds = pickRelease(releases).builds;
+  assert.equal(rankBuilds(builds, { system: "macos", arch: "arm64" })[0].name, "rotorflight-updater-0.1.1-macos-arm64.zip");
+  assert.equal(rankBuilds(builds, { system: "macos", arch: null })[0].system, "macos");
+  assert.equal(rankBuilds(builds, { system: "linux", arch: "x64" })[0].name, "rotorflight-updater-0.1.1-linux-x64.zip");
+});

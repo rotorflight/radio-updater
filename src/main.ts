@@ -3,6 +3,7 @@ import { validateRelease } from "./catalog.js";
 import { arrayBuffer, isHash, sha256 } from "./hash.js";
 import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
+import { type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
 import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
@@ -331,6 +332,37 @@ function showEthosState(state: "debug" | "left" | null) {
   if (state === "left") button("choose-card").classList.add("attention");
 }
 
+let desktopRelease: DesktopRelease | null = null;
+async function loadDesktopRelease() {
+  try {
+    const response = await fetch("https://api.github.com/repos/rotorflight/radio-updater/releases?per_page=20",
+      { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) return;
+    desktopRelease = pickRelease(await response.json());
+  } catch { /* offline or refused: the panel stays hidden */ }
+  await showDesktop();
+}
+async function showDesktop() {
+  const panel = el("desktop-panel");
+  if (!desktopRelease) { panel.hidden = true; return; }
+  const computer = await thisComputer();
+  const builds = rankBuilds(desktopRelease.builds, computer);
+  const label = (b: { system: string; arch: string }) => t(`desktop.system.${b.system}`) + " (" + (b.arch === "arm64" && b.system === "macos" ? t("desktop.appleSilicon") : b.arch === "x64" && b.system === "macos" ? t("desktop.intel") : b.arch) + ")";
+  const list = el("desktop-builds"); list.replaceChildren();
+  builds.forEach((b, i) => {
+    const link = document.createElement("a"); link.href = b.url; link.rel = "noopener";
+    link.textContent = i === 0 && b.system === computer.system ? t("desktop.download", { build: label(b) }) : label(b);
+    if (i === 0 && b.system === computer.system) link.className = "primary-link";
+    list.append(link);
+  });
+  const notes = document.createElement("a"); notes.href = desktopRelease.url; notes.rel = "noopener"; notes.textContent = t("desktop.releasePage");
+  list.append(notes);
+  el("desktop-text").textContent = t(desktopRelease.prerelease ? "desktop.textSnapshot" : "desktop.text", { name: desktopRelease.name });
+  // Highlighted where the page itself cannot write to the card.
+  panel.classList.toggle("highlight", !capabilities(environment()).find((c) => c.id === "cardAccess")!.available);
+  panel.hidden = false;
+}
+
 function showCapabilities() {
   const env = environment();
   const list = el("capability-list"); list.replaceChildren();
@@ -383,7 +415,7 @@ languageSelect.value = language();
 languageSelect.addEventListener("change", () => void runAction(async () => {
   const ready = el("progress-label").textContent === t("status.ready");
   await loadLanguage(base, languageSelect.value);
-  translatePage(); showCard(); renderPackages(); showCatalogueState(); showCapabilities(); showSteps();
+  translatePage(); showCard(); renderPackages(); showCatalogueState(); showCapabilities(); showSteps(); void showDesktop();
   void ethosUsbState().then(showEthosState).catch(() => {});
   if (ready) el("progress-label").textContent = t("status.ready");
 }).then(() => { languageSelect.value = language(); }));
@@ -396,6 +428,7 @@ el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
 busy = false;
 void runAction(loadCatalogue);
+void loadDesktopRelease();
 // Installable as an app; the worker keeps its own copy of the catalogue for offline use.
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));

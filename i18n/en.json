@@ -189,5 +189,15 @@
  "card.step1": "1. Switch Ethos to storage mode (Ethos only)",
  "card.step2": "2. Choose radio card",
  "ethos.inDebug": "An Ethos radio is connected in its debug mode: do step 1 first.",
- "ethos.leftDebug": "The Ethos radio left its debug mode: when its drive appears, do step 2 and select that drive."
+ "ethos.leftDebug": "The Ethos radio left its debug mode: when its drive appears, do step 2 and select that drive.",
+ "desktop.title": "Desktop app",
+ "desktop.download": "Download for {build}",
+ "desktop.releasePage": "Release notes and SHA-256 files",
+ "desktop.text": "{name}: the same updater as a portable app for Windows, macOS and Linux, for a browser that cannot reach the card, or to build branches. Unzip and run it.",
+ "desktop.textSnapshot": "{name} (test version): the same updater as a portable app for Windows, macOS and Linux, for a browser that cannot reach the card, or to build branches. Unzip and run it.",
+ "desktop.system.windows": "Windows",
+ "desktop.system.macos": "macOS",
+ "desktop.system.linux": "Linux",
+ "desktop.appleSilicon": "Apple silicon",
+ "desktop.intel": "Intel"
 }
