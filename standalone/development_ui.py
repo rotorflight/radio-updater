@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from core import Installer
-from development import discover_branches, discover_languages, download_and_build
+from development import discover_languages, discover_sources, download_and_build
 
 
 def confirm_translation_warnings(release, parent):
@@ -96,12 +96,16 @@ class DevelopmentDialog:
         def loaded(rows):
             if self.closed:
                 return
-            self.branches = {row.name + (" (default)" if row.default else ""): row for row in rows}
+            def title(row):
+                if row.kind == "branch":
+                    return row.name + (" " + t("development.defaultBranch") if row.default else "")
+                return row.label + (" \u2014 " + t("development.unreviewed") if row.fork else "")
+            self.branches = {title(row): row for row in rows}
             self.branch["values"] = list(self.branches)
             self.branch.set(next(iter(self.branches)))
             self.choose_branch()
 
-        self.app.worker(lambda: discover_branches(key), loaded)
+        self.app.worker(lambda: discover_sources(key), loaded)
 
     def choose_branch(self):
         if self.closed or self.app.busy or self.branch.get() not in self.branches:
@@ -130,7 +134,9 @@ class DevelopmentDialog:
             return
         if install and (self.app.store is None or self.app.pending or not self.app.compatible(key)):
             return
-        details = t("development.details", package=self.package.get(), branch=branch.name, language=language, commit=branch.commit)
+        details = t("development.details", package=self.package.get(), branch=branch.label or branch.name, language=language, commit=branch.commit)
+        if branch.kind == "pull":
+            details += "\n\n" + t("development.pullWarning")
         path = None
         if install:
             details += "\n\n" + t("development.installOn", card=self.app.store.root)

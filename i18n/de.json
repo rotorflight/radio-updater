@@ -154,5 +154,8 @@
  "ethos.notConnected": "Am USB wurde kein Ethos-Sender gefunden. Verbinde den Sender per USB im Debug-Modus und versuche es noch einmal.",
  "ethos.waiting": "Der Ethos-Sender wird in den Speichermodus geschaltet; bis zu 60 s Warten auf seine Karte...",
  "ethos.appeared": "Die Ethos-Karte ist unter {path} erschienen.",
- "ethos.noDrive": "Die Ethos-Karte ist nicht erschienen. Wähle sie von Hand, sobald der Sender seinen Speichermodus zeigt."
+ "ethos.noDrive": "Die Ethos-Karte ist nicht erschienen. Wähle sie von Hand, sobald der Sender seinen Speichermodus zeigt.",
+ "development.defaultBranch": "(Standard)",
+ "development.unreviewed": "aus einem Fork, nicht geprüft",
+ "development.pullWarning": "Das ist ein offener Pull Request: Sein Code ist nicht geprüft und kann aus dem Fork einer anderen Person stammen. Installiere ihn nur zum Testen."
 }

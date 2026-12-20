@@ -154,5 +154,8 @@
  "ethos.notConnected": "No Ethos radio was found on USB. Connect the radio by USB in its debug mode and try again.",
  "ethos.waiting": "Switching the Ethos radio to storage mode; waiting up to 60 s for its card...",
  "ethos.appeared": "The Ethos card appeared at {path}.",
- "ethos.noDrive": "The Ethos card did not appear. Choose it by hand once the radio shows its storage mode."
+ "ethos.noDrive": "The Ethos card did not appear. Choose it by hand once the radio shows its storage mode.",
+ "development.defaultBranch": "(default)",
+ "development.unreviewed": "from a fork, not reviewed",
+ "development.pullWarning": "This is an open pull request: its code is not reviewed and may come from someone else's fork. Install it only to test it."
 }

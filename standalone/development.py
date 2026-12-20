@@ -38,14 +38,22 @@ VERSION_TABLE = re.compile(
 
 @dataclass(frozen=True)
 class Branch:
+    """A source commit to build: a branch head, an open pull request's head, or a recent commit.
+
+    `kind` is "branch", "pull" or "commit"; a pull request's commit may come from a fork and is
+    fetched through the official repository, which serves every pull request head."""
     name: str
     commit: str
     default: bool = False
+    kind: str = "branch"
+    label: str = ""
+    fork: bool = False
 
     def __post_init__(self):
         if (not isinstance(self.name, str) or not 1 <= len(self.name) <= 255
                 or re.search(r"[\x00-\x1f\x7f]", self.name)
-                or not isinstance(self.commit, str) or not COMMIT.fullmatch(self.commit)):
+                or not isinstance(self.commit, str) or not COMMIT.fullmatch(self.commit)
+                or self.kind not in ("branch", "pull", "commit") or re.search(r"[\x00-\x1f\x7f]", self.label or "")):
             raise ValueError("Invalid official branch reference.")
 
 
@@ -73,6 +81,54 @@ def discover_branches(package):
     if not branches or len({b.name for b in branches}) != len(branches) or sum(b.default for b in branches) != 1:
         raise ValueError("The official default branch is missing or ambiguous.")
     return sorted(branches, key=lambda branch: (not branch.default, branch.name.casefold()))
+
+
+def _one_line(text, limit=60):
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+
+def discover_pulls(package):
+    """Open pull requests of the official repository, newest first, each pinned to its head."""
+    repo = repository(package)
+    rows = json.loads(fetch(f"https://api.github.com/repos/{repo}/pulls?state=open&per_page=50", 8 * 1024 * 1024))
+    if not isinstance(rows, list):
+        raise ValueError("Unexpected pull request listing.")
+    pulls = []
+    for row in rows:
+        head = row.get("head") or {}
+        source = (head.get("repo") or {}).get("full_name") or "deleted fork"
+        number = row.get("number")
+        if not isinstance(number, int):
+            continue
+        fork = source != repo
+        pulls.append(Branch(f"PR #{number}", head.get("sha", ""), kind="pull", fork=fork,
+                            label=f"PR #{number}: {_one_line(row.get('title'))}" + (f" ({source})" if fork else "")))
+    return pulls
+
+
+def discover_commits(package, branch, count=20):
+    """The newest commits of the default branch, each pinned."""
+    repo = repository(package)
+    rows = json.loads(fetch(f"https://api.github.com/repos/{repo}/commits?sha={branch.commit}&per_page={count}", 8 * 1024 * 1024))
+    if not isinstance(rows, list):
+        raise ValueError("Unexpected commit listing.")
+    commits = []
+    for row in rows:
+        sha = row.get("sha", "")
+        detail = row.get("commit") or {}
+        date = ((detail.get("committer") or {}).get("date") or "")[:10]
+        message = _one_line((detail.get("message") or "").splitlines()[0] if detail.get("message") else "")
+        commits.append(Branch(f"{branch.name}@{sha[:7]}", sha, kind="commit",
+                              label=f"{branch.name} {sha[:7]} {date} {message}".strip()))
+    return commits
+
+
+def discover_sources(package):
+    """Branches, then open pull requests, then the default branch's recent commits."""
+    branches = discover_branches(package)
+    default = next(branch for branch in branches if branch.default)
+    return branches + discover_pulls(package) + discover_commits(package, default)
 
 
 def layout_from_names(package, names):
