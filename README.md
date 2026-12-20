@@ -32,7 +32,7 @@ Open http://localhost:8125/ in a Chromium-based browser. On this computer, `http
 
 ## Desktop app
 
-The desktop app uses Python 3.14, Tkinter and the standard library. Each portable build bundles its Python interpreter and GUI toolkit through PyInstaller:
+The desktop app uses Python 3.14 and Tkinter, plus three packages from `standalone/requirements.txt`: `truststore` (HTTPS is checked against the operating system's certificate store, so certificates the computer trusts work and nothing bundled goes stale), `hidapi` and `pyserial` (switching an Ethos radio into USB storage mode). Each portable build bundles its Python interpreter, GUI toolkit and these packages through PyInstaller:
 
 - **Windows** (x64): unzip and run `rotorflight-updater.exe`.
 - **macOS** (Apple silicon and Intel builds): unzip and open `rotorflight-updater.app`. The app is not signed with a Developer ID or notarized yet, so macOS refuses it the first time; allow it under System Settings > Privacy & Security > Open Anyway.
@@ -55,9 +55,11 @@ npm run package:desktop
 
 The app selects the root of a radio's card, finds the official GitHub releases, downloads and checks the selected ZIP, and installs it with the same package layout and journal steps as the web page. Bundled release metadata and the local-ZIP form keep working offline. `npm run package:desktop -- --bundle-packages`, after a full catalogue sync, builds an optional complete offline package. The standard build writes a portable archive and its SHA-256 file to `artifacts/`; `-- --self-test` then starts the packaged app once on a temporary card to check that it runs.
 
-**Master / Branches** in the desktop app lists the official branches, builds the exact commit for a chosen language and installs or exports it. Such a build is marked as built from source, not as an official release.
+The desktop app looks for radio cards on the computer by itself (drive letters on Windows, `/Volumes` on macOS, two folder levels below `/media`, `/run/media`, `/mnt` and `/mnt/chromeos/removable` on Linux, network shares skipped) and lists only folders it recognises as an EdgeTX or Ethos card; **Choose radio card** picks any other folder. **Switch Ethos to storage mode** asks a connected Ethos radio to show its card, waits up to 60 seconds for it, asks once more if the radio is still in debug mode, and then selects the card. At start the app checks once whether a newer updater is published (a snapshot build also looks for a newer snapshot) and shows a link to it; development builds do not check. `--check-tls` reports whether HTTPS works with the system's certificates.
 
-The macOS and Linux builds are built and self-tested by the CI but have not yet been used on a real card. Switching an Ethos radio into USB storage mode from the desktop app, a signed macOS build and a run on a clean system are still open.
+**Master / Branches** in the desktop app lists the official branches, the open pull requests (those from a fork are marked as not reviewed) and the last 20 commits of the default branch, builds the exact commit for a chosen language and installs or exports it. Such a build is marked as built from source, not as an official release.
+
+The macOS and Linux builds are built and self-tested by the CI but have not yet been used on a real card, and the Ethos switch and the card search have not yet been tried with a real radio. A signed macOS build and a run on a clean system are still open.
 
 ## Tests
 

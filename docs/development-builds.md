@@ -1,12 +1,14 @@
 # Standalone development builds
 
-The Python desktop updater installs Master and branch builds. Published Release, RC and Snapshot downloads continue to use GitHub's published SHA-256. The Web application remains release-only.
+The Python desktop updater installs builds of branches, of open pull requests and of the default branch's last 20 commits. Published Release, RC and Snapshot downloads continue to use GitHub's published SHA-256. The Web application remains release-only.
 
 ## Selection and provenance
 
-Open **Master / Branches**, choose one of the three reviewed Rotorflight repositories, select a branch and, where applicable, a locale. The default branch is identified in the official GitHub listing. The complete 40-character commit SHA is resolved and displayed before the source is downloaded from GitHub codeload. A moved branch does not change the selected commit. There is no fallback to cached older commits, and no Git or additional interpreter is required.
+Open **Master / Branches**, choose one of the three reviewed Rotorflight repositories, select a branch, an open pull request or a recent commit and, where applicable, a locale. The default branch is identified in the official GitHub listing. The complete 40-character commit SHA is resolved and displayed before the source is downloaded from GitHub codeload. A moved branch does not change the selected commit. There is no fallback to cached older commits, and no Git or additional interpreter is required.
 
 The updater treats the exact commit archive as data, reads only reviewed source layouts and builds a deterministic ZIP without executing code from the downloaded repository. It independently verifies the ZIP with the same package path and staged transaction installer used by released packages. The ZIP's SHA-256 is source-derived, not the digest of a publisher-provided release asset. Every development package contains `rotorflight-build.json` with the repository, branch, exact commit, version, locale and builder identity.
+
+A pull request's head commit is fetched through the official repository, which serves every pull request head, also one from a fork; such a pull request is marked as not reviewed in the list, and the confirmation says so before anything is built.
 
 ## Packaging per repository
 
