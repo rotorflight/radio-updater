@@ -72,6 +72,8 @@
     </section>
     <details class="help"><summary data-i18n="help.manualTitle">Manual ZIP installation</summary><p data-i18n="help.manualText">Use Download ZIP to verify and save a published package. For EdgeTX, back up your card and extract the software to its root, making sure the package's user/settings folders are preserved. For Ethos, use the Ethos Suite local-package installer or extract the app into scripts/rfsuite. Eject the card through the operating system when finished.</p></details>
   </main>
+  <!-- Repeats the status while an action runs and the status panel is out of view. The panel stays the announced status, so this copy is hidden from screen readers. -->
+  <div id="status-bar" class="status-bar" aria-hidden="true" hidden><span id="status-bar-label"></span><progress id="status-bar-progress" value="0" max="1"></progress><span id="status-bar-file" class="muted"></span></div>
   <footer>Rotorflight Updater <span id="updater-version">__UPDATER_VERSION__</span> &middot; <span data-i18n="footer.permission">Card access requires your permission.</span></footer>
 </body>
 </html>

@@ -57,10 +57,28 @@ function progress(event: Progress) {
   bar.hidden = false; bar.max = Math.max(1, event.total); bar.value = event.total ? event.done : 0;
   el("progress-label").textContent = phase(event.phase) + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
   el("progress-file").textContent = event.detail ?? "";
+  syncStatusBar();
 }
 function finishProgress(message: string) {
   const bar = el<HTMLProgressElement>("progress"); bar.hidden = false; bar.max = 1; bar.value = 1;
   el("progress-label").textContent = message; el("progress-file").textContent = "";
+  syncStatusBar();
+}
+
+// While an action runs, the page above the status panel can push it out of view. A bar fixed to
+// the bottom of the window then repeats the step, the progress and the current file; it hides
+// again once the status itself is in view or the action is over. The desktop app keeps its
+// status panel fixed at the bottom for the same reason.
+let statusInView = false;
+function syncStatusBar() {
+  const bar = el("status-bar");
+  if (!bar) return;
+  bar.hidden = !busy || statusInView;
+  if (bar.hidden) return;
+  el("status-bar-label").textContent = el("progress-label").textContent;
+  el("status-bar-file").textContent = el("progress-file").textContent;
+  const source = el<HTMLProgressElement>("progress"), copy = el<HTMLProgressElement>("status-bar-progress");
+  copy.hidden = source.hidden; copy.max = source.max; copy.value = source.value;
 }
 const fileSize = (size: number) => (size / (1024 * 1024)).toFixed(1) + " MiB";
 
@@ -101,6 +119,7 @@ function showCard() {
 }
 
 function updateAvailability() {
+  syncStatusBar();
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
   input("include-test").disabled = busy;
@@ -448,6 +467,11 @@ watchEthos(showEthosState);
 el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
 busy = false;
+// Text set anywhere on the status line reaches the bar; the progress value is synced where it is set.
+new MutationObserver(syncStatusBar).observe(el("progress-label"), { childList: true, characterData: true, subtree: true });
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver((entries) => { statusInView = entries[entries.length - 1].isIntersecting; syncStatusBar(); }).observe(el("progress-label"));
+}
 // Diagnostics come after the page is usable: nothing here may leave the buttons disabled.
 setTraceSink(logActivity);
 try {
