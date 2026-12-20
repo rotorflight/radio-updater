@@ -185,5 +185,9 @@
  "caps.installable.yes": "Der Browser kann den Updater auf den Startbildschirm oder ins Startmenü legen.",
  "caps.installable.no": "Dieser Browser bietet keine Installation an; eventuell lässt sich die Seite über sein eigenes Menü hinzufügen.",
  "caps.android": "Unter Android geht der Zugriff auf die Karte über den Speicherzugriff des Systems, der viel langsamer schreibt als ein Computer: Eine Installation kann mehrere Minuten dauern. Verbinde den Sender per USB-OTG im Speichermodus und wähle dann sein Laufwerk.",
- "ethos.chooseNow": "Dein Sender schaltet in den Speichermodus. Sobald sein Laufwerk erscheint (zum Beispiel RADIO), drücke „Senderkarte wählen“ und wähle dieses Laufwerk."
+ "ethos.chooseNow": "Dein Sender schaltet in den Speichermodus. Sobald sein Laufwerk erscheint (zum Beispiel RADIO), mach Schritt 2 und wähle dieses Laufwerk.",
+ "card.step1": "1. Ethos in den Speichermodus schalten (nur Ethos)",
+ "card.step2": "2. Senderkarte wählen",
+ "ethos.inDebug": "Ein Ethos-Sender ist im Debug-Modus verbunden: zuerst Schritt 1.",
+ "ethos.leftDebug": "Der Ethos-Sender hat den Debug-Modus verlassen: Sobald sein Laufwerk erscheint, Schritt 2 und dieses Laufwerk wählen."
 }

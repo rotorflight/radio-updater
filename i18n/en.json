@@ -185,5 +185,9 @@
  "caps.installable.yes": "The browser can add the updater to the home screen or the start menu.",
  "caps.installable.no": "This browser does not offer to install the page; it may still offer to add it from its own menu.",
  "caps.android": "On Android the radio's card is reached through the system's storage access, which writes much more slowly than a computer: an install can take several minutes. Connect the radio over USB-OTG in storage mode, then choose its drive.",
- "ethos.chooseNow": "Your radio is switching to storage mode. When its drive appears (for example RADIO), press Choose radio card and select that drive."
+ "ethos.chooseNow": "Your radio is switching to storage mode. When its drive appears (for example RADIO), do step 2 and select that drive.",
+ "card.step1": "1. Switch Ethos to storage mode (Ethos only)",
+ "card.step2": "2. Choose radio card",
+ "ethos.inDebug": "An Ethos radio is connected in its debug mode: do step 1 first.",
+ "ethos.leftDebug": "The Ethos radio left its debug mode: when its drive appears, do step 2 and select that drive."
 }

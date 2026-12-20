@@ -1,7 +1,7 @@
 import type { Catalog, PackageId, Progress, Release } from "./model.js";
 import { validateRelease } from "./catalog.js";
 import { arrayBuffer, isHash, sha256 } from "./hash.js";
-import { canSwitchEthos, switchEthosToStorage } from "./hid.js";
+import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
 import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
@@ -318,6 +318,19 @@ button("cancel").addEventListener("click", () => void runAction(async () => {
   if (!window.confirm(t("confirm.discard"))) return;
   await service.cancel(); await refreshCard(); finishProgress(t("status.prepCancelled"));
 }));
+// Numbered steps where the page can switch an Ethos radio: 1. storage mode, 2. the drive.
+function showSteps() {
+  const steps = canSwitchEthos();
+  button("switch-ethos").textContent = steps ? t("card.step1") : t("card.switchEthos");
+  button("choose-card").textContent = steps ? t("card.step2") : t("card.choose");
+}
+function showEthosState(state: "debug" | "left" | null) {
+  const line = el("ethos-state");
+  line.hidden = !state;
+  line.textContent = state === "debug" ? t("ethos.inDebug") : state === "left" ? t("ethos.leftDebug") : "";
+  if (state === "left") button("choose-card").classList.add("attention");
+}
+
 function showCapabilities() {
   const env = environment();
   const list = el("capability-list"); list.replaceChildren();
@@ -349,6 +362,7 @@ button("switch-ethos").hidden = !canSwitchEthos();
 button("switch-ethos").addEventListener("click", () => void runAction(async () => {
   if (await switchEthosToStorage()) {
     result(t("status.ethosSent"));
+    showEthosState(null);
     el("card-hint").textContent = t("ethos.chooseNow");
     el("card-hint").classList.add("card-step");
     button("choose-card").classList.add("attention");
@@ -369,11 +383,15 @@ languageSelect.value = language();
 languageSelect.addEventListener("change", () => void runAction(async () => {
   const ready = el("progress-label").textContent === t("status.ready");
   await loadLanguage(base, languageSelect.value);
-  translatePage(); showCard(); renderPackages(); showCatalogueState(); showCapabilities();
+  translatePage(); showCard(); renderPackages(); showCatalogueState(); showCapabilities(); showSteps();
+  void ethosUsbState().then(showEthosState).catch(() => {});
   if (ready) el("progress-label").textContent = t("status.ready");
 }).then(() => { languageSelect.value = language(); }));
 translatePage();
 showCapabilities();
+showSteps();
+void ethosUsbState().then(showEthosState).catch(() => {});
+watchEthos(showEthosState);
 el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
 busy = false;

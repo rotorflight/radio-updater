@@ -234,6 +234,10 @@ class App:
         ttk.Label(state, textvariable=self.card_name, style="Strong.TLabel", wraplength=230).pack(side="left")
         self.card_label = tk.StringVar(value=t("card.hint.none"))
         ttk.Label(card, textvariable=self.card_label, style="Muted.TLabel", wraplength=250).pack(anchor="w", fill="x")
+        # Step 1 for Ethos: storage mode; then the drive (the web page's order too).
+        self.switch_ethos = ttk.Button(card, text=t("card.step1"), command=self.switch_ethos_storage)
+        if ethos_usb.available():
+            self.switch_ethos.pack(fill="x", pady=(12, 0))
         # Cards found on this computer, as the EdgeTX suite updater lists them; only recognised
         # radio cards are offered, and one is chosen by itself only when it is the only one.
         found = ttk.Frame(card, style="Panel.TFrame")
@@ -252,10 +256,6 @@ class App:
         ttk.Label(found, textvariable=self.usb_hint, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
         self.choose = ttk.Button(card, text=t("card.choose"), command=self.choose_card, style="Primary.TButton")
         self.choose.pack(fill="x", pady=(10, 0))
-        # The desktop app's own way to switch an Ethos radio into USB storage mode.
-        self.switch_ethos = ttk.Button(card, text=t("card.switchEthos"), command=self.switch_ethos_storage)
-        if ethos_usb.available():
-            self.switch_ethos.pack(fill="x", pady=(6, 0))
         self.recovery = ttk.Frame(card, style="Panel.TFrame")
         ttk.Label(self.recovery, text=t("recovery.title"), style="Strong.TLabel").pack(anchor="w", pady=(12, 2))
         self.recovery_detail = tk.StringVar()

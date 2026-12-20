@@ -13,16 +13,11 @@ async function lookup(dir: FileSystemDirectoryHandle, name: string, preferred: "
     if (isMismatch(error)) exact = await direct(preferred === "file" ? "directory" : "file");
     else if (!isMissing(error)) throw error;
   }
-  // A case-sensitive folder can hold test.lua and TEST.lua; the card is treated as
-  // case-insensitive, so two such entries are refused even when one matches exactly. The
-  // entries are counted, not compared with the hit's name: on a case-insensitive card
-  // (FAT, Windows) the hit carries the name that was asked for, e.g. LOGS for "logs".
-  if (exact) {
-    let same = 0;
-    for await (const candidate of dir.values()) if (key(candidate.name) === key(name)) same++;
-    if (same > 1) throw new Error("Ambiguous casing: " + name);
-    return exact;
-  }
+  // An exact hit is used as it is. Listing the folder on every lookup to look for a second
+  // entry in other casing made each file a folder scan, which on Android's storage access
+  // costs seconds per file, and on a case-insensitive card the hit carries the asked-for name
+  // anyway. Two case-equivalent names are still refused when there is no exact hit.
+  if (exact) return exact;
   let match: FileSystemHandle | null = null;
   for await (const candidate of dir.values()) {
     if (key(candidate.name) === key(name)) {

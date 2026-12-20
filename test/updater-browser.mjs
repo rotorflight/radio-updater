@@ -29,8 +29,11 @@ async function newContext(support = true) {
           async open() { this.opened = true; }, async close() { this.opened = false; },
           async sendReport(id, data) { window.hidReport = [id, ...data]; }
         }];
-      }
+      },
+      async getDevices() { return window.hidKnown ?? []; },
+      addEventListener(type, listener) { (window.hidListeners ??= {})[type] = listener; }
     } });
+    window.fireHid = (type) => window.hidListeners?.[type]?.({ device: { vendorId: 0x0483, productId: 0x5750 } });
   }, support);
   await context.route("https://api.github.com/**", async (route) => {
     const id = Number(route.request().url().split("/").at(-1));
@@ -221,6 +224,13 @@ try {
   await ethos.page.locator("#switch-ethos").click();
   await waitOperation(ethos.page);
   check(JSON.stringify(await ethos.page.evaluate(() => window.hidReport)) === "[0,129,105]", "mocked Ethos storage-mode report ID and payload");
+  const order = await ethos.page.evaluate(() => [...document.querySelectorAll(".card-panel button:not([hidden])")].map((b) => b.id).filter((id) => id === "switch-ethos" || id === "choose-card"));
+  check(JSON.stringify(order) === '["switch-ethos","choose-card"]' && (await ethos.page.locator("#switch-ethos").textContent()).startsWith("1.") &&
+    (await ethos.page.locator("#choose-card").textContent()).startsWith("2."), "step 1 (storage mode) comes before step 2 (the drive)");
+  await ethos.page.evaluate(() => window.fireHid("connect"));
+  check((await ethos.page.locator("#ethos-state").textContent()).includes("debug mode"), "an Ethos radio in debug mode is shown");
+  await ethos.page.evaluate(() => window.fireHid("disconnect"));
+  check((await ethos.page.locator("#ethos-state").textContent()).includes("left its debug mode"), "the radio leaving debug mode is shown");
   check(await ethos.page.locator("#card-hint").textContent() === (await readFile(new URL("../i18n/en.json", import.meta.url), "utf8").then(JSON.parse))["ethos.chooseNow"] &&
     await ethos.page.locator("#choose-card").evaluate((b) => b.classList.contains("attention")),
     "after the switch the card panel says to press Choose radio card and points at it");

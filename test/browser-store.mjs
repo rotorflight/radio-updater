@@ -28,7 +28,16 @@ test("a folder in other casing on a case-insensitive card is found, not refused"
   assert.equal(await store.kind("RADIO.CPUID"), "file");
 });
 
-test("two entries that differ only in casing are refused", async () => {
+test("without an exact hit, two entries that differ only in casing are refused", async () => {
   const store = new BrowserCardStore(folder([{ name: "test.lua", kind: "file" }, { name: "TEST.lua", kind: "file" }], true));
-  await assert.rejects(store.kind("test.lua"), /Ambiguous casing/);
+  await assert.rejects(store.kind("Test.lua"), /Ambiguous casing/);
+});
+
+test("an exact hit does not list the folder", async () => {
+  const root = folder([{ name: "logs", kind: "directory" }]);
+  let listed = 0;
+  const values = root.values;
+  root.values = function () { listed++; return values.call(this); };
+  assert.equal(await new BrowserCardStore(root).kind("LOGS"), "directory");
+  assert.equal(listed, 0);
 });
