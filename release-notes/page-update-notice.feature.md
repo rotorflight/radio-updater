@@ -1,0 +1,1 @@
+- The web page (and the installed app) says when a newer version of the updater has been deployed while it is open, with a Reload button, as the desktop app says when a newer updater is published; it looks for a new version each time it starts and never reloads by itself.

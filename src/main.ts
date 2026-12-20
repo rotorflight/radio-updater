@@ -10,6 +10,7 @@ import { language, languages, loadLanguage, phase, t, translatePage } from "./i1
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 import { setTraceSink, setVerbose } from "./trace.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
+import { PageUpdate } from "./page-update.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -162,6 +163,7 @@ function updateAvailability() {
     catalogue?.releases.some((release) => release.sha256 === pending.release.sha256 && release.packageId === pending.release.packageId);
   button("resume").disabled = busy || !pending || (pending.phase === "staging" && !remoteAvailable);
   button("cancel").disabled = busy || !pending;
+  button("page-reload").disabled = busy;
   input("repair-file").disabled = busy || !pending;
   const localCompatible = compatible(select("local-package").value as PackageId);
   button("install-local").disabled = busy || !localCompatible;
@@ -547,5 +549,16 @@ void runAction(loadCatalogue);
 void loadDesktopRelease();
 // Installable as an app; the worker keeps its own copy of the catalogue for offline use.
 if ("serviceWorker" in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));
+  // A newer build taking over an open page is announced, as the desktop app announces a newer updater.
+  const pageUpdate = new PageUpdate(!!navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!pageUpdate.controllerChanged()) return;
+    el("page-update").hidden = false;
+    logActivity(t("update.newBuild"));
+  });
+  button("page-reload").addEventListener("click", () => { if (pageUpdate.mayReload(busy)) location.reload(); });
+  navigator.serviceWorker.register("./service-worker.js")
+    // A tab left open looks for a new build each time the page starts, not only on navigation.
+    .then((registration) => registration.update().catch(() => { /* offline: the cached build stays */ }))
+    .catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));
 }

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { serveSite } from "../tools/serve-site.mjs";
 import { sha256 } from "../dist/app/hash.js";
@@ -188,6 +191,34 @@ try {
     await fresh.page.locator('[data-package="lua-scripts"]').getByRole("button", { name: "Download verified ZIP" }).isDisabled(),
     "after one online visit the page opens offline with its catalogue and offers no downloads");
   await fresh.context.close();
+
+  // A new build deployed while the page is open: its service worker takes over and the page offers
+  // to reload, as the desktop app announces a newer updater. The second build is the same files
+  // with a changed worker script, which is what a deploy changes for the browser.
+  // Served from a copy of the build, so the deploy changes the copy and never the build itself.
+  const copy = await mkdtemp(path.join(tmpdir(), "updater-deploy-"));
+  try {
+    const dist = fileURLToPath(new URL("../dist/", import.meta.url));
+    await cp(dist, copy, { recursive: true, filter: (source) => !source.slice(dist.length).startsWith("packages") });
+    const site = await serveSite(0, copy);
+    try {
+      const context = await browser.newContext({ locale: "en-US" });
+      const page = await context.newPage();
+      const address = "http://127.0.0.1:" + site.address().port + "/";
+      await page.goto(address);
+      await page.evaluate(() => navigator.serviceWorker.ready);
+      await page.reload();
+      await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+      await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
+      check(await page.locator("#page-update").isHidden(), "no update notice on the build the page started with (nor on the worker's first install)");
+      await appendFile(path.join(copy, "service-worker.js"), "\n// next build\n");
+      await page.evaluate(async () => (await navigator.serviceWorker.ready).update());
+      await page.waitForSelector("#page-update:not([hidden])", { timeout: 30_000 });
+      check((await page.locator("#page-update").textContent()).includes("A newer version of the updater is available") &&
+        await page.locator("#page-reload").isEnabled() && page.url() === address, "a newer build taking over the open page is announced with a Reload button, without reloading by itself");
+      await context.close();
+    } finally { await new Promise((resolve) => site.close(resolve)); }
+  } finally { await rm(copy, { recursive: true, force: true }); }
 
   const edge = await newContext();
   await seed(edge.page, {
