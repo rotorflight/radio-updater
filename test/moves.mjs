@@ -133,7 +133,7 @@ test("the same version again writes only the entry files and names the unchanged
     const written = contentWrites(card).map(([, path]) => path).filter((path) => path !== "RFUPDATE/reserve.bin");
     assert.deepEqual(written.sort(), [...ENTRIES, ...ENTRIES.map((path) => STAGING + path)].sort(), Card.name);
     assert.deepEqual(events.filter((event) => event.phase === "Unchanged files").map(({ done, total }) => [done, total]),
-      [[code.length, code.length + ENTRIES.length]]);
+      [ [code.length, code.length + ENTRIES.length] ]);
   }
 });
 
@@ -178,7 +178,7 @@ test("an interrupted cleanup resumes", async () => {
 });
 
 test("the journal refuses unchanged entry files and foreign paths", async () => {
-  for (const unchanged of [[ENTRIES[0]], ["MODELS/model.yml"], [code[0], code[0]], "text"]) {
+  for (const unchanged of [ [ENTRIES[0] ], ["MODELS/model.yml"], [code[0], code[0] ], "text"]) {
     const card = await edgetxCard(MovingCard);
     const tx = { format: 1, phase: "ready", release, protectedCount: 1, unchanged,
       files: [...code, ...ENTRIES].map((path) => ({ path, size: files[path].length, sha256: "0".repeat(64) })) };

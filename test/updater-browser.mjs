@@ -141,10 +141,10 @@ try {
   await fallback.page.waitForFunction(() => document.querySelector('[data-package="lua-scripts"] option[data-development]')?.textContent.startsWith("master ("));
   const developmentEntries = (id) => fallback.page.locator('[data-package="' + id + '"] select[data-field=version] option[data-development]')
     .evaluateAll((options) => options.map((option) => [option.textContent, option.disabled]));
-  check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-1.0.x (bbbbbbb) | desktop app only", true]]) &&
+  check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([ ["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-1.0.x (bbbbbbb) | desktop app only", true] ]) &&
     (await versionNames()).slice(-2)[0].startsWith("master ("),
     "with the box, master and the branches follow the releases, disabled, as entries of the desktop app");
-  check(JSON.stringify(await developmentEntries("ethos-suite")) === JSON.stringify([["master / branches | desktop app only", true]]),
+  check(JSON.stringify(await developmentEntries("ethos-suite")) === JSON.stringify([ ["master / branches | desktop app only", true] ]),
     "where GitHub does not answer, a single disabled line stands for master and the branches");
   check((await scriptsRow.locator(".development-note a").getAttribute("href")).length > 0 &&
     (await scriptsRow.locator(".development-note").textContent()).includes("desktop app"), "the row points to the desktop app");
