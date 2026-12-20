@@ -84,8 +84,13 @@ class DevelopmentDialog:
         self.window.after(150, self.availability)
 
     def load_branches(self):
-        if self.closed or self.app.busy:
+        if self.closed:
             return
+        if self.app.busy:
+            # Start-up work still runs; try again instead of leaving the list empty.
+            self.window.after(300, self.load_branches)
+            return
+        self.set_selectors("disabled")
         key = self.packages[self.package.get()]
         self.branches, self.languages = {}, []
         self.branch.set("")
@@ -107,9 +112,14 @@ class DevelopmentDialog:
 
         self.app.worker(lambda: discover_sources(key), loaded)
 
+    def set_selectors(self, state):
+        for field in (self.package, self.branch, self.language):
+            field.configure(state=state)
+
     def choose_branch(self):
         if self.closed or self.app.busy or self.branch.get() not in self.branches:
             return
+        self.set_selectors("disabled")
         key = self.packages[self.package.get()]
         selected = self.branches[self.branch.get()]
         self.current_branch = selected

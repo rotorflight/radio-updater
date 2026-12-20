@@ -732,7 +732,12 @@ class App:
 
 def single_instance():
     """Hold an operating-system file lock for the lifetime of the app."""
-    handle = open(Path(tempfile.gettempdir()) / "rotorflight-updater.lock", "a+b")
+    # Named per user, so another account's lock in a shared temp folder neither blocks nor fails this one.
+    user = str(os.getuid()) if hasattr(os, "getuid") else (os.environ.get("USERNAME") or "user")
+    try:
+        handle = open(Path(tempfile.gettempdir()) / f"rotorflight-updater-{user}.lock", "a+b")
+    except OSError as error:
+        raise RuntimeError(f"The updater cannot create its lock file: {error}") from error
     handle.seek(0, 2)
     if handle.tell() == 0:
         handle.write(b"\0")

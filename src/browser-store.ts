@@ -7,10 +7,19 @@ const isMismatch = (error: unknown) => error instanceof DOMException && error.na
 
 async function lookup(dir: FileSystemDirectoryHandle, name: string, preferred: "file" | "directory" = "file"): Promise<FileSystemHandle | null> {
   const direct = (kind: "file" | "directory") => kind === "file" ? dir.getFileHandle(name) : dir.getDirectoryHandle(name);
-  try { return await direct(preferred); }
+  let exact: FileSystemHandle | null = null;
+  try { exact = await direct(preferred); }
   catch (error) {
-    if (isMismatch(error)) return direct(preferred === "file" ? "directory" : "file");
-    if (!isMissing(error)) throw error;
+    if (isMismatch(error)) exact = await direct(preferred === "file" ? "directory" : "file");
+    else if (!isMissing(error)) throw error;
+  }
+  // A case-sensitive folder can hold test.lua and TEST.lua; the card is treated as
+  // case-insensitive, so two such names are refused even when one matches exactly.
+  let others = 0;
+  if (exact) {
+    for await (const candidate of dir.values()) if (key(candidate.name) === key(name) && candidate.name !== exact.name) others++;
+    if (others) throw new Error("Ambiguous casing: " + name);
+    return exact;
   }
   let match: FileSystemHandle | null = null;
   for await (const candidate of dir.values()) {
@@ -72,9 +81,15 @@ export class BrowserCardStore implements CardStore {
     const existing = await lookup(dir, basename(path));
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + path);
     const handle = (existing as FileSystemFileHandle | null) ?? await dir.getFileHandle(basename(path), { create: true });
-    const output = await handle.createWritable();
-    try { await output.write(arrayBuffer(bytes)); await output.close(); }
-    catch (error) { await output.abort().catch(() => {}); throw error; }
+    try {
+      const output = await handle.createWritable();
+      try { await output.write(arrayBuffer(bytes)); await output.close(); }
+      catch (error) { await output.abort().catch(() => {}); throw error; }
+    } catch (error) {
+      // getFileHandle({ create }) made an empty file; a failed first write must not leave it behind.
+      if (!existing) await dir.removeEntry(handle.name).catch(() => {});
+      throw error;
+    }
   }
 
   async remove(path: string, recursive = false): Promise<void> {

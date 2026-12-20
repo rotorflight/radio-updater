@@ -106,7 +106,9 @@ try {
   }
   await fallback.page.locator("#include-test").check();
   const withTest = await versionNames();
-  check(withTest.some((name) => name.includes("(release candidate)")) && withTest.some((name) => name.includes("(snapshot)")), "the box adds release candidates and snapshots");
+  const luaChannels = new Set(catalog.releases.filter((r) => r.packageId === "lua-scripts").map((r) => r.channel));
+  check(withTest.some((name) => name.includes("(release candidate)")) === luaChannels.has("candidate") &&
+    withTest.some((name) => name.includes("(snapshot)")) === luaChannels.has("snapshot"), "the box adds exactly the test versions the catalogue has");
   check(!/\(/.test(withTest[0]), "releases stay first with the box");
   await fallback.page.locator("#include-test").uncheck();
   check(await fallback.page.locator("h1").textContent() === "Update your radio", "the page starts in the browser's language (English)");

@@ -26,11 +26,32 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(caches.keys()
+  event.waitUntil(keepCatalogue().then(() => caches.keys())
     .then((names) => Promise.all(names.filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_VERSION)
       .map((name) => caches.delete(name))))
     .then(() => self.clients.claim()));
 });
+
+// A new build whose own catalogue request failed at install keeps the previous build's copy.
+async function keepCatalogue() {
+  const mine = await caches.open(CACHE_VERSION);
+  if (await mine.match(CATALOGUE)) return;
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(CACHE_PREFIX) || name === CACHE_VERSION) continue;
+    const previous = await (await caches.open(name)).match(CATALOGUE);
+    if (previous) { await mine.put(CATALOGUE, previous); return; }
+  }
+}
+
+function offlineCopy() {
+  return caches.open(CACHE_VERSION).then((cache) => cache.match(CATALOGUE)).then((hit) => {
+    if (!hit) return null;
+    // Tells the page this is the last copy, not the live catalogue.
+    const headers = new Headers(hit.headers);
+    headers.set("x-updater-offline", "1");
+    return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers });
+  });
+}
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
@@ -42,15 +63,11 @@ self.addEventListener("fetch", (event) => {
       if (response.ok) {
         const copy = response.clone();
         event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(CATALOGUE, copy)));
+        return response;
       }
-      return response;
-    }).catch(() => caches.open(CACHE_VERSION).then((cache) => cache.match(CATALOGUE)).then((hit) => {
-      if (!hit) return Response.error();
-      // Tells the page this is the last copy, not the live catalogue.
-      const headers = new Headers(hit.headers);
-      headers.set("x-updater-offline", "1");
-      return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers });
-    })));
+      // A server error answers with the last copy when there is one.
+      return offlineCopy().then((copy) => copy ?? response);
+    }).catch(() => offlineCopy().then((copy) => copy ?? Response.error())));
     return;
   }
   event.respondWith(caches.open(CACHE_VERSION).then((cache) => cache.match(request, { ignoreSearch: true }))

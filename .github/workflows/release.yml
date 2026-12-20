@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: updater-release
+  group: updater-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

@@ -60,7 +60,7 @@ export async function recognise(store: CardStore): Promise<CardInfo> {
       const suffix = pick(main, /\bsuffix\s*=\s*"([^"]*)"/);
       const locales = (await store.list(layout + "/audio")).filter((entry) => entry.kind === "directory" &&
         /^[a-z]{2}(?:-[a-z]{2})?$/.test(entry.name));
-      result.packages.push({ id: "ethos-suite", layout, version: installedVersion ? installedVersion + (suffix || "") : null,
+      result.packages.push({ id: "ethos-suite", layout, version: installedVersion ? installedVersion + (suffix ? (suffix.startsWith("-") ? suffix : "-" + suffix) : "") : null,
         language: locales.length === 1 ? locales[0].name : null, build: suffix || null });
     } else if (await has(store, layout, "directory")) result.leftovers.push(layout);
   }
