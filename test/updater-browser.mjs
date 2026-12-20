@@ -8,6 +8,7 @@ import { luaFiles, localRelease, zipFiles } from "./fixtures.mjs";
 const channel = process.argv[2] ?? "chrome";
 const quick = process.argv.includes("--quick");
 const catalog = JSON.parse(await readFile(new URL("../dist/catalog.json", import.meta.url), "utf8"));
+const de = JSON.parse(await readFile(new URL("../i18n/de.json", import.meta.url), "utf8"));
 const server = await serveSite(0);
 const url = "http://127.0.0.1:" + server.address().port + "/";
 const browser = await chromium.launch({ channel });
@@ -97,7 +98,12 @@ try {
   const versionNames = () => scriptsRow.locator("select[data-field=version] option").allTextContents();
   check(!(await fallback.page.locator("#include-test").isChecked()), "test versions are off by default");
   check((await versionNames()).every((name) => !/\((release candidate|snapshot)\)/.test(name)), "without the box only releases are offered");
-  check((await fallback.page.locator('[data-package="edgetx-suite"]').textContent()).includes("Only test versions are published yet"), "a package with only test versions says how to see them");
+  // Taken from the catalogue: the check holds whether or not a package has a release yet.
+  for (const id of ["edgetx-suite", "lua-scripts", "ethos-suite"]) {
+    const testOnly = catalog.releases.some((r) => r.packageId === id) && !catalog.releases.some((r) => r.packageId === id && r.channel === "release");
+    check((await fallback.page.locator('[data-package="' + id + '"]').textContent()).includes("Only test versions are published yet") === testOnly,
+      id + ": the hint appears exactly when only test versions are published");
+  }
   await fallback.page.locator("#include-test").check();
   const withTest = await versionNames();
   check(withTest.some((name) => name.includes("(release candidate)")) && withTest.some((name) => name.includes("(snapshot)")), "the box adds release candidates and snapshots");
@@ -105,13 +111,13 @@ try {
   await fallback.page.locator("#include-test").uncheck();
   check(await fallback.page.locator("h1").textContent() === "Update your radio", "the page starts in the browser's language (English)");
   await fallback.page.locator("#ui-language").selectOption("de");
-  await fallback.page.waitForFunction(() => document.querySelector("h1").textContent === "Funke aktualisieren" &&
-    !document.querySelector("#catalog-state").textContent.includes("..."));
-  check(await fallback.page.locator("h1").textContent() === "Funke aktualisieren" &&
-    (await scriptsRow.getByRole("button", { name: "Geprüftes ZIP herunterladen" }).count()) === 1, "switching to German translates the page and the package rows");
+  await fallback.page.waitForFunction((title) => document.querySelector("h1").textContent === title &&
+    !document.querySelector("#catalog-state").textContent.includes("..."), de["intro.title"]);
+  check(await fallback.page.locator("h1").textContent() === de["intro.title"] &&
+    (await scriptsRow.getByRole("button", { name: de["packages.download"] }).count()) === 1, "switching to German translates the page and the package rows");
   await fallback.page.reload();
   await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
-  check(await fallback.page.locator("h1").textContent() === "Funke aktualisieren", "the language choice is kept");
+  check(await fallback.page.locator("h1").textContent() === de["intro.title"], "the language choice is kept");
   await fallback.page.locator("#ui-language").selectOption("en");
   await fallback.page.waitForFunction(() => document.querySelector("h1").textContent === "Update your radio" &&
     !document.querySelector("#catalog-state").textContent.includes("..."));
@@ -125,14 +131,23 @@ try {
   await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).click();
   const download = await downloaded;
   check(await sha256(await readFile(await download.path())) === byId("lua-scripts").sha256, "unsupported-browser download matches official digest");
-  await fallback.page.evaluate(() => navigator.serviceWorker.ready);
-  await fallback.context.setOffline(true);
-  await fallback.page.reload();
-  await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
-  check((await fallback.page.locator("#catalog-state").textContent()).startsWith("Offline catalogue") &&
-    await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).isDisabled(), "offline the page opens with the last catalogue and offers no downloads");
-  await fallback.context.setOffline(false);
   await fallback.context.close();
+
+  // One online visit is enough to open offline: a fresh profile, no reload before going offline.
+  const fresh = await newContext(false);
+  await fresh.page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    while (!(await caches.keys()).length || !(await Promise.all((await caches.keys()).map(async (name) => (await caches.open(name)).match(new URL("catalog.json", registration.scope).pathname)))).some(Boolean)) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  });
+  await fresh.context.setOffline(true);
+  await fresh.page.reload();
+  await fresh.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
+  check((await fresh.page.locator("#catalog-state").textContent()).startsWith("Offline catalogue") &&
+    await fresh.page.locator('[data-package="lua-scripts"]').getByRole("button", { name: "Download verified ZIP" }).isDisabled(),
+    "after one online visit the page opens offline with its catalogue and offers no downloads");
+  await fresh.context.close();
 
   const edge = await newContext();
   await seed(edge.page, {

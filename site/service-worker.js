@@ -9,10 +9,19 @@
 const CACHE_PREFIX = `rotorflight-updater@${self.registration.scope}@`;
 const CACHE_VERSION = `${CACHE_PREFIX}__UPDATER_VERSION__`;
 const APP_SHELL = __APP_SHELL__;
+const CATALOGUE = new URL("catalog.json", self.registration.scope).pathname;
 
 self.addEventListener("install", (event) => {
   // cache: "reload" skips the HTTP cache, so a new build never stores files of the previous one.
-  event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: "reload" })))));
+  event.waitUntil(caches.open(CACHE_VERSION).then(async (cache) => {
+    await cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: "reload" })));
+    // The catalogue too, so the first visit is enough to open offline. A failure here only
+    // means there is no offline copy yet; the page still works online.
+    try {
+      const response = await fetch(new Request(CATALOGUE, { cache: "reload" }));
+      if (response.ok) await cache.put(CATALOGUE, response);
+    } catch { /* offline during install */ }
+  }));
   self.skipWaiting();
 });
 
@@ -32,10 +41,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).then((response) => {
       if (response.ok) {
         const copy = response.clone();
-        event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(url.pathname, copy)));
+        event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(CATALOGUE, copy)));
       }
       return response;
-    }).catch(() => caches.open(CACHE_VERSION).then((cache) => cache.match(url.pathname)).then((hit) => {
+    }).catch(() => caches.open(CACHE_VERSION).then((cache) => cache.match(CATALOGUE)).then((hit) => {
       if (!hit) return Response.error();
       // Tells the page this is the last copy, not the live catalogue.
       const headers = new Headers(hit.headers);

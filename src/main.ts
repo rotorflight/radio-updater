@@ -16,7 +16,10 @@ const base = new URL("./", location.href);
 let catalogue: Catalog | null = null;
 let catalogueSource: CatalogueSource = "hosted";
 let session: CardSession | null = null;
-let busy = false;
+// Busy from the start until the language and the first catalogue load are under way, so a
+// click during start-up cannot swallow that first load.
+let busy = true;
+let catalogueFailed = false;
 const choices = new Map<PackageId, { release: Release; checked: boolean }>();
 const activityLines: string[] = [];
 let lastPhase = "";
@@ -38,7 +41,7 @@ function result(message: string, error = false) {
   if (message) logActivity(message);
 }
 function progress(event: Progress) {
-  if (lastPhase !== event.phase || event.done === 0) { logActivity(event.phase); lastPhase = event.phase; }
+  if (lastPhase !== event.phase || event.done === 0) { logActivity(phase(event.phase)); lastPhase = event.phase; }
   const bar = el<HTMLProgressElement>("progress");
   bar.hidden = false; bar.max = Math.max(1, event.total); bar.value = event.total ? event.done : 0;
   el("progress-label").textContent = phase(event.phase) + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
@@ -215,12 +218,14 @@ function catalogueLabel() {
   return t({ github: "catalogue.github", hosted: "catalogue.hosted", bundled: "catalogue.bundled", "bundled-metadata": "catalogue.offline" }[catalogueSource]);
 }
 function showCatalogueState() {
-  el("catalog-state").textContent = catalogue ? catalogueLabel() + " | " + new Date(catalogue.generatedAt).toLocaleDateString(language()) : t("packages.loading");
+  el("catalog-state").textContent = catalogue ? catalogueLabel() + " | " + new Date(catalogue.generatedAt).toLocaleDateString(language()) :
+    catalogueFailed ? t("catalogue.unavailable") : t("packages.loading");
 }
 
 async function loadCatalogue() {
   try {
     const loaded = await service.loadCatalog(base);
+    catalogueFailed = false;
     catalogue = loaded.catalogue;
     catalogueSource = loaded.source;
     const label = catalogueLabel();
@@ -228,6 +233,7 @@ async function loadCatalogue() {
     logActivity(t("catalogue.count", { source: label, count: catalogue.releases.length }));
     notice(catalogueSource === "bundled-metadata" ? t("catalogue.githubUnavailable") : "");
   } catch (error) {
+    catalogueFailed = !catalogue;
     el("catalog-state").textContent = catalogue ? t("catalogue.usingLoaded") : t("catalogue.unavailable");
     notice(t("catalogue.loadFailed", { error: errorText(error) }), true);
   }
@@ -320,15 +326,20 @@ await loadLanguage(base).catch((error) => console.error(error));
 const languageSelect = select("ui-language");
 for (const [code, name] of Object.entries(languages)) languageSelect.append(option(code, name));
 languageSelect.value = language();
-// Disabled while an operation runs; switching re-labels the page and keeps every choice.
-languageSelect.addEventListener("change", () => void loadLanguage(base, languageSelect.value).then(() => {
+// An action like any other: it cannot overlap an installation or another switch. It
+// re-labels the page and keeps every choice.
+languageSelect.addEventListener("change", () => void runAction(async () => {
+  const ready = el("progress-label").textContent === t("status.ready");
+  await loadLanguage(base, languageSelect.value);
   translatePage(); showCard(); renderPackages(); showCatalogueState();
-}));
+  if (ready) el("progress-label").textContent = t("status.ready");
+}).then(() => { languageSelect.value = language(); }));
 translatePage();
 el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
-// Registered before the first catalogue load, so that load already goes through it and is kept for offline use.
-if ("serviceWorker" in navigator && window.isSecureContext) {
-  await navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));
-}
+busy = false;
 void runAction(loadCatalogue);
+// Installable as an app; the worker keeps its own copy of the catalogue for offline use.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));
+}

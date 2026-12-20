@@ -21,9 +21,9 @@ def folder():
 def settings_path():
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA") or Path.home())
-        return base / "Rotorflight Updater" / "settings.json"
+        return base / "Rotorflight Radio Updater" / "settings.json"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Rotorflight Updater" / "settings.json"
+        return Path.home() / "Library" / "Application Support" / "Rotorflight Radio Updater" / "settings.json"
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "rotorflight-updater" / "settings.json"
 
 
@@ -35,6 +35,14 @@ def system_languages():
             import ctypes
             found.append(locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), ""))
         except (AttributeError, OSError):
+            pass
+    if sys.platform == "darwin":
+        # An app started from the Finder gets no LANG; macOS keeps the order in AppleLanguages.
+        try:
+            import subprocess
+            output = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=5).stdout
+            found += [part.strip().strip('",') for part in output.splitlines() if part.strip().strip('",()')]
+        except (OSError, subprocess.SubprocessError):
             pass
     for name in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         found += [part for part in os.environ.get(name, "").split(":") if part]

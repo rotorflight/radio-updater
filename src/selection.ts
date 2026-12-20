@@ -6,14 +6,21 @@ const channelOrder: Record<Channel, number> = { release: 0, candidate: 1, snapsh
 
 export interface Installed { version?: string | null; language?: string | null }
 
-// Numbers compare as numbers, text without regard to case; the Python side uses the same key.
-function natural(version: string): [number, number, string][] {
-  return (version.match(/\d+|\D+/g) ?? []).map((part) => /^\d+$/.test(part) ? [0, Number(part), ""] : [1, 0, part.toLowerCase()]);
-}
+// Numbers compare as numbers of any length (as digit strings), text without regard to case;
+// the Python side uses the same key.
 function compareNatural(a: string, b: string): number {
-  const x = natural(a), y = natural(b);
+  const x = a.match(/\d+|\D+/g) ?? [], y = b.match(/\d+|\D+/g) ?? [];
   for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    for (let j = 0; j < 3; j++) if (x[i][j] !== y[i][j]) return x[i][j] < y[i][j] ? -1 : 1;
+    const p = x[i], q = y[i], pd = /^\d/.test(p), qd = /^\d/.test(q);
+    if (pd !== qd) return pd ? -1 : 1;
+    if (pd) {
+      const m = p.replace(/^0+(?=\d)/, ""), n = q.replace(/^0+(?=\d)/, "");
+      if (m.length !== n.length) return m.length - n.length;
+      if (m !== n) return m < n ? -1 : 1;
+    } else {
+      const m = p.toLowerCase(), n = q.toLowerCase();
+      if (m !== n) return m < n ? -1 : 1;
+    }
   }
   return x.length - y.length;
 }

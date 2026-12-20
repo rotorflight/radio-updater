@@ -528,7 +528,16 @@ class App:
                 packages.append((release, self.catalog.download(release)))
             for release, data in packages:
                 installer.install(release, data)
-        self.worker(run)
+            return [release["packageId"] for release in releases]
+
+        def installed(packages):
+            # As on the web page: an installed package is unticked afterwards.
+            for row in self.rows:
+                if row.policy["id"] in packages:
+                    row.checked.set(False)
+                    row.touched = True
+            self.status.set(t("status.complete"))
+        self.worker(run, installed)
 
     def save_zip(self, row):
         release = row.selected()

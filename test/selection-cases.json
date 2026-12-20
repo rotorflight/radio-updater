@@ -450,6 +450,44 @@
    ],
    "preferred": "x2",
    "hint": ""
+  },
+  {
+   "name": "long numbers compare exactly",
+   "releases": [
+    {
+     "file": "y1",
+     "channel": "release",
+     "version": "1.9007199254740992",
+     "tag": "v1.9007199254740992",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "y2",
+     "channel": "release",
+     "version": "1.9007199254740993",
+     "tag": "v1.9007199254740993",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "y3",
+     "channel": "release",
+     "version": "1.007",
+     "tag": "v1.007",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": null,
+   "visible": [
+    "y2",
+    "y1",
+    "y3"
+   ],
+   "preferred": "y2",
+   "hint": ""
   }
  ],
  "labels": [

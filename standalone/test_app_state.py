@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import tkinter as tk
 import unittest
+from unittest.mock import patch
 
 import i18n
 from app import App, catalogue_path
@@ -18,6 +19,10 @@ class AppState(unittest.TestCase):
         except tk.TclError as error:
             self.skipTest(f"no display: {error}")
         self.root.withdraw()
+        # The language choice is saved; keep it out of the real settings file.
+        self.settings = tempfile.TemporaryDirectory()
+        self.saved = patch.object(i18n, "settings_path", lambda: Path(self.settings.name) / "settings.json")
+        self.saved.start()
         i18n.load("en")
         self.card = tempfile.TemporaryDirectory()
         populate(Path(self.card.name), EDGE_CARD)
@@ -31,6 +36,8 @@ class AppState(unittest.TestCase):
             self.root.destroy()
             self.card.cleanup()
             i18n.load("en")
+            self.saved.stop()
+            self.settings.cleanup()
 
     def row(self, package="lua-scripts"):
         return next(row for row in self.app.rows if row.policy["id"] == package)
