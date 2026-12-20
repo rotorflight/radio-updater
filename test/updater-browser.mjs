@@ -194,8 +194,14 @@ try {
   if (quick) await edge.page.locator('[data-package="edgetx-suite"] input[type=checkbox]').uncheck();
   else await choose(edge.page, "edgetx-suite");
   await choose(edge.page, "lua-scripts");
+  // From the top of the page the status panel is out of view, so the fixed bar must appear.
+  await edge.page.evaluate(() => window.scrollTo(0, 0));
+  check(await edge.page.locator("#progress-label").evaluate((label) => label.getBoundingClientRect().top > window.innerHeight), "status panel starts out of view");
   await edge.page.locator("#install-selected").click();
+  await edge.page.waitForFunction(() => !document.querySelector("#status-bar").hidden && document.querySelector("#status-bar-label").textContent !== "", undefined, { polling: "raf", timeout: 60_000 });
+  check(true, "status bar shows the step while the status panel is out of view");
   const installed = await waitOperation(edge.page);
+  check(await edge.page.locator("#status-bar").isHidden(), "status bar hidden once the action is over");
   check(installed.includes("Installed " + (quick ? "1" : "2") + " package"), "selected actual EdgeTX packages installed through the UI");
   check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes(byId("lua-scripts").version), "Lua scripts release read back");
   check(await read(edge.page, "SCRIPTS/RF2/settings.lua") === "pilot RF2 settings", "pilot settings preserved");

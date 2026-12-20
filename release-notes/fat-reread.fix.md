@@ -1,0 +1,1 @@
+- On a FAT card under Windows, installing from the web page could stop while preparing the package with "An operation that depends on state cached in an interface object was made but the state had changed since it was read from disk". A file whose modification time changed right after it was written is now read once more with a fresh handle, and the activity log says so.

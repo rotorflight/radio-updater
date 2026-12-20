@@ -55,3 +55,35 @@ test("the card store names the path it is waiting on", async () => {
   await sleep(60);
   assert.ok(lines.some((line) => line.startsWith("Still waiting: open file sdcard.cpuid")), lines.join("\n"));
 });
+
+// A card file whose first File snapshot is stale, as Chrome reports a FAT file under Windows whose
+// modification time settled after it was written.
+class StaleOnce {
+  constructor(error = "InvalidStateError") { this.kind = "directory"; this.name = "card"; this.reads = 0; this.error = error; }
+  async getFileHandle(name) {
+    const folder = this;
+    return { kind: "file", name, async getFile() {
+      const attempt = ++folder.reads;
+      return { size: 3, async arrayBuffer() {
+        if (attempt === 1) throw new DOMException("changed", folder.error);
+        return new Uint8Array([1, 2, 3]).buffer;
+      } };
+    } };
+  }
+  async getDirectoryHandle() { throw new DOMException("missing", "NotFoundError"); }
+  async *values() {}
+}
+
+test("a file read while its time settles is read again once, with a fresh handle", async () => {
+  setTraceSink((line) => lines.push(line));
+  const folder = new StaleOnce();
+  assert.deepEqual([...await new BrowserCardStore(folder).read("radio.yml")], [1, 2, 3]);
+  assert.equal(folder.reads, 2);
+  assert.ok(lines.some((line) => line.startsWith("Read again, the file changed after it was opened: radio.yml")), lines.join("\n"));
+});
+
+test("other read errors are not retried", async () => {
+  const folder = new StaleOnce("NotAllowedError");
+  await assert.rejects(new BrowserCardStore(folder).read("radio.yml"), { name: "NotAllowedError" });
+  assert.equal(folder.reads, 1);
+});

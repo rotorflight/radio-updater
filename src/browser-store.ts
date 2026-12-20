@@ -1,7 +1,7 @@
 import type { CardStore, Entry } from "./model.js";
 import { arrayBuffer } from "./hash.js";
 import { basename, key, parent, validPath } from "./paths.js";
-import { debug, traced } from "./trace.js";
+import { debug, note, traced } from "./trace.js";
 
 const isMissing = (error: unknown) => error instanceof DOMException && error.name === "NotFoundError";
 const isMismatch = (error: unknown) => error instanceof DOMException && error.name === "TypeMismatchError";
@@ -79,11 +79,23 @@ export class BrowserCardStore implements CardStore {
     const handle = await this.handle(path);
     if (!handle) return null;
     if (handle.kind !== "file") throw new Error("Expected a file: " + path);
-    return traced("read " + path, async () => {
-      const file = await (handle as FileSystemFileHandle).getFile();
+    const load = (fileHandle: FileSystemFileHandle) => traced("read " + path, async () => {
+      const file = await fileHandle.getFile();
       if (file.size > 256 * 1024 * 1024) throw new Error("Unsupported file read: " + path);
       return new Uint8Array(await file.arrayBuffer());
     });
+    try { return await load(handle as FileSystemFileHandle); }
+    catch (error) {
+      // Chrome refuses to read a File whose modification time changed after getFile(). On a FAT
+      // card under Windows that happens to a file written a moment ago, whose time is settled
+      // after it was closed. A fresh handle and File describe the file as it is now; this is
+      // tried once, and only for that error.
+      if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+      note("Read again, the file changed after it was opened: " + path);
+      const fresh = await this.handle(path);
+      if (!fresh || fresh.kind !== "file") throw error;
+      return load(fresh as FileSystemFileHandle);
+    }
   }
 
   async write(path: string, bytes: Uint8Array): Promise<void> {
