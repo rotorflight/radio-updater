@@ -4,11 +4,14 @@
 // The page is never reloaded by itself, and the Reload button waits while an action runs.
 export class PageUpdate {
   private offered = false;
-  constructor(private readonly controlledAtLoad: boolean) {}
+  private controlled: boolean;
+  constructor(controlledAtLoad: boolean) { this.controlled = controlledAtLoad; }
 
-  /** A new service worker took control: whether to show the notice now. */
+  /** A new service worker took control: whether to show the notice now. A page that started
+   * without one is claimed by the first worker, and only a later replacement is a newer build. */
   controllerChanged(): boolean {
-    if (!this.controlledAtLoad || this.offered) return false;
+    if (!this.controlled) { this.controlled = true; return false; }
+    if (this.offered) return false;
     this.offered = true;
     return true;
   }

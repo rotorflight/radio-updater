@@ -222,5 +222,8 @@
  "status.unchanged": "{count} of {total} files are already on the card unchanged and are not written again",
  "update.newBuild": "A newer version of the updater is available.",
  "update.reload": "Reload",
- "development.languagesUnavailable": "The languages of this commit could not be looked up. Refresh to try again."
+ "development.languagesUnavailable": "The languages of this commit could not be looked up. Refresh to try again.",
+ "recovery.downloading": "A file of the interrupted installation is missing; downloading {asset} again to finish it",
+ "packages.notDownloadable": "{name} {version} cannot be downloaded from this catalogue and is left out; the other packages are installed",
+ "phase.Verifying code and resources": "Verifying code and resources"
 }

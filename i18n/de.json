@@ -222,5 +222,8 @@
  "status.unchanged": "{count} von {total} Dateien sind schon unverändert auf der Karte und werden nicht neu geschrieben",
  "update.newBuild": "Eine neuere Version des Updaters ist verfügbar.",
  "update.reload": "Neu laden",
- "development.languagesUnavailable": "Die Sprachen dieses Commits konnten nicht ermittelt werden. Zum erneuten Versuch aktualisieren."
+ "development.languagesUnavailable": "Die Sprachen dieses Commits konnten nicht ermittelt werden. Zum erneuten Versuch aktualisieren.",
+ "recovery.downloading": "Eine Datei der unterbrochenen Installation fehlt; {asset} wird erneut heruntergeladen, um sie abzuschließen",
+ "packages.notDownloadable": "{name} {version} kann aus diesem Katalog nicht heruntergeladen werden und wird ausgelassen; die anderen Pakete werden installiert",
+ "phase.Verifying code and resources": "Code und Ressourcen werden geprüft"
 }

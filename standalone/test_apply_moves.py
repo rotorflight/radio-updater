@@ -1,11 +1,14 @@
 """Staged files are moved into place, files the card already holds are left alone, and the
 temporary files go in one walk; every interruption still resumes or cancels as before."""
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import time
 import unittest
 
+import core
 from core import STAGING, CardStore, Catalogue, Installer, local_release
 from self_test import CATALOGUE, EDGE_CARD, SUITE, FaultStore, archive, populate
 
@@ -215,6 +218,102 @@ class Moves(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Refusing"):
                     self.store.remove(path, True)
         self.assertEqual(self.store.read("MODELS/model.yml"), b"pilot model")
+
+
+    def test_a_missing_file_is_recovered_from_the_original_zip_when_one_can_be_had(self):
+        self.interrupt_after(3)
+        moved = next(path for path in CODE if self.store.kind(f"{STAGING}/{path}") is None)
+        (self.root / moved).unlink()
+        with self.assertRaisesRegex(ValueError, "File verification failed"):
+            self.installer.resume()
+        asked = []
+        self.installer.resume(recover=lambda: asked.append(1) or self.data)
+        self.assertEqual(asked, [1])
+        self.assert_installed()
+
+    def test_a_recovered_zip_must_match_the_journal(self):
+        self.interrupt_after(3)
+        moved = next(path for path in CODE if self.store.kind(f"{STAGING}/{path}") is None)
+        (self.root / moved).unlink()
+        other = archive(dict(PACKAGE, **{CODE[0]: "something else"}))
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.installer.resume(recover=lambda: other)
+        self.assertEqual(self.installer.pending()["phase"], "applying")
+
+    def test_recovery_is_not_asked_for_when_every_file_is_there(self):
+        self.interrupt_after(3)
+        self.installer.resume(recover=lambda: self.fail("the ZIP is not needed"))
+        self.assert_installed()
+
+    def test_a_resume_checks_the_space_for_the_entry_copies_first(self):
+        self.interrupt_after(3)
+        staged = sorted(p for p in (self.root / STAGING).rglob("*") if p.is_file())
+        full = core.shutil.disk_usage(self.root)._replace(free=0)
+        with patch.object(core.shutil, "disk_usage", return_value=full):
+            with self.assertRaisesRegex(ValueError, "Not enough free space"):
+                self.installer.resume()
+        self.assertEqual(sorted(p for p in (self.root / STAGING).rglob("*") if p.is_file()), staged, "nothing was moved")
+        self.installer.resume()
+        self.assert_installed()
+
+    def test_moved_files_are_verified_before_the_entries_return(self):
+        original = CardStore.move
+
+        def damaging(store, source, destination):
+            original(store, source, destination)
+            if destination == CODE[0]:
+                (self.root / destination).write_bytes(b"damaged by the card")
+        with patch.object(CardStore, "move", damaging):
+            with self.assertRaisesRegex(ValueError, "File verification failed"):
+                self.installer.install(self.release, self.data)
+        self.assertNotIn(ENTRY, self.store.writes, "the entry is not restored over unverified code")
+        phases = self.phases()
+        self.assertLess(phases.index("Verifying code and resources"), len(phases))
+        self.assertNotIn("Restoring entry files", phases)
+
+
+def junction(link, target):
+    """A directory link: a junction on Windows (no privilege needed), a symlink elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+class LinkSwaps(unittest.TestCase):
+    """A folder replaced by a link or junction after it was checked never redirects a removal."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.root, self.outside = base / "card", base / "outside"
+        put(self.root, {"RFUPDATE/staging/SCRIPTS/x.lua": "staged"})
+        put(self.outside, {"x.lua": "the pilot's file elsewhere"})
+        self.store = CardStore(self.root)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def swap(self):
+        folder = self.root / "RFUPDATE/staging/SCRIPTS"
+        (folder / "x.lua").unlink()
+        folder.rmdir()
+        junction(folder, self.outside)
+
+    def test_cleanup_refuses_a_folder_swapped_after_the_walk(self):
+        files, folders = self.store.walk_tree("RFUPDATE/staging")
+        self.swap()
+        with self.assertRaisesRegex(ValueError, "link or mount"):
+            self.store.clear_tree("RFUPDATE/staging", files, folders)
+        self.assertEqual((self.outside / "x.lua").read_text(), "the pilot's file elsewhere")
+
+    def test_a_cached_folder_is_checked_again_on_use(self):
+        with self.store.operation():
+            self.assertIsNotNone(self.store.resolve("RFUPDATE/staging/SCRIPTS/x.lua"))
+            self.swap()
+            with self.assertRaisesRegex(ValueError, "link or mount"):
+                self.store.remove("RFUPDATE/staging/SCRIPTS/x.lua")
+        self.assertEqual((self.outside / "x.lua").read_text(), "the pilot's file elsewhere")
 
 
 class ResolveCache(unittest.TestCase):

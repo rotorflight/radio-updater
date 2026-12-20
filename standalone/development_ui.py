@@ -4,7 +4,8 @@ from i18n import t
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from core import Installer
+from core import MAX_ARCHIVE, Installer, sha
+import i18n
 from development import discover_languages, discover_sources, download_and_build
 
 
@@ -15,6 +16,43 @@ def confirm_translation_warnings(release, parent):
     examples = ", ".join(warning["examples"][:4])
     message = t("development.translationWarning", keys=warning["keys"], occurrences=warning["occurrences"], examples=examples)
     return messagebox.askyesno(t("development.warning"), message, parent=parent)
+
+def development_cache():
+    """Where the app keeps the ZIP of a development build while it is being installed, so an
+    interrupted installation can be finished without building it again; next to the settings."""
+    return i18n.settings_path().parent / "development-builds"
+
+
+def keep_development_zip(release, data):
+    if release.get("sourceBuild"):
+        folder = development_cache()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / (release["sha256"] + ".zip")).write_bytes(data)
+
+
+def drop_development_zip(release):
+    if release.get("sourceBuild"):
+        (development_cache() / (release["sha256"] + ".zip")).unlink(missing_ok=True)
+
+
+def cached_development_zip(release):
+    """The kept ZIP of a development build, only if its SHA-256 is the one in the journal."""
+    path = development_cache() / (release["sha256"] + ".zip")
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_ARCHIVE + 1)
+    except OSError:
+        return None
+    return data if sha(data) == release["sha256"] and len(data) == release["size"] else None
+
+
+def install_kept(installer, release, data):
+    """Install, keeping a development build's ZIP until the installation is complete."""
+    keep_development_zip(release, data)
+    installer.install(release, data)
+    drop_development_zip(release)
+
+
 
 class DevelopmentDialog:
     def __init__(self, app):
@@ -176,7 +214,7 @@ class DevelopmentDialog:
 
             def apply():
                 if install:
-                    Installer(self.app.catalog.policies, store, self.app.report).install(release, data)
+                    install_kept(Installer(self.app.catalog.policies, store, self.app.report), release, data)
                 else:
                     Path(path).write_bytes(data)
                 return release

@@ -20,9 +20,9 @@ async function assertInstalled(card) {
   assert.equal(await pendingTransaction(card), null);
   assert.equal(await card.kind("RFUPDATE"), null);
 }
-// Package content written to the card: not the journal, nor the 1-byte check whether moving works.
+// Package content written to the card: not the journal, the space probe, nor the 1-byte check whether moving works.
 const contentWrites = (card) => card.operations.filter(([op, path]) => op === "write" && !path.startsWith("RFUPDATE/transaction.json") &&
-  !path.startsWith("RFUPDATE/native-writes/move-check/"));
+  path !== "RFUPDATE/reserve.bin" && !path.startsWith("RFUPDATE/native-writes/move-check/"));
 
 test("code is renamed from staging, entry files are copied, staging goes with progress", async () => {
   const card = await edgetxCard(MovingCard);
@@ -32,12 +32,63 @@ test("code is renamed from staging, entry files are copied, staging goes with pr
   const moved = card.operations.filter(([op, path]) => op === "move" && !path.includes("move-check")).map(([, path]) => path);
   assert.deepEqual(moved.sort(), [...code].sort());
   assert.deepEqual(contentWrites(card).filter(([, path]) => !path.startsWith(STAGING)).map(([, path]) => path).sort(), [...ENTRIES].sort());
-  assert(!card.operations.some(([op, path]) => op === "write" && path === "RFUPDATE/reserve.bin"), "no probe file when moving");
+  // Moving needs no space, but the entry files are copied: only their space is probed.
+  assert.equal(card.probed, ENTRIES.reduce((sum, path) => sum + Buffer.byteLength(files[path]), 0), "the probe covers the entry copies");
   const phases = [...new Set(events.map((event) => event.phase))];
   assert(phases.indexOf("Verifying installation") < phases.indexOf("Removing temporary files"), "every file is still verified in place");
   const removal = events.filter((event) => event.phase === "Removing temporary files");
   assert.equal(removal.at(-1).done, removal.at(-1).total);
   assert.equal(removal.at(-1).total, ENTRIES.length + 1, "after the moves only the staged entry copies (and the move check) are left to remove");
+});
+
+test("the entry copies are probed before the first removal, on a resume too", async () => {
+  const card = await edgetxCard(MovingCard);
+  await interruptAfter(card, 3);
+  card.operations = []; card.probed = null;
+  await resumeInstallation(card);
+  await assertInstalled(card);
+  const probe = card.operations.findIndex(([op, path]) => op === "write" && path === "RFUPDATE/reserve.bin");
+  const firstRemoval = card.operations.findIndex(([op, path]) => op === "remove" && !path.startsWith("RFUPDATE/"));
+  assert(probe >= 0 && probe < firstRemoval);
+  assert.equal(card.probed, ENTRIES.reduce((sum, path) => sum + Buffer.byteLength(files[path]), 0));
+});
+
+test("a missing file is recovered from the original ZIP when one can be had", async () => {
+  const card = await edgetxCard(MovingCard);
+  await interruptAfter(card, 3);
+  const moved = [];
+  for (const path of code) if (!await card.kind(STAGING + path)) moved.push(path);
+  await card.remove(moved[0]);
+  await assert.rejects(resumeInstallation(card), /File verification failed/);
+  let asked = 0;
+  await resumeInstallation(card, undefined, () => {}, async () => { asked++; return zip; });
+  assert.equal(asked, 1);
+  await assertInstalled(card);
+});
+
+test("a recovered ZIP must match the journal, and is not asked for when nothing is missing", async () => {
+  const card = await edgetxCard(MovingCard);
+  await interruptAfter(card, 3);
+  const moved = [];
+  for (const path of code) if (!await card.kind(STAGING + path)) moved.push(path);
+  await card.remove(moved[0]);
+  await assert.rejects(resumeInstallation(card, undefined, () => {}, async () => zipFiles({ ...files, [code[0]]: "other" })), /SHA-256/);
+  assert.equal((await pendingTransaction(card)).phase, "applying");
+  const other = await edgetxCard(MovingCard);
+  await interruptAfter(other, 3);
+  await resumeInstallation(other, undefined, () => {}, async () => { throw new Error("the ZIP is not needed"); });
+  await assertInstalled(other);
+});
+
+test("moved files are verified before the entries return", async () => {
+  const card = await edgetxCard(MovingCard);
+  const move = card.move.bind(card);
+  card.move = async (from, to) => { await move(from, to); if (to === code[0]) await MemoryCard.prototype.write.call(card, to, new TextEncoder().encode("damaged")); };
+  const events = [];
+  await assert.rejects(installPackage(card, release, zip, (event) => events.push(event)), /File verification failed/);
+  const phases = [ ...new Set(events.map((event) => event.phase)) ];
+  assert(phases.includes("Verifying code and resources") && !phases.includes("Restoring entry files"));
+  assert(!card.operations.some(([op, path]) => op === "write" && ENTRIES.includes(path)), "no entry restored over unverified code");
 });
 
 async function interruptAfter(card, moves) {

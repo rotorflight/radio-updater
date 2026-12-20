@@ -498,6 +498,10 @@ def prepare(policy, release, data):
 TREES = ("rfupdate/staging", "rfupdate/native-writes")  # the only trees removed recursively
 
 
+class SourceMissing(ValueError):
+    """A file of the package is neither in staging nor in place; raised before any change."""
+
+
 class CardStore:
     """Resolve each component within one selected volume; never follow links."""
     def __init__(self, root):
@@ -543,35 +547,59 @@ class CardStore:
     def resolve(self, relative, create_parent=False):
         valid_path(relative, True)
         self.check_root()
-        current = self.root
+        current, parent_is_dir = self.root, True  # check_root() found the root a directory
         parts = relative.split("/") if relative else []
         for index, name in enumerate(parts):
             prefix = "/".join(parts[:index + 1]).lower()
             last = index == len(parts) - 1
             if not last and self.checked is not None and prefix in self.checked:
-                current = self.checked[prefix]
-                continue
-            if (index == 0 or self.checked is None or "/".join(parts[:index]).lower() not in self.checked) and not current.is_dir():
+                # The cache only saves the lookup (the casing scan); the folder it names is checked
+                # again on every use: still there, a real directory, no link, mount or junction, on
+                # the card's volume.
+                cached = self.checked[prefix]
+                try:
+                    if stat.S_ISDIR(self.check_entry(cached).st_mode):
+                        current = cached
+                        continue
+                except FileNotFoundError:
+                    pass
+                self.forget(prefix)
+            if not parent_is_dir:
                 raise ValueError(f"A file blocks a directory: {relative}")
             exact = current / name
             try:
-                self.check_entry(exact)
+                info = self.check_entry(exact)
             except FileNotFoundError:
                 matches = [p for p in current.iterdir() if p.name.lower() == name.lower()]
                 if len(matches) > 1:
                     raise ValueError(f"Ambiguous casing: {name}")
                 if matches:
                     exact = matches[0]
-                    self.check_entry(exact)
+                    info = self.check_entry(exact)
                 elif create_parent and not last:
                     exact.mkdir()
-                    self.check_entry(exact)
+                    info = self.check_entry(exact)
                 else:
                     return None if not last or not create_parent else exact
-            if not last and self.checked is not None and exact.is_dir():
+            parent_is_dir = stat.S_ISDIR(info.st_mode)
+            if not last and self.checked is not None and parent_is_dir:
                 self.checked[prefix] = exact
             current = exact
         return current
+
+    def check_chain(self, item):
+        """Check an absolute path below the root component by component, right before it is
+        removed: every folder on the way a real directory, nothing a link, mount or junction,
+        everything on the card's volume. Returns the item's own lstat."""
+        self.check_root()
+        current, info = self.root, None
+        parts = item.relative_to(self.root).parts
+        for index, name in enumerate(parts):
+            current = current / name
+            info = self.check_entry(current)
+            if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"A file blocks a directory: {current.name}")
+        return info
 
     def kind(self, path):
         resolved = self.resolve(path)
@@ -692,13 +720,18 @@ class CardStore:
         """Empty one of the updater's own trees (walked by walk_tree) and keep the tree itself."""
         if files is None:
             files, folders = self.walk_tree(path)
-        self.check_root()
+        self.forget(path)
+        # Each entry is checked again right before it goes (see check_chain): a folder replaced by
+        # a link or junction since the walk can never send a removal outside the card folder.
         for item in files:
+            if not stat.S_ISREG(self.check_chain(item).st_mode):
+                raise ValueError(f"Unexpected entry in updater staging: {item.name}")
             item.unlink()
             tick()
         for folder in folders:
+            if not stat.S_ISDIR(self.check_chain(folder).st_mode):
+                raise ValueError(f"Unexpected entry in updater staging: {folder.name}")
             folder.rmdir()
-        self.forget(path)
 
 
 def cluster_size(root):
@@ -922,7 +955,7 @@ class Installer:
         if (not entry_file(policy_for_release(self.policies, tx["release"]), path)
                 and (tx["phase"] == "applying" or path in tx.get("unchanged", ())) and self.matches(path, record)):
             return "placed"
-        raise ValueError(f"File verification failed: {STAGING}/{path}")
+        raise SourceMissing(f"File verification failed: {STAGING}/{path}")
 
     def stage(self, tx, records, contents):
         if {rec["path"]: rec for rec in records} != {rec["path"]: rec for rec in tx["files"]}:
@@ -1057,10 +1090,11 @@ class Installer:
         stale = [path for tree in policy["replaceTrees"] for path in self.files_in(tree)
                  if not protected(policy, path) and path.lower() not in wanted]
         self.check_destinations(tx, policy, stale)
+        # Staged files are moved into place, which takes no new space; the entry files are copied
+        # (their staged copies are kept until the end), so their space is checked before any of
+        # them is removed, on a resume too.
+        self.check_space([record for record in tx["files"] if entry_file(policy, record["path"])], "Checking allocation")
         if tx["phase"] == "ready":
-            # Staged files are moved into place, which takes no new space; only the entry files
-            # are copied (their staged copies are kept until the end).
-            self.check_space([record for record in tx["files"] if entry_file(policy, record["path"])], "Checking allocation")
             self.save(tx, "applying")
         for path in entries:
             self.store.remove(path)
@@ -1090,8 +1124,10 @@ class Installer:
                     raise ValueError(f"Staging verification failed: {path}")
                 self.write(path, data, record)
 
-        self.group([record for record in tx["files"] if not entry_file(policy, record["path"])],
-                   "Installing code and resources", place)
+        code = [record for record in tx["files"] if not entry_file(policy, record["path"])]
+        self.group(code, "Installing code and resources", place)
+        # Code and resources are verified where they now are before the entries that start them return.
+        self.group(code, "Verifying code and resources", lambda record: self.verify(record["path"], record))
         self.group([record for record in tx["files"] if entry_file(policy, record["path"])], "Restoring entry files", copy)
         self.finish(tx)
 
@@ -1112,18 +1148,34 @@ class Installer:
             self.stage(tx, records, contents)
             self.apply(tx)
 
-    def resume(self, data=None):
+    def resume(self, data=None, recover=None):
+        """Finish an interrupted installation. `recover`, if given, returns the original ZIP again
+        (downloaded or from the app's cache); it is asked for only when a file is neither staged nor
+        in place, and its bytes must match the journal's SHA-256 like any ZIP."""
         with self.store.operation():
             tx = self.pending()
             if not tx:
                 raise ValueError("There is no interrupted installation.")
             policy = self.policy(tx["release"])
+            if tx["phase"] == "staging" and data is None and recover is not None:
+                data = recover()
             if tx["phase"] == "staging" and data is None:
                 raise ValueError("Provide the original ZIP to complete staging.")
             if data is not None and tx["phase"] != "complete":
                 records, contents, _ = prepare(policy, tx["release"], data)
                 self.stage(tx, records, contents)
-            self.apply(tx)
+            try:
+                self.apply(tx)
+            except SourceMissing:
+                # Raised while locating the files, before any change: stage again from the original.
+                if data is not None or recover is None:
+                    raise
+                original = recover()
+                if original is None:
+                    raise
+                records, contents, _ = prepare(policy, tx["release"], original)
+                self.stage(tx, records, contents)
+                self.apply(tx)
 
     def cancel(self):
         with self.store.operation():

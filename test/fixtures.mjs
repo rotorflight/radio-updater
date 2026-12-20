@@ -98,6 +98,11 @@ export class MemoryCard {
 
 // A card that can rename a file into place, as Chromium's FileSystemHandle.move() does.
 export class MovingCard extends MemoryCard {
+  probed = null; // the size of the last space probe (RFUPDATE/reserve.bin)
+  async write(path, bytes) {
+    if (path === "RFUPDATE/reserve.bin") this.probed = bytes.length;
+    return super.write(path, bytes);
+  }
   async move(from, to) {
     await this.fault?.("move", to);
     this.operations.push(["move", to]);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -200,9 +200,13 @@ try {
   try {
     const dist = fileURLToPath(new URL("../dist/", import.meta.url));
     await cp(dist, copy, { recursive: true, filter: (source) => !source.slice(dist.length).startsWith("packages") });
+    // This copy's catalogue has no Ethos release at all, for the row without releases below.
+    const trimmed = { ...catalog, releases: catalog.releases.filter((release) => release.packageId !== "ethos-suite") };
+    await writeFile(path.join(copy, "catalog.json"), JSON.stringify(trimmed));
     const site = await serveSite(0, copy);
     try {
       const context = await browser.newContext({ locale: "en-US" });
+      await context.route("https://api.github.com/**", (route) => route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" }, body: "{}" }));
       const page = await context.newPage();
       const address = "http://127.0.0.1:" + site.address().port + "/";
       await page.goto(address);
@@ -211,6 +215,14 @@ try {
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
       await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
       check(await page.locator("#page-update").isHidden(), "no update notice on the build the page started with (nor on the worker's first install)");
+      await page.locator("#include-test").check();
+      const ethosRow = page.locator('[data-package="ethos-suite"]');
+      await page.waitForFunction(() => document.querySelector('[data-package="ethos-suite"] option[data-development]'));
+      check(await ethosRow.locator("select[data-field=version]").isDisabled() &&
+        await ethosRow.locator("option[data-development]").count() === 1 && await ethosRow.locator(".development-note").count() === 1 &&
+        await ethosRow.locator("input[type=checkbox]").isDisabled(),
+        "a package without any release still lists master and the branches as desktop-only entries, and cannot be installed");
+      await page.locator("#include-test").uncheck();
       await appendFile(path.join(copy, "service-worker.js"), "\n// next build\n");
       await page.evaluate(async () => (await navigator.serviceWorker.ready).update());
       await page.waitForSelector("#page-update:not([hidden])", { timeout: 30_000 });

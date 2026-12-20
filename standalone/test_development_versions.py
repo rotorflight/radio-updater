@@ -8,6 +8,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
+import development_ui
 import i18n
 from app import App, catalogue_path
 from core import CardStore, Catalogue, Installer, recognise
@@ -40,6 +41,7 @@ class DevelopmentVersions(unittest.TestCase):
             patch("app.update_check.check", return_value=None),
             patch("app.discover_languages", return_value=["all"]),
             patch("tkinter.messagebox.askyesno", return_value=True),
+            patch("tkinter.messagebox.showerror"),  # an error dialog would wait for a click
             patch("tkinter.filedialog.asksaveasfilename", side_effect=AssertionError("no ZIP is saved")),
         ]
         for item in self.patches:
@@ -145,6 +147,89 @@ class DevelopmentVersions(unittest.TestCase):
             self.app.change_language()
             self.settle(lambda: self.row("edgetx-suite").selected_development() is not None)
             self.assertEqual(self.row("edgetx-suite").versions.get(), "master (1234567, 2026-12-01)")
+
+    def choose_lua_master(self, build):
+        self.tick_test_versions()
+        self.settle(lambda: "lua-scripts" in self.app.development)
+        row = self.row()
+        row.versions.set("master (1234567, 2026-12-01)")
+        row.change_version()
+        self.settle(lambda: row.selected_development() is not None)
+        for other in self.app.rows:
+            other.checked.set(False)
+        row.checked.set(True)
+        row.ticked()
+        return row
+
+    def builder(self):
+        source = source_archive("lua-scripts", LUA)
+        return lambda policies, package, branch, language, progress: build_archive(policies, package, branch, language, source)
+
+    def cache(self):
+        return sorted(path.name for path in development_ui.development_cache().glob("*.zip"))
+
+    def test_the_built_zip_is_kept_until_the_install_is_complete(self):
+        seen = []
+        real = Installer.install
+
+        def install(installer, release, data):
+            seen.append(self.cache())
+            return real(installer, release, data)
+        with patch("app.discover_version_entries", return_value=ENTRIES), patch("app.download_and_build", side_effect=self.builder()), \
+                patch.object(Installer, "install", install):
+            self.choose_lua_master(self.builder())
+            self.app.install()
+            self.settle(lambda: seen and not self.app.busy and Installer(self.app.catalog.policies, self.app.store).pending() is None)
+        self.assertEqual(len(seen[0]), 1, "a copy of the built ZIP is kept while installing")
+        self.assertEqual(self.cache(), [], "and removed once the install is complete")
+
+    def test_an_interrupted_development_install_finishes_from_the_kept_zip(self):
+        real, moves = CardStore.move, []
+
+        def move(store, source, destination):
+            moves.append(destination)
+            if len(moves) == 2:
+                raise OSError("Card removed during move")
+            real(store, source, destination)
+        with patch("app.discover_version_entries", return_value=ENTRIES), patch("app.download_and_build", side_effect=self.builder()), \
+                patch.object(CardStore, "move", move):
+            self.choose_lua_master(self.builder())
+            self.app.install()
+            self.settle(lambda: "Card removed" in self.log())
+        self.assertEqual(len(self.cache()), 1)
+        self.assertEqual(self.app.pending["phase"], "applying")
+        (Path(self.card.name) / moves[0]).unlink()  # a moved file lost: staging alone cannot finish
+        with patch("app.download_and_build", side_effect=AssertionError("not built again")):
+            self.app.resume(False)
+            self.settle(lambda: self.app.pending is None and SHA[:12] in recognise(self.app.store)["packages"]["lua-scripts"][0])
+        self.assertEqual(self.cache(), [])
+
+    def test_a_development_language_survives_a_render_and_a_language_switch(self):
+        with patch("app.discover_version_entries", return_value=ENTRIES), \
+                patch("app.discover_languages", return_value=["en", "de"]):
+            row = self.choose_master()
+            self.settle(lambda: row.selected_development() is not None)
+            row.languages.set("de")
+            row.change_language()
+            self.app.render()
+            self.assertEqual(self.row("edgetx-suite").selected_development()[1], "de")
+            self.app.language.set("Deutsch")
+            self.app.change_language()
+            self.settle(lambda: self.row("edgetx-suite").selected_development() is not None)
+            self.assertEqual(self.row("edgetx-suite").selected_development()[1], "de")
+
+    def test_a_package_the_catalogue_cannot_download_is_left_out_not_the_batch(self):
+        with patch("app.discover_version_entries", return_value=ENTRIES), patch("app.download_and_build", side_effect=self.builder()):
+            self.choose_lua_master(self.builder())
+            suite = self.row("edgetx-suite")
+            suite.checked.set(True)
+            suite.ticked()
+            self.assertIsNotNone(suite.selected())
+            with patch.object(self.app.catalog, "downloadable", return_value=False), \
+                    patch.object(self.app.catalog, "download", side_effect=AssertionError("not downloaded")):
+                self.app.install()
+                self.settle(lambda: SHA[:12] in (recognise(self.app.store)["packages"].get("lua-scripts") or ("",))[0])
+        self.assertIn("cannot be downloaded from this catalogue", self.log())
 
     def test_choosing_master_builds_and_installs_without_a_zip(self):
         source = source_archive("lua-scripts", LUA)

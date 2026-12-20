@@ -173,7 +173,7 @@ function updateAvailability() {
   for (const row of el("packages").querySelectorAll<HTMLElement>(".package")) {
     const id = row.dataset.package as PackageId;
     for (const control of row.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) {
-      control.disabled = busy || (control instanceof HTMLInputElement && (!compatible(id) || !choices.has(id))) || (control instanceof HTMLButtonElement && (!window.isSecureContext || catalogueSource === "bundled-metadata"));
+      control.disabled = busy || !!control.dataset.locked || (control instanceof HTMLInputElement && (!compatible(id) || !choices.has(id))) || (control instanceof HTMLButtonElement && (!window.isSecureContext || catalogueSource === "bundled-metadata"));
     }
   }
 }
@@ -206,7 +206,16 @@ function renderPackages() {
       choices.delete(id); checkbox.disabled = true;
       const explanation = document.createElement("p"); explanation.className = "muted";
       explanation.textContent = t(emptyHint(all, includeTest));
-      row.append(explanation); list.append(row); continue;
+      row.append(explanation);
+      if (includeTest) {
+        // As the desktop app, which offers master and the branches here too; the page only lists them.
+        const versions = document.createElement("select"); versions.dataset.field = "version"; versions.dataset.locked = "1"; versions.disabled = true;
+        for (const entry of developmentOptions(id)) versions.append(entry);
+        const fields = document.createElement("div"); fields.className = "fields";
+        fields.append(field(t("packages.version"), versions));
+        row.append(fields, developmentNote());
+      }
+      list.append(row); continue;
     }
     const previous = choices.get(id);
     const preferred = preferredRelease(available, installed, previous?.release.file)!;
@@ -236,14 +245,7 @@ function renderPackages() {
       changeLanguage();
     };
     for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0], { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") })));
-    if (includeTest) {
-      // Built from source by the desktop app only; listed so the page offers the same choices.
-      const entries = development.get(id);
-      const offered = entries?.length ? entries.map((entry) => versionEntry(entry) + " | " + t("packages.desktopOnly")) : [t("packages.developmentDesktopOnly")];
-      for (const text of offered) {
-        const entry = option("", text); entry.disabled = true; entry.dataset.development = "1"; versions.append(entry);
-      }
-    }
+    if (includeTest) for (const entry of developmentOptions(id)) versions.append(entry);
     versions.value = preferred.tag;
     versions.addEventListener("change", changeVersion); languages.addEventListener("change", changeLanguage);
     changeVersion();
@@ -264,6 +266,14 @@ function renderPackages() {
     list.append(row);
   }
   updateAvailability();
+}
+
+/** Master and the branches, built from source by the desktop app only; listed disabled so the page
+ * offers the same choices. */
+function developmentOptions(id: PackageId): HTMLOptionElement[] {
+  const entries = development.get(id);
+  const offered = entries?.length ? entries.map((entry) => versionEntry(entry) + " | " + t("packages.desktopOnly")) : [t("packages.developmentDesktopOnly")];
+  return offered.map((text) => { const entry = option("", text); entry.disabled = true; entry.dataset.development = "1"; return entry; });
 }
 
 function developmentNote() {
@@ -374,7 +384,15 @@ async function resume(file?: File) {
     if (!original) throw new Error(t("error.originalUnavailable"));
     const downloaded = await service.download(original, base); bytes = downloaded.bytes;
   }
-  await service.resume(bytes, progress);
+  // A file neither staged nor in place: the release ZIP is downloaded again and checked by its
+  // digest, as the desktop app does. Only a ZIP this catalogue does not have is asked for.
+  const recover = async () => {
+    const original = catalogue?.releases.find((release) => release.packageId === tx.release.packageId && release.sha256 === tx.release.sha256);
+    if (!original || catalogueSource === "bundled-metadata") return null;
+    logActivity(t("recovery.downloading", { asset: original.asset }));
+    return (await service.download(original, base)).bytes;
+  };
+  await service.resume(bytes, progress, recover);
   await refreshCard(); finishProgress(t("status.recovered")); result(t("status.recoveredText"));
 }
 
