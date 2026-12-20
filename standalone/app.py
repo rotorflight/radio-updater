@@ -669,6 +669,10 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--version"]:
         print(version_label())
         raise SystemExit(0)
+    import tls
+    tls.use_system_store()
+    if sys.argv[1:] == ["--check-tls"]:
+        raise SystemExit(tls.check())
     if len(sys.argv) == 3 and sys.argv[1] in ("--self-test", "--self-test-development"):
         from self_test import smoke, smoke_development
         result = Path(sys.argv[2])

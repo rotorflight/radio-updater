@@ -1,0 +1,8 @@
+# What the desktop app needs at run time. Each is optional in the code: without it the app
+# still starts and says what is missing.
+# HTTPS is checked against the operating system's certificate store.
+truststore==0.10.5
+# USB HID: switches an Ethos radio into USB storage mode.
+hidapi==0.16.0
+# Tells whether an Ethos radio is still in debug mode (its serial port is present).
+pyserial==3.5

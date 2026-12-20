@@ -80,6 +80,10 @@ def main():
         if reported != label:
             raise SystemExit(f"The packaged app reports {reported!r}, the build is {label!r}.")
         print(f"VERSION: {reported}")
+        tls = subprocess.run([str(executable), "--check-tls"], capture_output=True, text=True, timeout=120)
+        print((tls.stdout + tls.stderr).strip())
+        if tls.returncode == 1:
+            raise SystemExit("The packaged app could not verify HTTPS with the system certificate store.")
         # Start the app the way a pilot gets it: from the unpacked archive, with the
         # system's own unzip tool, so lost links or permissions show up here.
         unpacked = output / "unpacked"
