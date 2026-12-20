@@ -19,10 +19,24 @@ const token = process.env.GITHUB_TOKEN;
 const releases = [];
 let deploymentBytes = 0;
 
-async function publish(release, bytes) {
+const skipped = [];
+
+async function publish(release, bytes, { optional = false } = {}) {
+  // Every release is offered, but an older one whose package does not fit today's layout
+  // (or that would push the site past its size budget) is left out and named in the log.
+  if (deploymentBytes + bytes.length > maxDeploymentBytes) {
+    if (!optional) throw new Error("Catalogue exceeds the deployment size budget.");
+    skipped.push(release.packageId + " " + release.tag + " " + release.language + ": size budget");
+    return;
+  }
+  let prepared;
+  try { prepared = await preparePackage(release, bytes); }
+  catch (error) {
+    if (!optional) throw error;
+    skipped.push(release.packageId + " " + release.tag + " " + release.language + ": " + error.message);
+    return;
+  }
   deploymentBytes += bytes.length;
-  if (deploymentBytes > maxDeploymentBytes) throw new Error("Catalogue exceeds the deployment size budget.");
-  const prepared = await preparePackage(release, bytes);
   const target = path.resolve(dist, release.file);
   if (!target.startsWith(path.resolve(dist, "packages") + path.sep)) throw new Error("Invalid package output path.");
   await mkdir(path.dirname(target), { recursive: true });
@@ -49,7 +63,10 @@ async function preview() {
 }
 
 async function live() {
-  const assets = await discoverOfficialAssets({ token, locale });
+  // Only releases with a digest GitHub publishes, as the desktop app requires; newest first.
+  const assets = await discoverOfficialAssets({ token, locale, requireDigest: true });
+  const newest = new Map();
+  for (const asset of assets) if (!newest.has(asset.packageId + asset.channel)) newest.set(asset.packageId + asset.channel, asset.tag);
   for (const asset of assets) {
     // Reuse a local output only when it matches the current published digest.
     let bytes;
@@ -60,8 +77,10 @@ async function live() {
       } catch (error) { if (error.code !== "ENOENT") throw error; }
     }
     const result = bytes ? { bytes, release: asRelease(asset, asset.digest) } : await downloadOfficialAsset(asset);
-    await publish(result.release, result.bytes);
+    // The newest of each channel must fit; older ones are offered when they do.
+    await publish(result.release, result.bytes, { optional: newest.get(asset.packageId + asset.channel) !== asset.tag });
   }
+  for (const line of skipped) console.log("left out:", line);
 }
 
 if (metadataOnly) {
