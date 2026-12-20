@@ -93,6 +93,13 @@ export class BrowserCardStore implements CardStore {
     validPath(path);
     const dir = await this.directory(parent(path));
     const handle = dir && await lookup(dir, basename(path));
-    if (dir && handle) await dir.removeEntry(handle.name, { recursive });
+    if (!dir || !handle) return;
+    // A folder is emptied entry by entry and then removed on its own: on Android, Chrome's
+    // removeEntry with { recursive: true } through the system's storage access was seen not to
+    // return for a folder whose files were already gone.
+    if (recursive && handle.kind === "directory") {
+      for (const entry of await this.list(path)) await this.remove(path + "/" + entry.name, true);
+    }
+    await dir.removeEntry(handle.name);
   }
 }

@@ -241,7 +241,7 @@ try {
   await ethos.page.evaluate(() => window.fireHid("connect"));
   check((await ethos.page.locator("#ethos-state").textContent()).includes("debug mode"), "an Ethos radio in debug mode is shown");
   await ethos.page.evaluate(() => window.fireHid("disconnect"));
-  check((await ethos.page.locator("#ethos-state").textContent()).includes("left its debug mode"), "the radio leaving debug mode is shown");
+  check((await ethos.page.locator("#ethos-state").textContent()).includes("no longer in its debug mode"), "the radio leaving debug mode is shown");
   check(await ethos.page.locator("#card-hint").textContent() === (await readFile(new URL("../i18n/en.json", import.meta.url), "utf8").then(JSON.parse))["ethos.chooseNow"] &&
     await ethos.page.locator("#choose-card").evaluate((b) => b.classList.contains("attention")),
     "after the switch the card panel says to press Choose radio card and points at it");

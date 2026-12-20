@@ -254,7 +254,8 @@ class App:
         self.found_cards = []
         self.usb_hint = tk.StringVar()
         ttk.Label(found, textvariable=self.usb_hint, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
-        self.choose = ttk.Button(card, text=t("card.choose"), command=self.choose_card, style="Primary.TButton")
+        self.choose = ttk.Button(card, text=t("card.step2") if ethos_usb.available() else t("card.choose"),
+                                 command=self.choose_card, style="Primary.TButton")
         self.choose.pack(fill="x", pady=(10, 0))
         self.recovery = ttk.Frame(card, style="Panel.TFrame")
         ttk.Label(self.recovery, text=t("recovery.title"), style="Strong.TLabel").pack(anchor="w", pady=(12, 2))

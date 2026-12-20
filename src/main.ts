@@ -3,7 +3,7 @@ import { validateRelease } from "./catalog.js";
 import { arrayBuffer, isHash, sha256 } from "./hash.js";
 import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
-import { type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
+import { bestBuild, type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
 import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
@@ -303,6 +303,7 @@ button("choose-card").addEventListener("click", () => void runAction(async () =>
   if (chosen) {
     session = chosen; choices.clear();
     el("card-hint").classList.remove("card-step"); button("choose-card").classList.remove("attention");
+    showEthosState(null);
     showCard(); renderPackages(); checkDrive();
   }
 }));
@@ -325,11 +326,14 @@ function showSteps() {
   button("switch-ethos").textContent = steps ? t("card.step1") : t("card.switchEthos");
   button("choose-card").textContent = steps ? t("card.step2") : t("card.choose");
 }
+let ethosState: "debug" | "left" | null = null;
 function showEthosState(state: "debug" | "left" | null) {
+  ethosState = state;
   const line = el("ethos-state");
   line.hidden = !state;
+  // A radio that goes away may have switched or been unplugged; the text says both.
   line.textContent = state === "debug" ? t("ethos.inDebug") : state === "left" ? t("ethos.leftDebug") : "";
-  if (state === "left") button("choose-card").classList.add("attention");
+  button("choose-card").classList.toggle("attention", state === "left");
 }
 
 let desktopRelease: DesktopRelease | null = null;
@@ -347,12 +351,13 @@ async function showDesktop() {
   if (!desktopRelease) { panel.hidden = true; return; }
   const computer = await thisComputer();
   const builds = rankBuilds(desktopRelease.builds, computer);
+  const best = bestBuild(desktopRelease.builds, computer);
   const label = (b: { system: string; arch: string }) => t(`desktop.system.${b.system}`) + " (" + (b.arch === "arm64" && b.system === "macos" ? t("desktop.appleSilicon") : b.arch === "x64" && b.system === "macos" ? t("desktop.intel") : b.arch) + ")";
   const list = el("desktop-builds"); list.replaceChildren();
-  builds.forEach((b, i) => {
+  builds.forEach((b) => {
     const link = document.createElement("a"); link.href = b.url; link.rel = "noopener";
-    link.textContent = i === 0 && b.system === computer.system ? t("desktop.download", { build: label(b) }) : label(b);
-    if (i === 0 && b.system === computer.system) link.className = "primary-link";
+    link.textContent = b === best ? t("desktop.download", { build: label(b) }) : label(b);
+    if (b === best) link.className = "primary-link";
     list.append(link);
   });
   const notes = document.createElement("a"); notes.href = desktopRelease.url; notes.rel = "noopener"; notes.textContent = t("desktop.releasePage");
@@ -416,6 +421,9 @@ languageSelect.addEventListener("change", () => void runAction(async () => {
   const ready = el("progress-label").textContent === t("status.ready");
   await loadLanguage(base, languageSelect.value);
   translatePage(); showCard(); renderPackages(); showCatalogueState(); showCapabilities(); showSteps(); void showDesktop();
+  // The step hint after the switch survives the new language.
+  if (!session && el("card-hint").classList.contains("card-step")) el("card-hint").textContent = t("ethos.chooseNow");
+  showEthosState(ethosState);
   void ethosUsbState().then(showEthosState).catch(() => {});
   if (ready) el("progress-label").textContent = t("status.ready");
 }).then(() => { languageSelect.value = language(); }));

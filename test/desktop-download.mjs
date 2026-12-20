@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickRelease, rankBuilds } from "../dist/app/desktop-download.js";
+import { bestBuild, pickRelease, rankBuilds } from "../dist/app/desktop-download.js";
 
 const asset = (name) => ({ name, size: 1, browser_download_url: "https://github.com/rotorflight/radio-updater/releases/download/x/" + name });
 const releases = [
@@ -25,4 +25,18 @@ test("this computer's build comes first", () => {
   assert.equal(rankBuilds(builds, { system: "macos", arch: "arm64" })[0].name, "rotorflight-updater-0.1.1-macos-arm64.zip");
   assert.equal(rankBuilds(builds, { system: "macos", arch: null })[0].system, "macos");
   assert.equal(rankBuilds(builds, { system: "linux", arch: "x64" })[0].name, "rotorflight-updater-0.1.1-linux-x64.zip");
+});
+
+test("no guess: a Mac of unknown processor, or no desktop system, gets no main download", () => {
+  const builds = pickRelease(releases).builds;
+  assert.equal(bestBuild(builds, { system: "macos", arch: null }), null);
+  assert.equal(bestBuild(builds, { system: null, arch: null }), null);
+  assert.equal(bestBuild(builds, { system: "windows", arch: null }).name, "rotorflight-updater-0.1.1-windows-x64.zip");
+});
+
+test("a final release still uploading its files is skipped for one that has them", () => {
+  const uploading = { tag_name: "release/0.1.2", prerelease: false, draft: false, html_url: "https://github.com/x/u", assets: [] };
+  assert.equal(pickRelease([uploading, ...releases]).tag, "release/0.1.1");
+  const odd = { ...releases[1], html_url: "javascript:alert(1)" };
+  assert.equal(pickRelease([odd]).url, "https://github.com/rotorflight/radio-updater/releases");
 });
