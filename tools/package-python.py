@@ -105,7 +105,8 @@ def main():
             raise SystemExit(f"Packaged self-test failed: {detail}")
         print(f"SELF-TEST: {detail}")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    archive.with_suffix(".sha256").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    # LF on every system, so `sha256sum -c` reads the Windows build's file on Linux and macOS too.
+    archive.with_suffix(".sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
     print(f"EXE: {executable} ({executable.stat().st_size} bytes)")
     print(f"ZIP: {archive} ({archive.stat().st_size} bytes)")
     print(f"SHA256: {digest}")

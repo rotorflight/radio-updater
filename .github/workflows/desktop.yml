@@ -57,6 +57,13 @@ jobs:
       - run: $DISPLAY_WRAP npm run package:desktop -- --self-test
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      # The checksum file must verify with the standard tool, which rejects CRLF line endings.
+      - name: Check the checksum file
+        shell: bash
+        run: |
+          cd artifacts/python-desktop-*/
+          if [ "$(cat rotorflight-updater-*.sha256 | tr -cd '\r' | wc -c)" -ne 0 ]; then echo "CRLF in checksum file" >&2; exit 1; fi
+          if command -v sha256sum >/dev/null; then sha256sum -c rotorflight-updater-*.sha256; else shasum -a 256 -c rotorflight-updater-*.sha256; fi
       - uses: actions/upload-artifact@v7
         with:
           name: updater-${{ matrix.target }}

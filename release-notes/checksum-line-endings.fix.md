@@ -1,0 +1,1 @@
+- The checksum file of each desktop build uses LF line endings on every system, so `sha256sum -c` verifies the Windows build on Linux and macOS too.
