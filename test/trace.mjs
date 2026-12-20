@@ -8,8 +8,14 @@ afterEach(() => { lines.length = 0; setTraceSink(null); setVerbose(false); setSl
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("a step that does not return is named while it is still running", async () => {
-  setTraceSink((line) => lines.push(line)); setSlowThresholds(20, 30);
-  await traced("read RADIO/radio.yml", () => sleep(90));
+  // The step ends only once it has been named twice, so a slow event loop cannot make this flaky.
+  let release;
+  const work = new Promise((resolve) => { release = resolve; });
+  const fallback = setTimeout(() => release(), 5_000);
+  setTraceSink((line) => { lines.push(line); if (lines.filter((l) => l.startsWith("Still waiting: read RADIO/radio.yml")).length >= 2) release(); });
+  setSlowThresholds(20, 30);
+  await traced("read RADIO/radio.yml", () => work);
+  clearTimeout(fallback);
   const waiting = lines.filter((line) => line.startsWith("Still waiting: read RADIO/radio.yml"));
   assert.ok(waiting.length >= 2, lines.join("\n"));
 });

@@ -101,7 +101,7 @@ export class BrowserCardStore implements CardStore {
       });
     } catch (error) {
       // getFileHandle({ create }) made an empty file; a failed first write must not leave it behind.
-      if (!existing) await dir.removeEntry(handle.name).catch(() => {});
+      if (!existing) await traced("remove " + path + " after a failed write", () => dir.removeEntry(handle.name)).catch(() => {});
       throw error;
     }
   }
