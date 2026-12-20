@@ -149,6 +149,28 @@ export class BrowserCardStore implements CardStore {
     }
   }
 
+  async removeTree(path: string, removed: () => void): Promise<void> {
+    if (key(path) !== "rfupdate/staging" && key(path) !== "rfupdate/native-writes") throw new Error("Refusing recursive removal outside updater staging.");
+    const outer = await this.directory(parent(path));
+    const handle = outer && await lookup(outer, basename(path), path, "directory");
+    if (!outer || !handle) return;
+    if (handle.kind !== "directory") throw new Error("Expected a directory: " + path);
+    // Each folder is emptied entry by entry through the handle already held, then removed on its
+    // own (see remove() for why not { recursive: true }); no path is looked up from the root again.
+    const empty = async (dir: FileSystemDirectoryHandle, where: string): Promise<void> => {
+      const entries: FileSystemHandle[] = [];
+      for await (const entry of dir.values()) entries.push(entry);
+      for (const entry of entries) {
+        const inner = where + "/" + entry.name;
+        if (entry.kind === "directory") await empty(entry as FileSystemDirectoryHandle, inner);
+        await traced("remove " + inner, () => dir.removeEntry(entry.name));
+        if (entry.kind === "file") removed();
+      }
+    };
+    await empty(handle as FileSystemDirectoryHandle, path);
+    await traced("remove " + path, () => outer.removeEntry(handle.name));
+  }
+
   async remove(path: string, recursive = false): Promise<void> {
     validPath(path);
     const dir = await this.directory(parent(path));

@@ -163,7 +163,9 @@ function updateAvailability() {
     catalogue?.releases.some((release) => release.sha256 === pending.release.sha256 && release.packageId === pending.release.packageId);
   button("resume").disabled = busy || !pending || (pending.phase === "staging" && !remoteAvailable);
   button("cancel").disabled = busy || !pending;
-  button("page-reload").disabled = busy;
+  // Guarded: a page served from an older cached index.html has no such button.
+  const reload = document.getElementById("page-reload") as HTMLButtonElement | null;
+  if (reload) reload.disabled = busy;
   input("repair-file").disabled = busy || !pending;
   const localCompatible = compatible(select("local-package").value as PackageId);
   button("install-local").disabled = busy || !localCompatible;
@@ -552,11 +554,12 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
   // A newer build taking over an open page is announced, as the desktop app announces a newer updater.
   const pageUpdate = new PageUpdate(!!navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!pageUpdate.controllerChanged()) return;
-    el("page-update").hidden = false;
+    const notice = document.getElementById("page-update");
+    if (!notice || !pageUpdate.controllerChanged()) return;
+    notice.hidden = false;
     logActivity(t("update.newBuild"));
   });
-  button("page-reload").addEventListener("click", () => { if (pageUpdate.mayReload(busy)) location.reload(); });
+  document.getElementById("page-reload")?.addEventListener("click", () => { if (pageUpdate.mayReload(busy)) location.reload(); });
   navigator.serviceWorker.register("./service-worker.js")
     // A tab left open looks for a new build each time the page starts, not only on navigation.
     .then((registration) => registration.update().catch(() => { /* offline: the cached build stays */ }))

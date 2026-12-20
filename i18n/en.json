@@ -221,5 +221,6 @@
  "status.phaseTook": "{phase} took {seconds} s",
  "status.unchanged": "{count} of {total} files are already on the card unchanged and are not written again",
  "update.newBuild": "A newer version of the updater is available.",
- "update.reload": "Reload"
+ "update.reload": "Reload",
+ "development.languagesUnavailable": "The languages of this commit could not be looked up. Refresh to try again."
 }

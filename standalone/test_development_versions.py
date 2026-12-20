@@ -1,5 +1,6 @@
 """Master and the official branches in each package's Version list (desktop app): offered only
 with test versions, discovered in the background, built and installed through the installer."""
+import gc
 from pathlib import Path
 import tempfile
 import time
@@ -48,11 +49,17 @@ class DevelopmentVersions(unittest.TestCase):
         self.app.store = CardStore(self.card.name)
         self.app.info = recognise(self.app.store)
         self.app.render()
-        self.settle()
+        # Let the start-up steps (catalogue refresh at 200 ms, card search) run before the test.
+        started = time.monotonic()
+        self.settle(lambda: time.monotonic() - started > 0.6)
 
     def tearDown(self):
         if hasattr(self, "root"):
             self.root.destroy()
+            # Free the window's Tk objects here, on the main thread: left to the garbage collector,
+            # they may be freed later inside a background thread, which Tcl does not survive.
+            del self.app, self.root
+            gc.collect()
             for item in reversed(self.patches):
                 item.stop()
             i18n.load("en")
@@ -110,6 +117,34 @@ class DevelopmentVersions(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 0.5)
             self.assertFalse(self.app.busy, "the app stays usable while branches are looked up")
             self.settle(lambda: "lua-scripts" in self.app.development)
+
+    def choose_master(self):
+        self.tick_test_versions()
+        self.settle(lambda: "lua-scripts" in self.app.development)
+        row = self.row("edgetx-suite")
+        row.versions.set("master (1234567, 2026-12-01)")
+        row.change_version()
+        return row
+
+    def test_a_failed_language_lookup_is_not_repeated(self):
+        with patch("app.discover_version_entries", return_value=ENTRIES), \
+                patch("app.discover_languages", side_effect=OSError("rate limit exceeded")) as languages:
+            row = self.choose_master()
+            started = time.monotonic()
+            self.settle(lambda: time.monotonic() - started > 1.0)
+            self.assertEqual(languages.call_count, 1)
+            self.assertEqual(self.log().count("rate limit exceeded"), 1)
+            self.assertIsNone(row.selected_development())
+            self.assertIn("could not be looked up", row.metadata.get())
+
+    def test_language_switch_keeps_a_development_choice(self):
+        with patch("app.discover_version_entries", return_value=ENTRIES), \
+                patch("app.discover_languages", return_value=["en", "de"]):
+            self.choose_master()
+            self.app.language.set("Deutsch")
+            self.app.change_language()
+            self.settle(lambda: self.row("edgetx-suite").selected_development() is not None)
+            self.assertEqual(self.row("edgetx-suite").versions.get(), "master (1234567, 2026-12-01)")
 
     def test_choosing_master_builds_and_installs_without_a_zip(self):
         source = source_archive("lua-scripts", LUA)

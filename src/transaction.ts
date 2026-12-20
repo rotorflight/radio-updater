@@ -269,6 +269,18 @@ async function prune(store: CardStore, policy: PackagePolicy, stale: readonly st
   for (const tree of policy.replaceTrees) await pruneEmpty(store, tree, policy);
 }
 
+async function moveWorks(store: CardStore): Promise<boolean> {
+  const from = SCRATCH + "/move-check/from/check.bin", to = SCRATCH + "/move-check/to/check.bin";
+  try {
+    await store.write(from, new Uint8Array(1));
+    await store.move!(from, to);
+    return await store.kind(to) === "file" && !await store.kind(from);
+  } catch (error) {
+    note("Files are copied instead of moved: " + String(error));
+    return false;
+  }
+}
+
 async function copyFile(store: CardStore, file: FileRecord) {
   if (!await matchesFile(store, file.path, file)) {
     const bytes = await requireFile(store, stagePath(file.path), file);
@@ -316,14 +328,16 @@ async function cleanup(store: CardStore, listener: ProgressListener): Promise<vo
   // files are listed once and removed with progress: on a radio's slow USB storage this step alone
   // took minutes while the status still showed the last verified file.
   const trees = [STAGING, SCRATCH];
-  const files = (await Promise.all(trees.map((tree) => listFiles(store, tree)))).flat();
-  const done = progressCounter("Removing temporary files", files.length, listener);
-  for (const path of files) {
-    if (!trees.some((tree) => within(path, tree) && key(path) !== key(tree))) throw new Error("Refusing recursive removal outside updater staging.");
-    await store.remove(path);
-    done();
+  const counts = await Promise.all(trees.map(async (tree) => (await listFiles(store, tree)).length));
+  const done = progressCounter("Removing temporary files", counts[0] + counts[1], listener);
+  for (const tree of trees) {
+    // In one walk with the folders held where the store can, else file by file.
+    if (store.removeTree) await store.removeTree(tree, () => done());
+    else {
+      for (const path of await listFiles(store, tree)) { await store.remove(path); done(); }
+      await store.remove(tree, true); // only empty folders are left
+    }
   }
-  for (const tree of trees) await store.remove(tree, true); // only empty folders are left
   await store.remove(RESERVE); // written by older versions of the page
   const remaining = await store.list(WORKSPACE);
   if (remaining.some((entry) => key(entry.name) !== "transaction.json" && key(entry.name) !== "transaction.json.crswap")) {
@@ -354,9 +368,11 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   const stale = await planPrune(store, policy, tx);
   await checkDestinations(store, policy, tx, stale);
   if (tx.phase === "ready") {
-    // Moving takes no new space, staging already proved it; only what is copied is probed.
-    const copied = tx.files.filter((file) => where.get(file.path) === "staged" && (!moving.on || isEntry(policy, file.path)));
-    if (!moving.on) await capacityProbe(store, copied, listener);
+    // Moving takes no new space, staging already proved it. Whether this card lets the browser move
+    // is tried on a 1-byte file inside the updater's own folder; if not, everything is copied and
+    // the space for that is probed first, as before.
+    if (moving.on) moving.on = await moveWorks(store);
+    if (!moving.on) await capacityProbe(store, tx.files.filter((file) => where.get(file.path) === "staged"), listener);
     // Persist the destructive boundary before removing a single installed entry.
     await saveState(store, tx, "applying");
   }

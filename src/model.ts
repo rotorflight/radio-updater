@@ -76,6 +76,8 @@ export interface CardStore {
   move?(from: string, to: string): Promise<void>;
   /** Whether move() can work here at all; asked once before files are moved. */
   canMove?(): boolean;
+  /** Remove one of the updater's own folders (RFUPDATE/staging, RFUPDATE/native-writes) in one walk, calling removed() per file. */
+  removeTree?(path: string, removed: () => void): Promise<void>;
 }
 
 export interface FileRecord {

@@ -173,7 +173,9 @@ class PackageRow:
         release = self.selected()
         if self.selected_branch() is not None:
             languages = self.development_languages(self.selected_branch())
-            self.metadata.set(t("packages.developmentBuild") if languages is not None else t("development.loadingLanguages"))
+            failed = self.app.language_lists.get((self.policy["id"], self.selected_branch().commit)) == "failed"
+            self.metadata.set(t("packages.developmentBuild") if languages is not None else
+                              t("development.languagesUnavailable") if failed else t("development.loadingLanguages"))
         elif release:
             self.previous_file = release["file"]
             size = f"{release['size'] / (1024 * 1024):.1f} MiB"
@@ -212,7 +214,8 @@ class App:
         self.info = None
         self.pending = None
         self.busy = False
-        self.events = queue.Queue()
+        # Kept when the window is rebuilt in another language: background lookups still report here.
+        self.events = getattr(self, "events", None) or queue.Queue()
         self.last_phase = ""
         self.development_dialog = None
         # Development builds in the Version lists; kept when the window is rebuilt in another language.
@@ -392,29 +395,34 @@ class App:
         if self.development_requested and not again:
             return
         self.development_requested = True
-        packages = list(self.catalog.policies)
+        packages, events = list(self.catalog.policies), self.events
 
+        # The thread holds the queue, not the window: Tk objects must never be freed off the UI thread.
         def run():
             for package in packages:
                 try:
-                    self.events.put(("development", (package, discover_version_entries(package), None)))
+                    events.put(("development", (package, discover_version_entries(package), None)))
                 except Exception as error:
-                    self.events.put(("development", (package, [], str(error))))
+                    events.put(("development", (package, [], str(error))))
         threading.Thread(target=run, daemon=True).start()
 
     def development_languages(self, package, branch):
-        """The languages a development commit offers; looked up in the background the first time."""
+        """The languages a development commit offers; looked up in the background the first time.
+        A failed lookup is not repeated until the catalogue is refreshed."""
         key = (package, branch.commit)
+        if self.language_lists.get(key) == "failed":
+            return None
         if key not in self.language_lists:
             self.language_lists[key] = None
+            events = self.events
 
             def run():
                 try:
                     languages = discover_languages(package, branch)
                 except Exception as error:
-                    self.events.put(("log", t("development.languagesFailed", branch=branch.name, error=error)))
+                    events.put(("log", t("development.languagesFailed", branch=branch.name, error=error)))
                     languages = None
-                self.events.put(("development-languages", (key, languages)))
+                events.put(("development-languages", (key, languages)))
             threading.Thread(target=run, daemon=True).start()
         return self.language_lists[key]
 
@@ -440,7 +448,8 @@ class App:
         if self.development_dialog and not self.development_dialog.closed:
             self.development_dialog.close()
         kept = (self.store, self.info, self.pending, self.include_test.get(), self.log.get("1.0", "end-1c"))
-        rows = {row.policy["id"]: (row.selected()["file"] if row.selected() else row.previous_file, row.checked.get(), row.touched)
+        rows = {row.policy["id"]: (row.selected()["file"] if row.selected() else row.previous_file, row.checked.get(), row.touched,
+                                   row.selected_branch() or row.previous_development)
                 for row in self.rows}
         local = self.local_package.get()
         progress = (self.progress["value"], self.progress["maximum"])
@@ -452,7 +461,7 @@ class App:
         self.include_test.set(kept[3])
         for row in self.rows:
             if row.policy["id"] in rows:
-                row.previous_file, checked, row.touched = rows[row.policy["id"]]
+                row.previous_file, checked, row.touched, row.previous_development = rows[row.policy["id"]]
                 row.versions.set("")  # the next render takes the kept choice, not the fresh default
                 if row.touched:
                     row.checked.set(checked)
@@ -543,10 +552,7 @@ class App:
                     continue
                 if event == "development-languages":
                     key, languages = value
-                    if languages is None:
-                        del self.language_lists[key]  # looked up again the next time it is chosen
-                    else:
-                        self.language_lists[key] = languages
+                    self.language_lists[key] = "failed" if languages is None else languages
                     for row in self.rows:
                         branch = row.selected_branch()
                         if row.policy["id"] == key[0] and branch is not None and branch.commit == key[1]:
@@ -594,6 +600,7 @@ class App:
                 return self.catalog.releases, str(error)
         if self.include_test.get():
             self.discover_development(again=True)
+        self.language_lists = {key: value for key, value in self.language_lists.items() if value != "failed"}
         def loaded(result):
             releases, error = result
             self.source.set(self.source_text(len(releases)))

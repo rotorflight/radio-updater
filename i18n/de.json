@@ -221,5 +221,6 @@
  "status.phaseTook": "{phase} dauerte {seconds} s",
  "status.unchanged": "{count} von {total} Dateien sind schon unverändert auf der Karte und werden nicht neu geschrieben",
  "update.newBuild": "Eine neuere Version des Updaters ist verfügbar.",
- "update.reload": "Neu laden"
+ "update.reload": "Neu laden",
+ "development.languagesUnavailable": "Die Sprachen dieses Commits konnten nicht ermittelt werden. Zum erneuten Versuch aktualisieren."
 }

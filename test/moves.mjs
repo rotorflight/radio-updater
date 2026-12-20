@@ -20,14 +20,16 @@ async function assertInstalled(card) {
   assert.equal(await pendingTransaction(card), null);
   assert.equal(await card.kind("RFUPDATE"), null);
 }
-const contentWrites = (card) => card.operations.filter(([op, path]) => op === "write" && !path.startsWith("RFUPDATE/transaction.json"));
+// Package content written to the card: not the journal, nor the 1-byte check whether moving works.
+const contentWrites = (card) => card.operations.filter(([op, path]) => op === "write" && !path.startsWith("RFUPDATE/transaction.json") &&
+  !path.startsWith("RFUPDATE/native-writes/move-check/"));
 
 test("code is renamed from staging, entry files are copied, staging goes with progress", async () => {
   const card = await edgetxCard(MovingCard);
   const events = [];
   await installPackage(card, release, zip, (event) => events.push(event));
   await assertInstalled(card);
-  const moved = card.operations.filter(([op]) => op === "move").map(([, path]) => path);
+  const moved = card.operations.filter(([op, path]) => op === "move" && !path.includes("move-check")).map(([, path]) => path);
   assert.deepEqual(moved.sort(), [...code].sort());
   assert.deepEqual(contentWrites(card).filter(([, path]) => !path.startsWith(STAGING)).map(([, path]) => path).sort(), [...ENTRIES].sort());
   assert(!card.operations.some(([op, path]) => op === "write" && path === "RFUPDATE/reserve.bin"), "no probe file when moving");
@@ -35,13 +37,15 @@ test("code is renamed from staging, entry files are copied, staging goes with pr
   assert(phases.indexOf("Verifying installation") < phases.indexOf("Removing temporary files"), "every file is still verified in place");
   const removal = events.filter((event) => event.phase === "Removing temporary files");
   assert.equal(removal.at(-1).done, removal.at(-1).total);
-  assert.equal(removal.at(-1).total, ENTRIES.length, "after the moves only the staged entry copies are left to remove");
+  assert.equal(removal.at(-1).total, ENTRIES.length + 1, "after the moves only the staged entry copies (and the move check) are left to remove");
 });
 
 async function interruptAfter(card, moves) {
   // The card goes away during a move: that move and everything after it fails.
   let count = 0, removed = false;
-  card.fault = (op) => { if (removed || (op === "move" && ++count > moves)) { removed = true; throw new Error("Card removed during move"); } };
+  card.fault = (op, path) => {
+    if (removed || (op === "move" && !path.includes("move-check") && ++count > moves)) { removed = true; throw new Error("Card removed during move"); }
+  };
   await assert.rejects(installPackage(card, release, zip), /Card removed during move/);
   card.fault = null;
   assert.equal((await pendingTransaction(card)).phase, "applying");
@@ -87,10 +91,23 @@ test("an interrupted entry copy resumes from the staged entry", async () => {
   await assertInstalled(card);
 });
 
-test("a failing move falls back to copying, once", async () => {
+test("a card where moving fails is found out before applying: copied, with the space probed first", async () => {
   const card = await edgetxCard(MovingCard);
   let attempts = 0;
   card.move = async () => { attempts++; throw new Error("NotSupportedError"); };
+  await installPackage(card, release, zip);
+  await assertInstalled(card);
+  assert.equal(attempts, 1, "tried once, on the check file");
+  const probe = card.operations.findIndex(([op, path]) => op === "write" && path === "RFUPDATE/reserve.bin");
+  const firstRemoval = card.operations.findIndex(([op, path]) => op === "remove" && !path.startsWith("RFUPDATE/"));
+  assert(probe >= 0 && probe < firstRemoval, "the probe is written before anything installed is removed");
+});
+
+test("a move that fails while applying falls back to copying, once", async () => {
+  const card = await edgetxCard(MovingCard);
+  const move = card.move.bind(card);
+  let attempts = 0;
+  card.move = async (from, to) => { if (!from.includes("move-check")) { attempts++; throw new Error("NotSupportedError"); } return move(from, to); };
   await installPackage(card, release, zip);
   await assertInstalled(card);
   assert(attempts <= 4, "not retried for every file (at most once per parallel worker): " + attempts);
