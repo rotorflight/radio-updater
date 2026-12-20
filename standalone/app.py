@@ -584,6 +584,11 @@ def main():
 
 
 if __name__ == "__main__":
+    # Before Tk and the instance lock. A windowed Windows build has no console of its
+    # own; it prints when its output is piped or redirected, as the CI does.
+    if sys.argv[1:] == ["--version"]:
+        print(version_label())
+        raise SystemExit(0)
     if len(sys.argv) == 3 and sys.argv[1] in ("--self-test", "--self-test-development"):
         from self_test import smoke, smoke_development
         result = Path(sys.argv[2])

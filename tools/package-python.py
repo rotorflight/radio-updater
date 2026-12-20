@@ -30,12 +30,14 @@ def main():
         raise SystemExit(f"dist/version.json is {built}, the source is {current}; run npm run build again.")
     label = built["label"]
     platform_name = {"Windows": "win32", "Darwin": "darwin", "Linux": "linux"}[platform.system()]
+    # Archive names as the EdgeTX suite updater's: windows, macos, linux.
+    system_name = {"win32": "windows", "darwin": "macos", "linux": "linux"}[platform_name]
     machine = platform.machine().lower()
     arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64",
             "x86": "x86", "i386": "x86", "i686": "x86"}.get(machine, machine)
     (root / "artifacts").mkdir(exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="python-desktop-", dir=root / "artifacts"))
-    base = f"rotorflight-updater-{label}-{platform_name}-{arch}"
+    base = f"rotorflight-updater-{label}-{system_name}-{arch}"
     name = "rotorflight-updater"
     args = [sys.executable, "-m", "PyInstaller", "--onefile", "--noupx", "--clean",
             "--name", name, "--distpath", str(output), "--workpath", str(output / "build"),
@@ -72,6 +74,11 @@ def main():
         if bundle.testzip() is not None:
             raise RuntimeError("Distribution archive failed CRC verification.")
     if options.self_test:
+        # The packaged app reports the version it was built as.
+        reported = subprocess.run([str(executable), "--version"], capture_output=True, text=True, timeout=120).stdout.strip()
+        if reported != label:
+            raise SystemExit(f"The packaged app reports {reported!r}, the build is {label!r}.")
+        print(f"VERSION: {reported}")
         # Start the app the way a pilot gets it: from the unpacked archive, with the
         # system's own unzip tool, so lost links or permissions show up here.
         unpacked = output / "unpacked"
