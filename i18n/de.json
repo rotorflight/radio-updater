@@ -189,6 +189,8 @@
  "caps.android": "Unter Android geht der Zugriff auf die Karte über den Speicherzugriff des Systems, der viel langsamer schreibt als ein Computer: Eine Installation kann mehrere Minuten dauern. Verbinde den Sender im Speichermodus (per USB-OTG, mit einem Sender noch nicht ausprobiert) und wähle dann sein Laufwerk.",
  "ethos.chooseNow": "Dein Sender schaltet in den Speichermodus. Sobald sein Laufwerk erscheint (zum Beispiel RADIO), mach Schritt 2 und wähle dieses Laufwerk.",
  "card.step1": "1. Ethos in den Speichermodus schalten (nur Ethos)",
+ "card.step2found": "2. Senderkarte aus den gefundenen Karten wählen",
+ "card.otherFolder": "Anderen Ordner wählen…",
  "card.step2": "2. Senderkarte wählen",
  "ethos.inDebug": "Ein Ethos-Sender ist im Debug-Modus verbunden: zuerst Schritt 1.",
  "ethos.leftDebug": "Der Ethos-Sender ist nicht mehr im Debug-Modus (umgeschaltet oder abgesteckt): Sobald sein Laufwerk erscheint, Schritt 2 und dieses Laufwerk wählen.",

@@ -1,6 +1,7 @@
 """Regression and packaged executable checks for the native installer."""
 import io
 import json
+import shutil
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +11,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import core
 from core import CardStore, Catalogue, Installer, local_release, prepare, recognise
 
 CATALOGUE = Path(__file__).resolve().parents[1] / "dist" / "catalog.json"
@@ -154,13 +156,14 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(self.store.read("SCRIPTS/TOOLS/rfsuite.lua"), SUITE["SCRIPTS/TOOLS/rfsuite.lua"].encode())
 
     def test_capacity_failure_cancel_preserves_original(self):
-        self.store.fault = lambda path: path == "RFUPDATE/reserve.bin"
+        # The free space the system reports is what the check reads; a full card is simulated there.
         data = archive(SUITE)
-        with self.assertRaises(OSError):
-            self.installer.install(local_release("edgetx-suite", "local.zip", data), data)
+        full = shutil.disk_usage(self.root)._replace(free=0)
+        with patch.object(core.shutil, "disk_usage", return_value=full):
+            with self.assertRaisesRegex(ValueError, "Not enough free space"):
+                self.installer.install(local_release("edgetx-suite", "local.zip", data), data)
         self.assertEqual(self.installer.pending()["phase"], "ready")
         self.assertEqual(self.store.read("SCRIPTS/TOOLS/rfsuite.lua"), b"old entry")
-        self.store.fault = None
         self.installer.cancel()
         self.assertIsNone(self.store.kind("RFUPDATE"))
 

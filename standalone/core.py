@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
 from urllib.parse import unquote, urlsplit, urljoin
@@ -614,6 +615,30 @@ class CardStore:
             self.remove(child)
 
 
+def cluster_size(root):
+    """The card's allocation unit in bytes; 32 KiB, the largest common FAT32 cluster, when the
+    system does not say."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            sectors, sector_bytes, free_clusters, clusters = (ctypes.c_ulong() for _ in range(4))
+            drive = os.path.splitdrive(str(root))[0] + "\\"
+            if ctypes.windll.kernel32.GetDiskFreeSpaceW(drive, ctypes.byref(sectors), ctypes.byref(sector_bytes),
+                                                        ctypes.byref(free_clusters), ctypes.byref(clusters)):
+                return sectors.value * sector_bytes.value or 32768
+        else:
+            info = os.statvfs(root)
+            return info.f_frsize or info.f_bsize or 32768
+    except (OSError, AttributeError, ValueError):
+        pass
+    return 32768
+
+
+def space_needed(sizes, cluster):
+    """Bytes a set of files takes on the card, each rounded up to whole clusters."""
+    return sum(-(-size // cluster) * cluster for size in sizes)
+
+
 def read_text(store, path):
     data = store.read(path)
     return None if data is None else data.decode("utf-8", errors="replace")
@@ -863,10 +888,14 @@ class Installer:
         if tx["phase"] == "ready":
             total = sum(record["size"] for record in tx["files"])
             self.progress("Checking allocation", 0, total, "")
-            self.store.write(RESERVE, bytes(total))
-            if len(self.store.read(RESERVE)) != total:
-                raise ValueError("Allocation check failed.")
-            self.store.remove(RESERVE)
+            # The system says how much is free; writing and reading back a file of the package's
+            # size told the same and took long on a radio's slow USB storage.
+            free = shutil.disk_usage(self.store.root).free
+            needed = space_needed([record["size"] for record in tx["files"]], cluster_size(self.store.root))
+            if free < needed:
+                missing = -(-(needed - free) // (1024 * 1024))
+                raise ValueError(f"Not enough free space on the card: {missing} MB more are needed.")
+            self.progress("Checking allocation", total, total, "")
             self.save(tx, "applying")
         for path in entries:
             self.store.remove(path)

@@ -68,6 +68,8 @@ export interface CardStore {
   kind(path: string): Promise<Entry["kind"] | null>;
   list(path: string): Promise<Entry[]>;
   read(path: string): Promise<Uint8Array | null>;
+  /** The size of a file without reading it; a store without it is read instead. */
+  size?(path: string): Promise<number | null>;
   write(path: string, bytes: Uint8Array): Promise<void>;
   remove(path: string, recursive?: boolean): Promise<void>;
 }

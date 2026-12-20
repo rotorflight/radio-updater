@@ -242,7 +242,10 @@ class App:
         # radio cards are offered, and one is chosen by itself only when it is the only one.
         found = ttk.Frame(card, style="Panel.TFrame")
         found.pack(fill="x", pady=(12, 0))
-        ttk.Label(found, text=t("card.found"), style="Panel.TLabel", wraplength=300).pack(anchor="w")
+        # In the desktop app the list is the second step; the button below is only the way to a
+        # folder the search did not find. On the web page the button is the step itself.
+        ttk.Label(found, text=t("card.step2found") if ethos_usb.available() else t("card.found"),
+                  style="Panel.TLabel", wraplength=300).pack(anchor="w")
         found_row = ttk.Frame(found, style="Panel.TFrame")
         found_row.pack(fill="x", pady=(3, 0))
         self.found = ttk.Combobox(found_row, state="readonly")
@@ -254,8 +257,7 @@ class App:
         self.found_cards = []
         self.usb_hint = tk.StringVar()
         ttk.Label(found, textvariable=self.usb_hint, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
-        self.choose = ttk.Button(card, text=t("card.step2") if ethos_usb.available() else t("card.choose"),
-                                 command=self.choose_card, style="Primary.TButton")
+        self.choose = ttk.Button(card, text=t("card.otherFolder"), command=self.choose_card)
         self.choose.pack(fill="x", pady=(10, 0))
         self.recovery = ttk.Frame(card, style="Panel.TFrame")
         ttk.Label(self.recovery, text=t("recovery.title"), style="Strong.TLabel").pack(anchor="w", pady=(12, 2))

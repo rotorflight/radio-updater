@@ -130,7 +130,10 @@ async function capacityProbe(store: CardStore, tx: Transaction, listener: Progre
   listener({ phase: "Checking allocation", done: 0, total: size });
   // This real write is an early failure probe, not a physical free-space guarantee.
   await store.write(RESERVE, new Uint8Array(size));
-  if ((await store.read(RESERVE))?.length !== size) throw new Error("Allocation check failed.");
+  // The size is enough to show the space was allocated; reading the whole file back doubled the
+  // time on a radio's slow USB storage.
+  const written = store.size ? await store.size(RESERVE) : (await store.read(RESERVE))?.length;
+  if (written !== size) throw new Error("Allocation check failed.");
   await store.remove(RESERVE);
   listener({ phase: "Checking allocation", done: size, total: size });
 }

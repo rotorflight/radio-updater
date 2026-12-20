@@ -98,6 +98,12 @@ export class BrowserCardStore implements CardStore {
     }
   }
 
+  async size(path: string): Promise<number | null> {
+    const handle = await this.handle(path);
+    if (!handle || handle.kind !== "file") return null;
+    return traced("size of " + path, async () => (await (handle as FileSystemFileHandle).getFile()).size);
+  }
+
   async write(path: string, bytes: Uint8Array): Promise<void> {
     validPath(path);
     const dir = (await this.directory(parent(path), true))!;

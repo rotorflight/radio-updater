@@ -189,6 +189,8 @@
  "caps.android": "On Android the card is reached through the system's storage access, which writes much more slowly than a computer: an install can take several minutes. Connect the radio in storage mode (over USB-OTG, which has not been tried with a radio yet), then choose its drive.",
  "ethos.chooseNow": "Your radio is switching to storage mode. When its drive appears (for example RADIO), do step 2 and select that drive.",
  "card.step1": "1. Switch Ethos to storage mode (Ethos only)",
+ "card.step2found": "2. Choose the radio card from the cards found",
+ "card.otherFolder": "Choose another folder…",
  "card.step2": "2. Choose radio card",
  "ethos.inDebug": "An Ethos radio is connected in its debug mode: do step 1 first.",
  "ethos.leftDebug": "The Ethos radio is no longer in its debug mode (switched, or unplugged): when its drive appears, do step 2 and select that drive.",

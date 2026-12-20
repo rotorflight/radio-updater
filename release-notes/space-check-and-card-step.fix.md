@@ -1,0 +1,2 @@
+- The space check before an install is fast: the desktop app asks the system for the free space (rounded to the card's cluster size) and says how many MB are missing, instead of writing and reading back a file of the package's size; the web page still writes that file, which is the only way it has, but no longer reads it back.
+- In the desktop app the list of cards found is step 2; the button below it is now "Choose another folder…", the way to a folder the search did not find.
