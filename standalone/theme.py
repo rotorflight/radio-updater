@@ -107,7 +107,7 @@ def scrollable(parent):
         canvas.configure(scrollregion=canvas.bbox("all"))
         needed = inner.winfo_reqheight() > canvas.winfo_height()
         if needed and not bar.winfo_ismapped():
-            bar.pack(side="right", fill="y")
+            bar.pack(side="right", fill="y", before=canvas)
         elif not needed and bar.winfo_ismapped():
             bar.pack_forget()
             canvas.yview_moveto(0)

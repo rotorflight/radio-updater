@@ -147,5 +147,12 @@
  "development.details": "{package} | {branch} | {language}\nCommit: {commit}\n\nThis is a development package built locally from GitHub source.",
  "development.installOn": "Install on {card}? Keep the card connected until the update finishes.",
  "development.export": "Build and export a ZIP?",
- "update.available": "A newer updater is available: {version}. Click to open its release page."
+ "update.available": "A newer updater is available: {version}. Click to open its release page.",
+ "card.found": "Cards found on this computer",
+ "card.scanning": "Looking for radio cards...",
+ "card.noneFound": "No radio card found",
+ "ethos.notConnected": "No Ethos radio was found on USB. Connect the radio by USB in its debug mode and try again.",
+ "ethos.waiting": "Switching the Ethos radio to storage mode; waiting up to 60 s for its card...",
+ "ethos.appeared": "The Ethos card appeared at {path}.",
+ "ethos.noDrive": "The Ethos card did not appear. Choose it by hand once the radio shows its storage mode."
 }

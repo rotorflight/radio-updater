@@ -14,6 +14,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, empty_hint, fetch, preferred_release,
                   preselected, recognise, visible_releases, version_label as release_label)
 import theme
+import detect
+import ethos_usb
 import update_check
 import i18n
 from i18n import t
@@ -170,7 +172,7 @@ class App:
         self.last_phase = ""
         self.development_dialog = None
         root.title(t("app.title") + " " + version_label())
-        root.geometry("1060x860")
+        root.geometry("1100x880")
         root.minsize(900, 700)
         root.protocol("WM_DELETE_WINDOW", self.close)
         family = theme.apply(root)
@@ -216,8 +218,8 @@ class App:
         layout = ttk.Frame(page)
         layout.pack(fill="x")
         self.page_layout = layout
-        layout.columnconfigure(0, weight=3, uniform="columns")
-        layout.columnconfigure(1, weight=7, uniform="columns")
+        layout.columnconfigure(0, weight=4, uniform="columns")
+        layout.columnconfigure(1, weight=8, uniform="columns")
         # Radio card panel.
         card_outer, card = theme.panel(layout)
         card_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
@@ -232,8 +234,25 @@ class App:
         ttk.Label(state, textvariable=self.card_name, style="Strong.TLabel", wraplength=230).pack(side="left")
         self.card_label = tk.StringVar(value=t("card.hint.none"))
         ttk.Label(card, textvariable=self.card_label, style="Muted.TLabel", wraplength=250).pack(anchor="w", fill="x")
+        # Cards found on this computer, as the EdgeTX suite updater lists them; only recognised
+        # radio cards are offered, and one is chosen by itself only when it is the only one.
+        found = ttk.Frame(card, style="Panel.TFrame")
+        found.pack(fill="x", pady=(12, 0))
+        ttk.Label(found, text=t("card.found"), style="Panel.TLabel", wraplength=300).pack(anchor="w")
+        found_row = ttk.Frame(found, style="Panel.TFrame")
+        found_row.pack(fill="x", pady=(3, 0))
+        self.found = ttk.Combobox(found_row, state="readonly")
+        self.found.pack(side="left", fill="x", expand=True)
+        self.found.bind("<<ComboboxSelected>>", lambda _event: self.choose_found())
+        self.scan_button = ttk.Button(found_row, text="\u27f3", width=3, command=self.scan)
+        self.scan_button.pack(side="left", padx=(6, 0))
+        self.found_paths = {}
         self.choose = ttk.Button(card, text=t("card.choose"), command=self.choose_card, style="Primary.TButton")
-        self.choose.pack(fill="x", pady=(12, 0))
+        self.choose.pack(fill="x", pady=(10, 0))
+        # The desktop app's own way to switch an Ethos radio into USB storage mode.
+        self.switch_ethos = ttk.Button(card, text=t("card.switchEthos"), command=self.switch_ethos_storage)
+        if ethos_usb.available():
+            self.switch_ethos.pack(fill="x", pady=(6, 0))
         self.recovery = ttk.Frame(card, style="Panel.TFrame")
         ttk.Label(self.recovery, text=t("recovery.title"), style="Strong.TLabel").pack(anchor="w", pady=(12, 2))
         self.recovery_detail = tk.StringVar()
@@ -303,6 +322,7 @@ class App:
             root.after(100, self.poll)
             root.after(200, self.refresh)
             root.after(400, self.check_for_update)
+            root.after(300, lambda: self.scan(choose_single=True))
         elif getattr(self, "newer", None):
             self.show_update(self.newer)
 
@@ -403,6 +423,9 @@ class App:
         try:
             while True:
                 event, value = self.events.get_nowait()
+                if event == "cards":
+                    self.show_found(*value)
+                    continue
                 if event == "update":
                     self.show_update(value)
                     continue
@@ -455,8 +478,56 @@ class App:
             self.render()
         self.worker(refresh_catalogue, loaded)
 
+    def scan(self, choose_single=False):
+        """Look for radio cards off the UI thread."""
+        if self.busy:
+            return
+        self.found.set(t("card.scanning"))
+
+        def run():
+            self.events.put(("cards", (detect.find_cards(), choose_single)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def show_found(self, cards, choose_single):
+        self.found_paths = {f"{path} | {info['system']}" + (f" {info['board']}" if info.get("board") else ""): path
+                            for path, info in cards}
+        self.found["values"] = tuple(self.found_paths)
+        current = next((name for name, path in self.found_paths.items()
+                        if self.store and Path(path).resolve() == self.store.root), "")
+        self.found.set(current or (t("card.noneFound") if not cards else ""))
+        if choose_single and self.store is None and len(cards) == 1:
+            self.select_card(cards[0][0])
+
+    def choose_found(self):
+        path = self.found_paths.get(self.found.get())
+        if path:
+            self.select_card(path)
+
+    def switch_ethos_storage(self):
+        if self.busy:
+            return
+        if ethos_usb.connected() is False:
+            messagebox.showinfo(t("card.switchEthos"), t("ethos.notConnected"))
+            return
+        self.status.set(t("ethos.waiting"))
+        self.log_line(t("ethos.waiting"))
+        self.worker(lambda: ethos_usb.switch_and_wait(detect.find_cards), self.ethos_switched)
+
+    def ethos_switched(self, path):
+        if path:
+            self.log_line(t("ethos.appeared", path=path))
+            self.select_card(path)
+        else:
+            self.status.set(t("ethos.noDrive"))
+            self.log_line(t("ethos.noDrive"))
+        self.scan()
+
     def choose_card(self):
         path = filedialog.askdirectory(title=t("card.chooseTitle"))
+        if path:
+            self.select_card(path)
+
+    def select_card(self, path):
         if path:
             try:
                 candidate = CardStore(path)
@@ -532,6 +603,9 @@ class App:
         def state(button, active):
             button.configure(state="normal" if active else "disabled")
         state(self.choose, enabled)
+        state(self.scan_button, enabled)
+        state(self.switch_ethos, enabled)
+        self.found.configure(state="readonly" if enabled else "disabled")
         state(self.refresh_button, enabled)
         state(self.development_button, enabled)
         state(self.test_toggle, enabled)

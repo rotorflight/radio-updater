@@ -147,5 +147,12 @@
  "development.details": "{package} | {branch} | {language}\nCommit: {commit}\n\nDies ist ein Entwicklungspaket, lokal aus dem GitHub-Quellcode gebaut.",
  "development.installOn": "Auf {card} installieren? Lass die Karte verbunden, bis das Update fertig ist.",
  "development.export": "Bauen und als ZIP exportieren?",
- "update.available": "Ein neuerer Updater ist verfügbar: {version}. Klicke, um seine Release-Seite zu öffnen."
+ "update.available": "Ein neuerer Updater ist verfügbar: {version}. Klicke, um seine Release-Seite zu öffnen.",
+ "card.found": "Auf diesem Computer gefundene Karten",
+ "card.scanning": "Suche nach Senderkarten...",
+ "card.noneFound": "Keine Senderkarte gefunden",
+ "ethos.notConnected": "Am USB wurde kein Ethos-Sender gefunden. Verbinde den Sender per USB im Debug-Modus und versuche es noch einmal.",
+ "ethos.waiting": "Der Ethos-Sender wird in den Speichermodus geschaltet; bis zu 60 s Warten auf seine Karte...",
+ "ethos.appeared": "Die Ethos-Karte ist unter {path} erschienen.",
+ "ethos.noDrive": "Die Ethos-Karte ist nicht erschienen. Wähle sie von Hand, sobald der Sender seinen Speichermodus zeigt."
 }
