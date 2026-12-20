@@ -1,7 +1,7 @@
-// The text of a GitHub release: the version's section of Releases.md. A release candidate
-// cut before the notes are collected uses the fragments under release-notes/ instead.
+// The text of a GitHub release: the version's section of Releases.md. A snapshot (test
+// version) cut before the notes are collected uses the fragments under release-notes/ instead.
 //
-//   node tools/release-notes.mjs --tag release/X.Y.Z[-rc.N] > notes.md
+//   node tools/release-notes.mjs --tag release/X.Y.Z|snapshot/X.Y.Z > notes.md
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,12 +26,12 @@ export function releaseNotes({ version, candidate, releases, fragments }) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const tag = args[args.indexOf("--tag") + 1] ?? "";
-  const match = /^release\/(\d+\.\d+\.\d+)(-rc\.\d+)?$/.exec(tag);
-  if (!match) throw new Error("Usage: node tools/release-notes.mjs --tag release/X.Y.Z[-rc.N]");
+  const match = /^(release|snapshot)\/(\d+\.\d+\.\d+)$/.exec(tag);
+  if (!match) throw new Error("Usage: node tools/release-notes.mjs --tag release/X.Y.Z|snapshot/X.Y.Z");
   const file = path.join(root, "Releases.md");
   const folder = path.join(root, "release-notes");
   const fragments = existsSync(folder)
     ? readdirSync(folder).filter((name) => /\.(feature|fix|build)\.md$/.test(name)).sort().map((name) => readFileSync(path.join(folder, name), "utf8"))
     : [];
-  process.stdout.write(releaseNotes({ version: match[1], candidate: Boolean(match[2]), releases: existsSync(file) ? readFileSync(file, "utf8") : "", fragments }));
+  process.stdout.write(releaseNotes({ version: match[2], candidate: match[1] === "snapshot", releases: existsSync(file) ? readFileSync(file, "utf8") : "", fragments }));
 }

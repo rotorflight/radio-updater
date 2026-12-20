@@ -3,6 +3,7 @@ on:
   push:
     tags:
       - 'release/*'
+      - 'snapshot/*'
 permissions:
   contents: read
 concurrency:
@@ -18,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      # The tag must be release/X.Y.Z or release/X.Y.Z-rc.N with X.Y.Z from package.json.
+      # The tag must be release/X.Y.Z or snapshot/X.Y.Z with X.Y.Z from package.json.
       - run: node tools/version.mjs --check --tag "$GITHUB_REF_NAME"
       - run: node tools/release-notes.mjs --tag "$GITHUB_REF_NAME" > release-notes.md
       - uses: actions/upload-artifact@v7
@@ -58,7 +59,7 @@ jobs:
           [ "${#files[@]}" -eq 8 ] || { echo "Expected 8 desktop files, found ${#files[@]}." >&2; exit 1; }
           label=$(node tools/version.mjs --tag "$GITHUB_REF_NAME")
           prerelease=()
-          case "$GITHUB_REF_NAME" in *-rc.*) prerelease=(--prerelease) ;; esac
+          case "$GITHUB_REF_NAME" in snapshot/*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Rotorflight Updater $label" \
             --notes-file downloads/release-notes/release-notes.md "${prerelease[@]}" \
             "${files[@]}"

@@ -20,7 +20,7 @@ Numbering starts at `0.1.0`. While the updater is below `1.0.0`, a MINOR step ma
 
 - **One place holds the version:** `version` in `package.json`, always plain `X.Y.Z`. The build writes it to `dist/version.json`, from where the web page and the desktop app show it, and `node tools/version.mjs --check` fails when `package-lock.json` or a release tag names a different one.
 - **A release is a tag on `master`:** `release/X.Y.Z`, as for the other Rotorflight updaters. The tag's workflow (`.github/workflows/release.yml`) builds the desktop packages for Windows, macOS and Linux from that commit and publishes them as a GitHub release. The web page keeps being deployed from `master`.
-- **A release candidate** is `release/X.Y.Z-rc.N`, published as a pre-release; `package.json` still says `X.Y.Z`. A new candidate for the same version raises `N`; the final release drops the suffix.
+- **A test version (snapshot)** is `snapshot/X.Y.Z`, as in the EdgeTX suite, published as a pre-release and shown as `X.Y.Z-snapshot`; `package.json` says `X.Y.Z`. A tag is never reused, so a second snapshot raises the version first, usually PATCH.
 - **Between releases** the web page is deployed from `master`. It shows the version followed by the commit (for example `0.1.0+3f9a1c2`), so a report always names exactly what was used.
 
 ## Release notes (`release-notes/`)
@@ -32,5 +32,5 @@ Numbering starts at `0.1.0`. While the updater is below `1.0.0`, a MINOR step ma
 ## Cutting a release
 
 1. A pull request sets `version` in `package.json` and collects the release notes into `Releases.md`.
-2. After it is merged, the commit on `master` is tagged `release/X.Y.Z` (or `release/X.Y.Z-rc.N`).
-3. The release workflow checks the tag against `package.json`, builds and publishes. The release text is the version's section (`## X.Y.Z`) of `Releases.md`; a candidate cut before the notes are collected takes the fragments under `release-notes/` instead.
+2. After it is merged, the commit on `master` is tagged `release/X.Y.Z` (or `snapshot/X.Y.Z`).
+3. The release workflow checks the tag against `package.json`, builds and publishes. The release text is the version's section (`## X.Y.Z`) of `Releases.md`; a snapshot cut before the notes are collected takes the fragments under `release-notes/` instead.
