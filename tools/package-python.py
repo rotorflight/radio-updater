@@ -22,11 +22,13 @@ def main():
     version_file = root / "dist" / "version.json"
     if not version_file.is_file():
         raise SystemExit("Run npm run build before packaging.")
-    label = json.loads(version_file.read_text(encoding="utf-8"))["label"]
-    current = subprocess.run(["node", str(root / "tools" / "version.mjs")], cwd=root, check=True,
-                             capture_output=True, text=True).stdout.strip()
-    if label != current:
-        raise SystemExit(f"dist/version.json says {label}, the source is {current}; run npm run build again.")
+    built = json.loads(version_file.read_text(encoding="utf-8"))
+    current = json.loads(subprocess.run(["node", str(root / "tools" / "version.mjs"), "--json"], cwd=root, check=True,
+                                        capture_output=True, text=True).stdout)
+    if built != current:
+        # The commit too: two commits under one release tag share a label.
+        raise SystemExit(f"dist/version.json is {built}, the source is {current}; run npm run build again.")
+    label = built["label"]
     platform_name = {"Windows": "win32", "Darwin": "darwin", "Linux": "linux"}[platform.system()]
     machine = platform.machine().lower()
     arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64",

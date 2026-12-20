@@ -1,6 +1,6 @@
 // The updater's version: one source (package.json), one label for what was built.
 //
-//   node tools/version.mjs                 print the label
+//   node tools/version.mjs [--json]        print the label (or everything the build records)
 //   node tools/version.mjs --check [--tag release/X.Y.Z[-rc.N]]
 //                                          fail when anything names a different version
 //
@@ -60,7 +60,7 @@ export function versionInfo(tag = "") {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--tag");
-  if (at >= 0 && !args[at + 1]) {
+  if (at >= 0 && (!args[at + 1] || args[at + 1].startsWith("--"))) {
     console.error("version check: --tag needs a value");
     process.exit(2);
   }
@@ -70,6 +70,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const line of found) console.error("version check: " + line);
     if (found.length) process.exit(1);
     console.log("version check: " + versionInfo(tag).label);
+  } else if (args.includes("--json")) {
+    console.log(JSON.stringify(versionInfo(tag)));
   } else {
     console.log(versionInfo(tag).label);
   }

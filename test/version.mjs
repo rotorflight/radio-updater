@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { problems, versionInfo } from "../tools/version.mjs";
+import { problems, releaseTag, versionInfo } from "../tools/version.mjs";
 import { releaseNotes } from "../tools/release-notes.mjs";
 
 const version = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -27,7 +27,7 @@ test("the label is the version on a release and version+commit otherwise", () =>
 test("the built page and the desktop app carry the label", async () => {
   const built = JSON.parse(await readFile(new URL("../dist/version.json", import.meta.url), "utf8"));
   assert.equal(built.version, version);
-  assert.equal(built.label, versionInfo().label, "dist/version.json is from this commit; run npm run build");
+  assert.deepEqual(built, versionInfo(releaseTag()), "dist/version.json is from this commit and tag; run npm run build");
   const page = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
   assert.ok(page.includes(">" + built.label + "<"));
   assert.ok(!page.includes("__UPDATER_VERSION__"));
