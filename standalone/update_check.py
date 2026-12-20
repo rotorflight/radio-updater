@@ -1,4 +1,5 @@
-"""Tells the pilot when a newer updater is published (one GitHub request at start).
+"""Tells the pilot when a newer updater is published (one GitHub request at start, the newest
+100 releases).
 
 A release build looks for a newer final release; a snapshot build also for a newer snapshot.
 A development build (a version with +commit) does not ask. Nothing is downloaded."""
@@ -44,7 +45,7 @@ def check(current, fetch):
     if not LABEL.match(current or ""):
         return None
     try:
-        data = fetch(f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=10", 2 * 1024 * 1024)
+        data = fetch(f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=100", 8 * 1024 * 1024)
         return newer_release(current, json.loads(data))
     except Exception:
         return None

@@ -28,9 +28,20 @@ def network_mounts(text):
 def _windows_roots():
     try:
         import ctypes
-        kind = ctypes.windll.kernel32.GetDriveTypeW
+        kernel = ctypes.windll.kernel32
+        kind = kernel.GetDriveTypeW
+        # An empty card-reader slot must not raise a "No disk in drive" dialog.
+        previous = kernel.SetErrorMode(0x0001 | 0x8000)  # SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX
     except (AttributeError, OSError):
-        kind = None
+        kind, kernel, previous = None, None, None
+    try:
+        yield from _windows_letters(kind)
+    finally:
+        if kernel is not None:
+            kernel.SetErrorMode(previous)
+
+
+def _windows_letters(kind):
     for letter in string.ascii_uppercase:
         root = f"{letter}:\\"
         # 4 = DRIVE_REMOTE (a network drive), 1 = DRIVE_NO_ROOT_DIR.
@@ -75,13 +86,30 @@ def _linux_roots(bases=LINUX_BASES, depth=2, mounts=None):
                     yield path
 
 
+def _mac_network_mounts():
+    """Mount points of network file systems, from `mount` ("... on /Volumes/x (smbfs, ...)")."""
+    try:
+        import subprocess
+        text = subprocess.run(["mount"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError):
+        return set()
+    found = set()
+    for line in text.splitlines():
+        match = re.match(r".+? on (.+) \((\w+)", line)
+        if match and match[2] in ("smbfs", "afpfs", "nfs", "webdav", "ftp", "cifs", "autofs"):
+            found.add(match[1])
+    return found
+
+
 def roots():
     if sys.platform == "win32":
         return list(_windows_roots())
     if sys.platform == "darwin":
         base = "/Volumes"
+        network = _mac_network_mounts()
         try:
-            return [entry.path for entry in os.scandir(base) if entry.is_dir() and not entry.is_symlink()]
+            return [entry.path for entry in os.scandir(base)
+                    if entry.is_dir() and not entry.is_symlink() and entry.path not in network]
         except OSError:
             return []
     return list(_linux_roots())

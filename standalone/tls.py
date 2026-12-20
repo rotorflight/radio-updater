@@ -25,9 +25,11 @@ def check(url="https://api.github.com/"):
         with urlopen(Request(url, headers={"User-Agent": "Rotorflight-Updater"}), timeout=20) as response:
             print(f"TLS OK: {url} HTTP {response.status} via {ACTIVE}")
             return 0
-    except ssl.SSLError as error:
-        print(f"TLS FAILED: {url}: {error} via {ACTIVE}", file=sys.stderr)
-        return 1
     except Exception as error:
+        # urllib wraps the handshake error in URLError; the certificate failure is its reason.
+        reason = getattr(error, "reason", error)
+        if isinstance(error, ssl.SSLError) or isinstance(reason, ssl.SSLError):
+            print(f"TLS FAILED: {url}: {reason} via {ACTIVE}", file=sys.stderr)
+            return 1
         print(f"TLS UNCHECKED: {url}: {error} via {ACTIVE}", file=sys.stderr)
         return 2

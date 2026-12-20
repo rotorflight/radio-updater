@@ -48,6 +48,7 @@ class Branch:
     kind: str = "branch"
     label: str = ""
     fork: bool = False
+    source: str = ""  # the repository a pull request's head comes from
 
     def __post_init__(self):
         if (not isinstance(self.name, str) or not 1 <= len(self.name) <= 255
@@ -102,8 +103,11 @@ def discover_pulls(package):
         if not isinstance(number, int):
             continue
         fork = source != repo
-        pulls.append(Branch(f"PR #{number}", head.get("sha", ""), kind="pull", fork=fork,
-                            label=f"PR #{number}: {_one_line(row.get('title'))}" + (f" ({source})" if fork else "")))
+        try:
+            pulls.append(Branch(f"PR #{number}", head.get("sha", ""), kind="pull", fork=fork, source=source,
+                                label=f"PR #{number}: {_one_line(row.get('title'))}" + (f" ({source})" if fork else "")))
+        except ValueError:
+            continue  # a row without a usable head commit
     return pulls
 
 
@@ -119,16 +123,27 @@ def discover_commits(package, branch, count=20):
         detail = row.get("commit") or {}
         date = ((detail.get("committer") or {}).get("date") or "")[:10]
         message = _one_line((detail.get("message") or "").splitlines()[0] if detail.get("message") else "")
-        commits.append(Branch(f"{branch.name}@{sha[:7]}", sha, kind="commit",
-                              label=f"{branch.name} {sha[:7]} {date} {message}".strip()))
+        try:
+            commits.append(Branch(f"{branch.name}@{sha[:7]}", sha, kind="commit",
+                                  label=f"{branch.name} {sha[:7]} {date} {message}".strip()))
+        except ValueError:
+            continue
     return commits
 
 
 def discover_sources(package):
-    """Branches, then open pull requests, then the default branch's recent commits."""
+    """Branches, then open pull requests, then the default branch's recent commits. The pull
+    request and commit lists are extras: when GitHub refuses them (rate limit), the branches
+    are still offered."""
     branches = discover_branches(package)
     default = next(branch for branch in branches if branch.default)
-    return branches + discover_pulls(package) + discover_commits(package, default)
+    extra = []
+    for listing in (lambda: discover_pulls(package), lambda: discover_commits(package, default)):
+        try:
+            extra += listing()
+        except (OSError, ValueError):
+            pass
+    return branches + extra
 
 
 def layout_from_names(package, names):
@@ -247,9 +262,14 @@ def identity(base, branch):
 
 
 def meta_record(package, branch, layout, language, version):
-    return dict(format=1, repository=repository(package), branch=branch.name,
-                commit=branch.commit, builder=DEVELOPMENT_BUILDER, layout=layout,
-                language=language, version=version)
+    record = dict(format=1, repository=repository(package), branch=branch.name,
+                  commit=branch.commit, builder=DEVELOPMENT_BUILDER, layout=layout,
+                  language=language, version=version)
+    if branch.kind != "branch":
+        record["kind"] = branch.kind
+    if branch.fork:
+        record["headRepository"] = branch.source  # fetched through the official repository
+    return record
 
 
 def json_bytes(value):

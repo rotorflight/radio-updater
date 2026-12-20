@@ -67,7 +67,11 @@ async function live() {
   const assets = await discoverOfficialAssets({ token, locale, requireDigest: true });
   const newest = new Map();
   for (const asset of assets) if (!newest.has(asset.packageId + asset.channel)) newest.set(asset.packageId + asset.channel, asset.tag);
-  for (const asset of assets) {
+  // The newest of every package and channel goes in first, so older releases of one package
+  // can never use up the budget another package's newest release needs.
+  const ordered = [...assets.filter((a) => newest.get(a.packageId + a.channel) === a.tag),
+    ...assets.filter((a) => newest.get(a.packageId + a.channel) !== a.tag)];
+  for (const asset of ordered) {
     // Reuse a local output only when it matches the current published digest.
     let bytes;
     if (asset.digest) {

@@ -5,6 +5,8 @@ after a while, the request is sent once more."""
 import time
 
 VID, PID = 0x0483, 0x5750
+# 0x5740 is seen on some radios and firmware states while they re-enumerate.
+PIDS = (0x5750, 0x5740)
 REQUEST = bytes([0x00, 0x81, 0x69])
 
 try:
@@ -27,7 +29,7 @@ def connected():
     if hid is None:
         return None
     try:
-        return any(entry.get("vendor_id") == VID and entry.get("product_id") == PID for entry in hid.enumerate())
+        return any(entry.get("vendor_id") == VID and entry.get("product_id") in PIDS for entry in hid.enumerate())
     except Exception:
         return None
 
@@ -43,8 +45,16 @@ def debug_port_present():
 def send_request():
     if hid is None:
         raise RuntimeError(f"USB HID is unavailable: {IMPORT_ERROR}")
+    found = [entry for entry in hid.enumerate() if entry.get("vendor_id") == VID and entry.get("product_id") in PIDS]
+    if not found:
+        raise RuntimeError("No Ethos radio found on USB.")
     device = hid.device()
-    device.open(VID, PID)
+    try:
+        device.open_path(found[0]["path"])
+    except OSError as error:
+        # Linux needs a udev rule for this device before a normal user may open it.
+        raise RuntimeError(f"The Ethos radio could not be opened ({error}). On Linux, allow the user to use "
+                           "USB HID device 0483:5750 (a udev rule) and connect it again.") from error
     try:
         device.write(REQUEST)
     finally:

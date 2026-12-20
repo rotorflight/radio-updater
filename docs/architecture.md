@@ -36,9 +36,9 @@ The installer checks existing entry types, every destination path for file/direc
 
 ## Ethos and desktop portability
 
-The Ethos mode button requests the documented device (USB VID 0x0483, PID 0x5750) and sends HID report ID 0 with data 0x81, 0x69, consistent with the official Ethos updater. It requires a device chooser and manual selection of the mounted volume. Manual storage mode remains available. No device is contacted by the tests; they validate a mock report and the real release ZIP installation in an isolated filesystem.
+The Ethos storage-mode switch sends HID report ID 0 with data 0x81, 0x69 to the documented device (USB VID 0x0483, PID 0x5750, or 0x5740 while it re-enumerates), consistent with the official Ethos updater. In the web page the browser's device chooser asks for the radio and the pilot then chooses the mounted card. The desktop app sends the same report through hidapi, waits up to 60 seconds for the new card, sends once more when the radio's debug serial port is still present, and selects the card; on Linux the user needs access to the HID device (a udev rule).
 
-The native desktop folder chooser supports normal OS mount paths. Python/PyInstaller creates a self-contained executable on each target OS. The current workflow builds Windows x64; macOS/Linux builds require native runners and acceptance. The Web Ethos USB storage-mode request remains available; Python native HID switching is pending, and manual radio storage mode works with the native folder chooser. Official signing and distribution are separate release steps. The existing upstream Python updaters remain available during testing.
+The desktop app finds mounted radio cards itself (drive letters on Windows, `/Volumes` on macOS, two folder levels below `/media`, `/run/media`, `/mnt` and `/mnt/chromeos/removable` on Linux; network drives and shares are skipped) and keeps the native folder chooser for any other path. Python/PyInstaller creates a self-contained executable on each target OS; the CI builds Windows x64, Linux x64 and macOS arm64 and x64.
 
 ## Acceptance
 

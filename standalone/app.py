@@ -479,9 +479,8 @@ class App:
         self.worker(refresh_catalogue, loaded)
 
     def scan(self, choose_single=False):
-        """Look for radio cards off the UI thread."""
-        if self.busy:
-            return
+        """Look for radio cards off the UI thread. It only reads, so it also runs while the
+        catalogue loads; choosing the single card found waits until nothing else runs."""
         self.found.set(t("card.scanning"))
 
         def run():
@@ -496,7 +495,10 @@ class App:
                         if self.store and Path(path).resolve() == self.store.root), "")
         self.found.set(current or (t("card.noneFound") if not cards else ""))
         if choose_single and self.store is None and len(cards) == 1:
-            self.select_card(cards[0][0])
+            if self.busy:
+                self.root.after(300, lambda: self.show_found(cards, choose_single))
+            else:
+                self.select_card(cards[0][0])
 
     def choose_found(self):
         path = self.found_paths.get(self.found.get())
