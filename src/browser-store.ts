@@ -14,11 +14,13 @@ async function lookup(dir: FileSystemDirectoryHandle, name: string, preferred: "
     else if (!isMissing(error)) throw error;
   }
   // A case-sensitive folder can hold test.lua and TEST.lua; the card is treated as
-  // case-insensitive, so two such names are refused even when one matches exactly.
-  let others = 0;
+  // case-insensitive, so two such entries are refused even when one matches exactly. The
+  // entries are counted, not compared with the hit's name: on a case-insensitive card
+  // (FAT, Windows) the hit carries the name that was asked for, e.g. LOGS for "logs".
   if (exact) {
-    for await (const candidate of dir.values()) if (key(candidate.name) === key(name) && candidate.name !== exact.name) others++;
-    if (others) throw new Error("Ambiguous casing: " + name);
+    let same = 0;
+    for await (const candidate of dir.values()) if (key(candidate.name) === key(name)) same++;
+    if (same > 1) throw new Error("Ambiguous casing: " + name);
     return exact;
   }
   let match: FileSystemHandle | null = null;

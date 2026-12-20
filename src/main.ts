@@ -2,6 +2,7 @@ import type { Catalog, PackageId, Progress, Release } from "./model.js";
 import { validateRelease } from "./catalog.js";
 import { arrayBuffer, isHash, sha256 } from "./hash.js";
 import { canSwitchEthos, switchEthosToStorage } from "./hid.js";
+import { capabilities, environment } from "./capabilities.js";
 import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
@@ -298,7 +299,11 @@ select("local-package").addEventListener("change", () => {
 });
 button("choose-card").addEventListener("click", () => void runAction(async () => {
   const chosen = await service.select();
-  if (chosen) { session = chosen; choices.clear(); showCard(); renderPackages(); checkDrive(); }
+  if (chosen) {
+    session = chosen; choices.clear();
+    el("card-hint").classList.remove("card-step"); button("choose-card").classList.remove("attention");
+    showCard(); renderPackages(); checkDrive();
+  }
 }));
 button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
 input("include-test").addEventListener("change", renderPackages);
@@ -313,6 +318,22 @@ button("cancel").addEventListener("click", () => void runAction(async () => {
   if (!window.confirm(t("confirm.discard"))) return;
   await service.cancel(); await refreshCard(); finishProgress(t("status.prepCancelled"));
 }));
+function showCapabilities() {
+  const env = environment();
+  const list = el("capability-list"); list.replaceChildren();
+  for (const cap of capabilities(env)) {
+    const item = document.createElement("li"); item.dataset.capability = cap.id; item.dataset.available = String(cap.available);
+    const mark = document.createElement("span"); mark.className = cap.available ? "mark-yes" : "mark-no"; mark.textContent = cap.available ? "\u2713" : "\u2717";
+    mark.setAttribute("aria-label", t(cap.available ? "caps.yes" : "caps.no"));
+    const text = document.createElement("span"); text.textContent = t("caps." + cap.id);
+    const detail = document.createElement("small"); detail.textContent = t("caps." + cap.id + (cap.available ? ".yes" : ".no"));
+    text.append(detail); item.append(mark, text); list.append(item);
+  }
+  el("capability-note").textContent = env.android ? t("caps.android") : "";
+  // Open by itself when something the pilot needs is missing.
+  (el("capabilities") as HTMLDetailsElement).open = !capabilities(env).find((c) => c.id === "cardAccess")!.available;
+}
+
 // The Ethos updater installs to the SD card, then the internal storage, then the flash
 // storage, the first that has a scripts folder. A drive without one is named, not refused;
 // the page cannot see the radio's other drives.
@@ -326,7 +347,13 @@ function checkDrive() {
 
 button("switch-ethos").hidden = !canSwitchEthos();
 button("switch-ethos").addEventListener("click", () => void runAction(async () => {
-  if (await switchEthosToStorage()) result(t("status.ethosSent"));
+  if (await switchEthosToStorage()) {
+    result(t("status.ethosSent"));
+    el("card-hint").textContent = t("ethos.chooseNow");
+    el("card-hint").classList.add("card-step");
+    button("choose-card").classList.add("attention");
+    button("choose-card").focus();
+  }
 }));
 button("save-log").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([activityLines.join("\n") + "\n"], { type: "text/plain" }));
@@ -342,10 +369,11 @@ languageSelect.value = language();
 languageSelect.addEventListener("change", () => void runAction(async () => {
   const ready = el("progress-label").textContent === t("status.ready");
   await loadLanguage(base, languageSelect.value);
-  translatePage(); showCard(); renderPackages(); showCatalogueState();
+  translatePage(); showCard(); renderPackages(); showCatalogueState(); showCapabilities();
   if (ready) el("progress-label").textContent = t("status.ready");
 }).then(() => { languageSelect.value = language(); }));
 translatePage();
+showCapabilities();
 el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
 busy = false;

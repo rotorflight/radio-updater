@@ -94,6 +94,9 @@ async function cardSelected(page, name) {
 try {
   const fallback = await newContext(false);
   check(await fallback.page.locator("#choose-card").isDisabled(), "unsupported-browser folder access is disabled");
+  check(await fallback.page.locator("#capabilities").evaluate((d) => d.open) &&
+    await fallback.page.locator('[data-capability="cardAccess"]').getAttribute("data-available") === "false",
+    "the capability box opens by itself and says the card cannot be written in this browser");
   const scriptsRow = fallback.page.locator('[data-package="lua-scripts"]');
   const versionNames = () => scriptsRow.locator("select[data-field=version] option").allTextContents();
   check(!(await fallback.page.locator("#include-test").isChecked()), "test versions are off by default");
@@ -218,6 +221,11 @@ try {
   await ethos.page.locator("#switch-ethos").click();
   await waitOperation(ethos.page);
   check(JSON.stringify(await ethos.page.evaluate(() => window.hidReport)) === "[0,129,105]", "mocked Ethos storage-mode report ID and payload");
+  check(await ethos.page.locator("#card-hint").textContent() === (await readFile(new URL("../i18n/en.json", import.meta.url), "utf8").then(JSON.parse))["ethos.chooseNow"] &&
+    await ethos.page.locator("#choose-card").evaluate((b) => b.classList.contains("attention")),
+    "after the switch the card panel says to press Choose radio card and points at it");
+  check(await ethos.page.locator('[data-capability="cardAccess"]').getAttribute("data-available") === "true" &&
+    await ethos.page.locator('[data-capability="ethosSwitch"]').getAttribute("data-available") === "true", "the capability box lists card access and the Ethos switch");
   check(JSON.stringify(await ethos.page.evaluate(() => window.hidFilter)) === '[{"vendorId":1155,"productId":22352},{"vendorId":1155,"productId":22336}]', "Ethos chooser is filtered to the expected USB device");
   await cardSelected(ethos.page, "Ethos");
   await choose(ethos.page, "ethos-suite");
