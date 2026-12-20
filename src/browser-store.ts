@@ -141,9 +141,11 @@ export class BrowserCardStore implements CardStore {
     const move = () => (source as FileSystemHandle & { move(parent: FileSystemDirectoryHandle, name: string): Promise<void> }).move(dir, name);
     try { await traced("move " + from + " to " + to, move); }
     catch (error) {
+      // A move can fail after the rename took effect. Then the file at the destination is the
+      // only copy: it is never removed, and the installer verifies it where it is.
+      if (!existing || !await this.handle(from)) throw error;
       // Where a move does not replace an existing file, the old file goes first; the staged copy
       // is still there if the move then fails, and the installer copies it instead.
-      if (!existing) throw error;
       await traced("remove " + to + " before the move", () => dir.removeEntry(existing.name));
       await traced("move " + from + " to " + to, move);
     }

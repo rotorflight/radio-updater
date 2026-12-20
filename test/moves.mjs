@@ -81,6 +81,37 @@ test("a file damaged after its move stops the resume until the ZIP repairs it", 
   await assertInstalled(card);
 });
 
+test("a damaged staged entry stops the resume before anything is removed", async () => {
+  const card = await edgetxCard(MovingCard);
+  // Interrupted after the entries were restored: the last journal write ("complete") fails.
+  card.fault = async (op, path) => {
+    if (op === "write" && path === "RFUPDATE/transaction.json" && await card.text(STAGING + ENTRIES[0]) !== null &&
+        await card.text(ENTRIES[0]) === files[ENTRIES[0]] && (await card.text(path)).includes('"phase":"applying"')) {
+      throw new Error("Card removed before the last journal write");
+    }
+  };
+  await assert.rejects(installPackage(card, release, zip), /last journal write/);
+  card.fault = null;
+  assert.equal((await pendingTransaction(card)).phase, "applying");
+  await card.put(STAGING + ENTRIES[0], "damaged");
+  await assert.rejects(resumeInstallation(card), /File verification failed/);
+  assert.equal(await card.text(ENTRIES[0]), files[ENTRIES[0]], "the entry in place, the only good copy, is kept");
+  await resumeInstallation(card, zip);
+  await assertInstalled(card);
+});
+
+test("a resume that has to copy checks the space first", async () => {
+  const card = await edgetxCard(MovingCard);
+  await interruptAfter(card, 3);
+  card.move = async () => { throw new Error("NotSupportedError"); };
+  card.operations = [];
+  await resumeInstallation(card);
+  await assertInstalled(card);
+  const probe = card.operations.findIndex(([op, path]) => op === "write" && path === "RFUPDATE/reserve.bin");
+  const firstCopy = card.operations.findIndex(([op, path]) => op === "write" && !path.startsWith("RFUPDATE/"));
+  assert(probe >= 0 && probe < firstCopy, "the probe is written before the first copy");
+});
+
 test("an interrupted entry copy resumes from the staged entry", async () => {
   const card = await edgetxCard(MovingCard);
   card.fault = (op, path) => { if (op === "write" && path === ENTRIES[1]) throw new Error("Entry interruption"); };

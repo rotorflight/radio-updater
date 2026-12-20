@@ -162,7 +162,9 @@ type Location = "staged" | "placed";
  * (unchanged from the start, or moved there while applying). Anything else stops before another write. */
 async function locate(store: CardStore, tx: Transaction, file: FileRecord): Promise<Location> {
   if (await matchesFile(store, stagePath(file.path), file)) return "staged";
-  if ((tx.phase === "applying" || tx.unchanged?.includes(file.path)) && await matchesFile(store, file.path, file)) return "placed";
+  // Never an entry file: apply removes the entries again before it restores them from staging.
+  if (!isEntry(policyFor(tx.release.packageId), file.path) && (tx.phase === "applying" || tx.unchanged?.includes(file.path)) &&
+      await matchesFile(store, file.path, file)) return "placed";
   throw new Error("File verification failed: " + stagePath(file.path));
 }
 async function locateAll(store: CardStore, tx: Transaction, listener: ProgressListener): Promise<Map<string, Location>> {
@@ -178,9 +180,10 @@ async function stage(store: CardStore, tx: Transaction, prepared: PreparedPackag
   const progress = progressCounter("Staging package", prepared.files.length, listener);
   await parallel(prepared.files, async (file) => {
     const destination = stagePath(file.path);
-    // Already in place (unchanged from the start, or moved there before an interruption): not written again.
-    if (!await matchesFile(store, destination, file) &&
-        !((unchanged.has(file.path) || tx.phase === "applying") && await matchesFile(store, file.path, file))) {
+    // Already in place (unchanged from the start, or moved there before an interruption): not written
+    // again. An entry file always needs its staged copy.
+    if (!await matchesFile(store, destination, file) && !(!isEntry(policyFor(tx.release.packageId), file.path) &&
+        (unchanged.has(file.path) || tx.phase === "applying") && await matchesFile(store, file.path, file))) {
       await writeVerified(store, destination, file.bytes, file);
     }
     progress(file.path);
@@ -367,15 +370,13 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   await checkEntryPaths(store, policy);
   const stale = await planPrune(store, policy, tx);
   await checkDestinations(store, policy, tx, stale);
-  if (tx.phase === "ready") {
-    // Moving takes no new space, staging already proved it. Whether this card lets the browser move
-    // is tried on a 1-byte file inside the updater's own folder; if not, everything is copied and
-    // the space for that is probed first, as before.
-    if (moving.on) moving.on = await moveWorks(store);
-    if (!moving.on) await capacityProbe(store, tx.files.filter((file) => where.get(file.path) === "staged"), listener);
-    // Persist the destructive boundary before removing a single installed entry.
-    await saveState(store, tx, "applying");
-  }
+  // Moving takes no new space, staging already proved it. Whether this card lets the browser move
+  // is tried on a 1-byte file inside the updater's own folder, on a resume too; if not, what is
+  // still staged is copied and the space for that is probed first, as before.
+  if (moving.on) moving.on = await moveWorks(store);
+  if (!moving.on) await capacityProbe(store, tx.files.filter((file) => where.get(file.path) === "staged"), listener);
+  // Persist the destructive boundary before removing a single installed entry.
+  if (tx.phase === "ready") await saveState(store, tx, "applying");
   await removeEntryFiles(store, policy);
   await prune(store, policy, stale, listener);
   await placeGroup(store, tx, policy, where, moving, listener);

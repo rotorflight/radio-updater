@@ -98,6 +98,27 @@ class Moves(unittest.TestCase):
         self.installer.resume()
         self.assert_installed()
 
+    def test_a_damaged_staged_entry_stops_the_resume_before_anything_is_removed(self):
+        # Interrupted after the entries were restored (the journal never reached "complete").
+        original = self.installer.save
+
+        def save(tx, phase):
+            if phase == "complete":
+                raise OSError("Card removed before the last journal write")
+            original(tx, phase)
+        self.installer.save = save
+        with self.assertRaisesRegex(OSError, "last journal write"):
+            self.installer.install(self.release, self.data)
+        self.installer.save = original
+        self.assertEqual(self.installer.pending()["phase"], "applying")
+        (self.root / STAGING / ENTRY).write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "File verification failed"):
+            self.installer.resume()
+        # The entry in place is the only good copy: it must not have been removed.
+        self.assertEqual(self.store.read(ENTRY), PACKAGE[ENTRY].encode())
+        self.installer.resume(self.data)  # the original ZIP repairs the staged entry
+        self.assert_installed()
+
     def test_a_file_lost_after_its_move_stops_the_resume(self):
         self.interrupt_after(2)
         moved = next(path for path in CODE if self.store.kind(f"{STAGING}/{path}") is None)

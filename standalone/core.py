@@ -918,7 +918,9 @@ class Installer:
         path = record["path"]
         if self.matches(f"{STAGING}/{path}", record):
             return "staged"
-        if (tx["phase"] == "applying" or path in tx.get("unchanged", ())) and self.matches(path, record):
+        # Never an entry file: apply removes the entries again before it restores them from staging.
+        if (not entry_file(policy_for_release(self.policies, tx["release"]), path)
+                and (tx["phase"] == "applying" or path in tx.get("unchanged", ())) and self.matches(path, record)):
             return "placed"
         raise ValueError(f"File verification failed: {STAGING}/{path}")
 
@@ -926,13 +928,16 @@ class Installer:
         if {rec["path"]: rec for rec in records} != {rec["path"]: rec for rec in tx["files"]}:
             raise ValueError("Choose exactly the original package ZIP to resume staging.")
         unchanged = set(tx.get("unchanged", ()))
+        policy = policy_for_release(self.policies, tx["release"])
 
         def stage_file(record):
             path = record["path"]
             if self.matches(f"{STAGING}/{path}", record):
                 return
             # Already in place: unchanged from the start, or moved there before an interruption.
-            if (path in unchanged or tx["phase"] == "applying") and self.matches(path, record):
+            # An entry file always needs its staged copy.
+            if (not entry_file(policy, path) and (path in unchanged or tx["phase"] == "applying")
+                    and self.matches(path, record)):
                 return
             self.write(f"{STAGING}/{path}", contents[path], record)
 
