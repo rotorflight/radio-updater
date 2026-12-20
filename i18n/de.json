@@ -188,7 +188,7 @@
  "caps.installable.no": "Dieser Browser bietet keine Installation an; eventuell lässt sich die Seite über sein eigenes Menü hinzufügen.",
  "caps.android": "Unter Android geht der Zugriff auf die Karte über den Speicherzugriff des Systems, der viel langsamer schreibt als ein Computer: Eine Installation kann mehrere Minuten dauern. Verbinde den Sender im Speichermodus (per USB-OTG, mit einem Sender noch nicht ausprobiert) und wähle dann sein Laufwerk.",
  "ethos.chooseNow": "Dein Sender schaltet in den Speichermodus. Sobald sein Laufwerk erscheint (zum Beispiel RADIO), mach Schritt 2 und wähle dieses Laufwerk.",
- "card.step1": "1. Ethos in den Speichermodus schalten (nur Ethos)",
+ "card.step1": "1. Ethos in den Speichermodus schalten",
  "card.step2found": "2. Senderkarte aus den gefundenen Karten wählen",
  "card.otherFolder": "Anderen Ordner wählen…",
  "card.step2": "2. Senderkarte wählen",
@@ -225,5 +225,8 @@
  "development.languagesUnavailable": "Die Sprachen dieses Commits konnten nicht ermittelt werden. Zum erneuten Versuch aktualisieren.",
  "recovery.downloading": "Eine Datei der unterbrochenen Installation fehlt; {asset} wird erneut heruntergeladen, um sie abzuschließen",
  "packages.notDownloadable": "{name} {version} kann aus diesem Katalog nicht heruntergeladen werden und wird ausgelassen; die anderen Pakete werden installiert",
- "phase.Verifying code and resources": "Code und Ressourcen werden geprüft"
+ "phase.Verifying code and resources": "Code und Ressourcen werden geprüft",
+ "tabs.label": "Funksystem",
+ "tabs.switched": "Die Karte ist eine {system}-Karte: zum Reiter {system} gewechselt",
+ "tabs.otherCard": "Die gewählte Karte ist eine {system}-Karte. Ihre Pakete stehen im Reiter {system}."
 }

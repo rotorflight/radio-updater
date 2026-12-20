@@ -188,7 +188,7 @@
  "caps.installable.no": "This browser does not offer to install the page; it may still offer to add it from its own menu.",
  "caps.android": "On Android the card is reached through the system's storage access, which writes much more slowly than a computer: an install can take several minutes. Connect the radio in storage mode (over USB-OTG, which has not been tried with a radio yet), then choose its drive.",
  "ethos.chooseNow": "Your radio is switching to storage mode. When its drive appears (for example RADIO), do step 2 and select that drive.",
- "card.step1": "1. Switch Ethos to storage mode (Ethos only)",
+ "card.step1": "1. Switch Ethos to storage mode",
  "card.step2found": "2. Choose the radio card from the cards found",
  "card.otherFolder": "Choose another folder…",
  "card.step2": "2. Choose radio card",
@@ -225,5 +225,8 @@
  "development.languagesUnavailable": "The languages of this commit could not be looked up. Refresh to try again.",
  "recovery.downloading": "A file of the interrupted installation is missing; downloading {asset} again to finish it",
  "packages.notDownloadable": "{name} {version} cannot be downloaded from this catalogue and is left out; the other packages are installed",
- "phase.Verifying code and resources": "Verifying code and resources"
+ "phase.Verifying code and resources": "Verifying code and resources",
+ "tabs.label": "Radio system",
+ "tabs.switched": "The card is an {system} card: switched to the {system} tab",
+ "tabs.otherCard": "The selected card is an {system} card. Its packages are on the {system} tab."
 }

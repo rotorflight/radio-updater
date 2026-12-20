@@ -126,12 +126,28 @@ try {
   const versionNames = () => scriptsRow.locator("select[data-field=version] option").allTextContents();
   check(!(await fallback.page.locator("#include-test").isChecked()), "test versions are off by default");
   check((await versionNames()).every((name) => !/\((release candidate|snapshot)\)/.test(name)), "without the box only releases are offered");
+  // One tab per radio system: the first visit shows EdgeTX, as the first in alphabetical order.
+  const tab = (page, system) => page.locator("#tab-" + system.toLowerCase());
+  const selected = async (page) => (await page.locator("#system-tabs [aria-selected=true]").allTextContents()).join();
+  const rows = (page) => page.locator("[data-package]").evaluateAll((items) => items.map((item) => item.dataset.package));
+  check(await selected(fallback.page) === "EdgeTX" && JSON.stringify(await rows(fallback.page)) === '["edgetx-suite","lua-scripts"]' &&
+    await fallback.page.locator("#switch-ethos").isHidden(), "the EdgeTX tab shows the EdgeTX packages only and no Ethos step");
+  const tabBoxes = await fallback.page.locator("#system-tabs [role=tab]").evaluateAll((items) => items.map((item) => [item.textContent, Math.round(item.getBoundingClientRect().width)]));
+  check(tabBoxes.map(([name]) => name).join() === "EdgeTX,Ethos" && tabBoxes[0][1] === tabBoxes[1][1], "the two tabs are alike and in alphabetical order");
+  await tab(fallback.page, "Ethos").click();
+  check(await selected(fallback.page) === "Ethos" && JSON.stringify(await rows(fallback.page)) === '["ethos-suite"]' &&
+    JSON.stringify(await fallback.page.locator("#local-package option").allTextContents()) === '["RFSuite for Ethos"]', "a click on Ethos shows the Ethos package only, also for a local ZIP");
+  await fallback.page.reload();
+  await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("Loading"));
+  check(await selected(fallback.page) === "Ethos", "the chosen tab is remembered");
   // Taken from the catalogue: the check holds whether or not a package has a release yet.
   for (const id of ["edgetx-suite", "lua-scripts", "ethos-suite"]) {
+    await tab(fallback.page, id === "ethos-suite" ? "Ethos" : "EdgeTX").click();
     const testOnly = catalog.releases.some((r) => r.packageId === id) && !catalog.releases.some((r) => r.packageId === id && r.channel === "release");
     check((await fallback.page.locator('[data-package="' + id + '"]').textContent()).includes("Only test versions are published yet") === testOnly,
       id + ": the hint appears exactly when only test versions are published");
   }
+  await tab(fallback.page, "EdgeTX").click();
   await fallback.page.locator("#include-test").check();
   const withTest = await versionNames();
   const luaChannels = new Set(catalog.releases.filter((r) => r.packageId === "lua-scripts").map((r) => r.channel));
@@ -144,8 +160,10 @@ try {
   check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([ ["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-1.0.x (bbbbbbb) | desktop app only", true] ]) &&
     (await versionNames()).slice(-2)[0].startsWith("master ("),
     "with the box, master and the branches follow the releases, disabled, as entries of the desktop app");
+  await tab(fallback.page, "Ethos").click();
   check(JSON.stringify(await developmentEntries("ethos-suite")) === JSON.stringify([ ["master / branches | desktop app only", true] ]),
     "where GitHub does not answer, a single disabled line stands for master and the branches");
+  await tab(fallback.page, "EdgeTX").click();
   check((await scriptsRow.locator(".development-note a").getAttribute("href")).length > 0 &&
     (await scriptsRow.locator(".development-note").textContent()).includes("desktop app"), "the row points to the desktop app");
   await fallback.page.locator("#include-test").uncheck();
@@ -215,6 +233,7 @@ try {
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
       await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
       check(await page.locator("#page-update").isHidden(), "no update notice on the build the page started with (nor on the worker's first install)");
+      await page.locator("#tab-ethos").click();
       await page.locator("#include-test").check();
       const ethosRow = page.locator('[data-package="ethos-suite"]');
       await page.waitForFunction(() => document.querySelector('[data-package="ethos-suite"] option[data-development]'));
@@ -245,7 +264,11 @@ try {
     "SCRIPTS/TOOLS/rf2.lua": "old RF2 tool"
   });
   await edge.page.locator("#debug-log").check();
+  // A card of the other system than the open tab switches the tab, and the log says so.
+  await tab(edge.page, "Ethos").click();
   await cardSelected(edge.page, "EdgeTX");
+  check(await selected(edge.page) === "EdgeTX" && (await edge.page.locator("#activity-text").textContent()).includes("switched to the EdgeTX tab"),
+    "an EdgeTX card selects the EdgeTX tab by itself");
   const activity = await edge.page.locator("#activity-text").textContent();
   check(/Updater \S+ \| Mozilla/.test(activity) && /Supported: secure=yes, cardAccess=yes/.test(activity), "activity log starts with version, browser and support");
   check(activity.includes("Folder chosen: ") && /Card read: EdgeTX in \d+ ms/.test(activity), "card selection steps are logged");
@@ -315,6 +338,7 @@ try {
 
   const ethos = await newContext();
   await seed(ethos.page, { "sdcard.cpuid": "marker", "scripts/rfsuite/main.lua": "local version = {major=0, minor=1, revision=0}", "scripts/other/main.lua": "other app", "models/model.bin": "pilot model" });
+  await tab(ethos.page, "Ethos").click();
   await ethos.page.locator("#switch-ethos").click();
   await waitOperation(ethos.page);
   check(JSON.stringify(await ethos.page.evaluate(() => window.hidReport)) === "[0,129,105]", "mocked Ethos storage-mode report ID and payload");

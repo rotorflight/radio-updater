@@ -70,11 +70,32 @@ def _read(name):
     return json.loads((folder() / name).read_text(encoding="utf-8"))
 
 
-def stored_choice():
+def setting(name):
+    """A remembered choice from the settings file (language, radio-system tab); None if there is none."""
     try:
-        return json.loads(settings_path().read_text(encoding="utf-8")).get("language")
+        return json.loads(settings_path().read_text(encoding="utf-8")).get(name)
     except (OSError, ValueError, AttributeError):
         return None
+
+
+def store_setting(name, value):
+    """Remember one choice, keeping the others in the settings file."""
+    try:
+        path = settings_path()
+        try:
+            values = json.loads(path.read_text(encoding="utf-8"))
+            values = values if isinstance(values, dict) else {}
+        except (OSError, ValueError):
+            values = {}
+        values[name] = value
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(values), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def stored_choice():
+    return setting("language")
 
 
 def load(code=None, remember=False):
@@ -90,12 +111,7 @@ def load(code=None, remember=False):
     except (OSError, ValueError):
         _strings = _base
     if remember:
-        try:
-            path = settings_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"language": _current}), encoding="utf-8")
-        except OSError:
-            pass
+        store_setting("language", _current)
     return _current
 
 

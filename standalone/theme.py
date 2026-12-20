@@ -74,6 +74,11 @@ def apply(root):
                     darkcolor=SURFACE, arrowcolor=MUTED)
     style.map("TCombobox", fieldbackground=[("readonly", SURFACE), ("disabled", SUNKEN)],
               selectbackground=[("readonly", SURFACE)], selectforeground=[("readonly", TEXT)])
+    # The radio-system tabs: two alike buttons, the open one marked by the accent.
+    style.configure("Tab.Toolbutton", background=SURFACE, foreground=TEXT, bordercolor=BORDER, lightcolor=SURFACE,
+                    darkcolor=SURFACE, padding=(10, 7), font=(name, 11, "bold"), anchor="center", focuscolor=SURFACE)
+    style.map("Tab.Toolbutton", background=[("selected", ACCENT_SOFT), ("active", SUNKEN)],
+              foreground=[("selected", ACCENT_DARK), ("disabled", IDLE)], bordercolor=[("selected", ACCENT)])
     style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor="#dce7e8", bordercolor="#dce7e8")
     return name
 
