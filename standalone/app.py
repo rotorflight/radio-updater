@@ -7,12 +7,14 @@ import queue
 import tempfile
 import sys
 import threading
+import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, empty_hint, preferred_release,
+from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, empty_hint, fetch, preferred_release,
                   preselected, recognise, visible_releases, version_label as release_label)
 import theme
+import update_check
 import i18n
 from i18n import t
 from development import Branch, download_and_build, local_development_release
@@ -207,8 +209,13 @@ class App:
         ttk.Label(page, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
         ttk.Label(page, text=t("intro.text"),
                   style="PageMuted.TLabel").pack(anchor="w", pady=(0, 12))
+        # Filled by the start-up check when a newer updater is published.
+        self.update_notice = ttk.Label(page, style="Notice.TLabel", cursor="hand2")
+        self.update_url = None
+        self.update_notice.bind("<Button-1>", lambda _event: self.update_url and webbrowser.open(self.update_url))
         layout = ttk.Frame(page)
         layout.pack(fill="x")
+        self.page_layout = layout
         layout.columnconfigure(0, weight=3, uniform="columns")
         layout.columnconfigure(1, weight=7, uniform="columns")
         # Radio card panel.
@@ -295,6 +302,21 @@ class App:
         if first:
             root.after(100, self.poll)
             root.after(200, self.refresh)
+            root.after(400, self.check_for_update)
+        elif getattr(self, "newer", None):
+            self.show_update(self.newer)
+
+    def check_for_update(self):
+        def run():
+            self.events.put(("update", update_check.check(version_label(), fetch)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def show_update(self, newer):
+        self.newer = newer
+        if newer:
+            self.update_url = newer["url"]
+            self.update_notice.configure(text=t("update.available", version=newer["version"]))
+            self.update_notice.pack(anchor="w", pady=(0, 10), before=self.page_layout)
 
     def change_language(self):
         """Rebuild the window in the chosen language; the card and the catalogue stay."""
@@ -381,6 +403,9 @@ class App:
         try:
             while True:
                 event, value = self.events.get_nowait()
+                if event == "update":
+                    self.show_update(value)
+                    continue
                 if event == "installed":
                     for row in self.rows:
                         if row.policy["id"] == value:

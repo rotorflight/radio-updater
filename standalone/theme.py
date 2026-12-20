@@ -45,6 +45,7 @@ def apply(root):
     style.configure("Panel.TLabel", background=SURFACE, foreground=TEXT)
     style.configure("Muted.TLabel", background=SURFACE, foreground=MUTED, font=(name, 9))
     style.configure("PageMuted.TLabel", background=BG, foreground=MUTED, font=(name, 9))
+    style.configure("Notice.TLabel", background=ACCENT_SOFT, foreground=ACCENT_DARK, font=(name, 10, "bold"), padding=(10, 6))
     style.configure("Title.TLabel", background=SURFACE, foreground=TEXT, font=(name, 12, "bold"))
     style.configure("Intro.TLabel", background=BG, foreground=TEXT, font=(name, 20, "bold"))
     style.configure("Strong.TLabel", background=SURFACE, foreground=TEXT, font=(name, 10, "bold"))

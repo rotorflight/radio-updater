@@ -146,5 +146,6 @@
  "development.translationWarning": "This upstream commit has {keys} unresolved translation keys ({occurrences} occurrences).\n\nThe original Ethos compiler leaves these markers in the source package. Some labels or help text may display untranslated markers.\n\nExamples: {examples}\n\nContinue with this development package?",
  "development.details": "{package} | {branch} | {language}\nCommit: {commit}\n\nThis is a development package built locally from GitHub source.",
  "development.installOn": "Install on {card}? Keep the card connected until the update finishes.",
- "development.export": "Build and export a ZIP?"
+ "development.export": "Build and export a ZIP?",
+ "update.available": "A newer updater is available: {version}. Click to open its release page."
 }

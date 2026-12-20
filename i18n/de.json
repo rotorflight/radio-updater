@@ -146,5 +146,6 @@
  "development.translationWarning": "Dieser Upstream-Commit hat {keys} nicht aufgelöste Übersetzungsschlüssel ({occurrences} Vorkommen).\n\nDer originale Ethos-Compiler lässt diese Markierungen im Quellpaket stehen. Manche Beschriftungen oder Hilfetexte zeigen dann unübersetzte Markierungen.\n\nBeispiele: {examples}\n\nMit diesem Entwicklungspaket fortfahren?",
  "development.details": "{package} | {branch} | {language}\nCommit: {commit}\n\nDies ist ein Entwicklungspaket, lokal aus dem GitHub-Quellcode gebaut.",
  "development.installOn": "Auf {card} installieren? Lass die Karte verbunden, bis das Update fertig ist.",
- "development.export": "Bauen und als ZIP exportieren?"
+ "development.export": "Bauen und als ZIP exportieren?",
+ "update.available": "Ein neuerer Updater ist verfügbar: {version}. Klicke, um seine Release-Seite zu öffnen."
 }
