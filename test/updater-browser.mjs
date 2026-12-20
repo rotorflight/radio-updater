@@ -117,7 +117,7 @@ try {
     !document.querySelector("#catalog-state").textContent.includes("..."));
   const log = fallback.page.waitForEvent("download");
   await fallback.page.locator("#save-log").click();
-  check((await readFile(await (await log).path(), "utf8")).includes("Hosted catalogue"), "activity log can be saved");
+  check((await readFile(await (await log).path(), "utf8")).match(/Hosted catalogue|Gehosteter Katalog/) !== null, "activity log can be saved");
 
   await fallback.page.locator("#include-test").setChecked(byId("lua-scripts").channel !== "release");
   await scriptsRow.locator("select[data-field=version]").selectOption(byId("lua-scripts").tag);
@@ -125,6 +125,13 @@ try {
   await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).click();
   const download = await downloaded;
   check(await sha256(await readFile(await download.path())) === byId("lua-scripts").sha256, "unsupported-browser download matches official digest");
+  await fallback.page.evaluate(() => navigator.serviceWorker.ready);
+  await fallback.context.setOffline(true);
+  await fallback.page.reload();
+  await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
+  check((await fallback.page.locator("#catalog-state").textContent()).startsWith("Offline catalogue") &&
+    await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).isDisabled(), "offline the page opens with the last catalogue and offers no downloads");
+  await fallback.context.setOffline(false);
   await fallback.context.close();
 
   const edge = await newContext();

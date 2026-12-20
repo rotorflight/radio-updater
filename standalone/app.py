@@ -53,6 +53,7 @@ class PackageRow:
         self.language_codes = {}
         self.checked = tk.BooleanVar()
         self.touched = False
+        self.previous_file = None
         self.status = tk.StringVar(value=policy["system"])
         self.hint = tk.StringVar()
         self.metadata = tk.StringVar()
@@ -82,8 +83,16 @@ class PackageRow:
         self.touched = True
         self.changed()
 
+    def forget(self):
+        """A new card: the choice goes back to the rule, as on the web page."""
+        self.previous_file = None
+        self.touched = False
+        self.versions.set("")
+
     def load(self, releases, installed, compatible, include_test):
         old = self.selected()
+        if old is None and self.previous_file:
+            old = {"file": self.previous_file}
         self.releases = [release for release in releases if release["packageId"] == self.policy["id"]]
         self.visible = visible_releases(self.releases, include_test)
         # A card of the other radio system hides the package, as the web page does.
@@ -131,6 +140,7 @@ class PackageRow:
     def change_language(self):
         release = self.selected()
         if release:
+            self.previous_file = release["file"]
             size = f"{release['size'] / (1024 * 1024):.1f} MiB"
             self.metadata.set(size + ("" if release["channel"] == "release" else " | " + t("packages.testVersion")))
         self.changed()
@@ -186,7 +196,13 @@ class App:
         # The desktop app's extra: official branches built from source.
         self.development_button = ttk.Button(header, text=t("header.development"), command=self.open_development, style="Chrome.TButton")
         self.development_button.pack(side="right", padx=8)
-        page = ttk.Frame(root, padding=(22, 16, 22, 8))
+        # The status panel and the footer stay at the bottom; the page above them scrolls when the
+        # window is too short, so progress and the log are never pushed out of sight.
+        bottom = ttk.Frame(root, padding=(22, 0, 22, 0))
+        bottom.pack(side="bottom", fill="x")
+        area, page_holder = theme.scrollable(root)
+        area.pack(fill="both", expand=True)
+        page = ttk.Frame(page_holder, padding=(22, 16, 22, 8))
         page.pack(fill="both", expand=True)
         ttk.Label(page, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
         ttk.Label(page, text=t("intro.text"),
@@ -227,7 +243,7 @@ class App:
         head = ttk.Frame(packages, style="Panel.TFrame")
         head.pack(fill="x")
         ttk.Label(head, text=t("packages.title"), style="Title.TLabel").pack(side="left")
-        self.source = tk.StringVar(value=catalog.source)
+        self.source = tk.StringVar(value=self.source_text())
         ttk.Label(head, textvariable=self.source, style="Muted.TLabel").pack(side="right")
         theme.divider(packages)
         self.include_test = tk.BooleanVar(value=False)
@@ -261,7 +277,7 @@ class App:
         self.local_button = ttk.Button(local_row, text=t("local.install"), command=self.install_local, style="Primary.TButton")
         self.local_button.pack(side="right")
         # Installation status panel.
-        status_outer, status = theme.panel(page, fill="both", expand=True, pady=(12, 0))
+        status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
         ttk.Label(status, text=t("status.title"), style="Title.TLabel").pack(anchor="w")
         theme.divider(status)
         self.status = tk.StringVar(value=t("status.ready"))
@@ -269,12 +285,12 @@ class App:
         self.progress = ttk.Progressbar(status, mode="determinate")
         self.progress.pack(fill="x")
         ttk.Label(status, text=t("status.log"), style="Strong.TLabel").pack(anchor="w", pady=(10, 4))
-        self.log = tk.Text(status, height=5, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
+        self.log = tk.Text(status, height=4, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
                            relief="flat", highlightthickness=1, highlightbackground=theme.LINE, font=("Consolas", 9) if sys.platform == "win32" else ("Menlo", 10) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9))
         # Packed from the bottom first, so a short window shrinks the log and never hides the button.
         ttk.Button(status, text=t("status.saveLog"), command=self.save_log).pack(side="bottom", anchor="w", pady=(6, 0))
         self.log.pack(fill="both", expand=True)
-        ttk.Label(root, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(4, 8))
+        ttk.Label(bottom, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(4, 8))
         self.render()
         if first:
             root.after(100, self.poll)
@@ -290,16 +306,36 @@ class App:
         if self.development_dialog and not self.development_dialog.closed:
             self.development_dialog.close()
         kept = (self.store, self.info, self.pending, self.include_test.get(), self.log.get("1.0", "end-1c"))
+        rows = {row.policy["id"]: (row.selected()["file"] if row.selected() else row.previous_file, row.checked.get(), row.touched)
+                for row in self.rows}
+        local = self.local_package.get()
+        progress = (self.progress["value"], self.progress["maximum"])
+        status = self.status.get()
         for widget in self.root.winfo_children():
             widget.destroy()
         self.__init__(self.root, self.catalog, first=False)
         self.store, self.info, self.pending = kept[:3]
         self.include_test.set(kept[3])
-        self.source.set(self.catalog.source)
+        for row in self.rows:
+            if row.policy["id"] in rows:
+                row.previous_file, checked, row.touched = rows[row.policy["id"]]
+                row.versions.set("")  # the next render takes the kept choice, not the fresh default
+                if row.touched:
+                    row.checked.set(checked)
+        self.local_package.set(local)
+        self.progress.configure(value=progress[0], maximum=progress[1])
+        self.status.set(status)
+        self.source.set(self.source_text())
         self.log.configure(state="normal")
         self.log.insert("end", kept[4] + ("\n" if kept[4] else ""))
         self.log.configure(state="disabled")
         self.render()
+
+    def source_text(self, count=None):
+        keys = {"GitHub releases": "catalogue.github", "Hosted catalogue": "catalogue.hosted",
+                "Bundled packages": "catalogue.bundled", "Offline catalogue": "catalogue.offline"}
+        name = t(keys[self.catalog.source]) if self.catalog.source in keys else self.catalog.source
+        return name if count is None else name + " | " + t("catalogue.packages", count=count)
 
     def toggle_local(self):
         self.local_open.set(not self.local_open.get())
@@ -348,9 +384,9 @@ class App:
                 if event == "progress":
                     phase, done, total, detail = value
                     if phase != self.last_phase:
-                        self.log_line(phase)
+                        self.log_line(i18n.phase(phase))
                         self.last_phase = phase
-                    self.status.set(f"{t(phase)} ({done}/{total})" + (f" — {detail}" if detail else ""))
+                    self.status.set(f"{i18n.phase(phase)} ({done}/{total})" + (f" — {detail}" if detail else ""))
                     self.progress.configure(maximum=max(1, total), value=done)
                 else:
                     self.busy = False
@@ -378,8 +414,8 @@ class App:
                 return self.catalog.releases, str(error)
         def loaded(result):
             releases, error = result
-            self.source.set(self.catalog.source + f" | {len(releases)} packages")
-            self.log_line(t("catalogue.count", source=self.catalog.source, count=len(releases)))
+            self.source.set(self.source_text(len(releases)))
+            self.log_line(t("catalogue.count", source=self.source_text(), count=len(releases)))
             if error:
                 self.status.set(t("catalogue.githubUnavailable"))
                 self.log_line(error)
@@ -398,6 +434,8 @@ class App:
                     raise ValueError(t("card.notCard"))
                 pending = Installer(self.catalog.policies, candidate).pending()
                 self.store, self.info, self.pending = candidate, info, pending
+                for row in self.rows:
+                    row.forget()
                 self.log_line(t("status.selected", path=path, system=info["system"]))
                 self.render()
             except Exception as error:

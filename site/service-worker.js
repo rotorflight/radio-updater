@@ -11,7 +11,8 @@ const CACHE_VERSION = `${CACHE_PREFIX}__UPDATER_VERSION__`;
 const APP_SHELL = __APP_SHELL__;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.addAll(APP_SHELL)));
+  // cache: "reload" skips the HTTP cache, so a new build never stores files of the previous one.
+  event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: "reload" })))));
   self.skipWaiting();
 });
 
@@ -31,10 +32,16 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).then((response) => {
       if (response.ok) {
         const copy = response.clone();
-        caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+        event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(url.pathname, copy)));
       }
       return response;
-    }).catch(() => caches.open(CACHE_VERSION).then((cache) => cache.match(request)).then((hit) => hit ?? Response.error())));
+    }).catch(() => caches.open(CACHE_VERSION).then((cache) => cache.match(url.pathname)).then((hit) => {
+      if (!hit) return Response.error();
+      // Tells the page this is the last copy, not the live catalogue.
+      const headers = new Headers(hit.headers);
+      headers.set("x-updater-offline", "1");
+      return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers });
+    })));
     return;
   }
   event.respondWith(caches.open(CACHE_VERSION).then((cache) => cache.match(request, { ignoreSearch: true }))

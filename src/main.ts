@@ -4,7 +4,7 @@ import { arrayBuffer, isHash, sha256 } from "./hash.js";
 import { canSwitchEthos, switchEthosToStorage } from "./hid.js";
 import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
-import { language, languages, loadLanguage, t, translatePage } from "./i18n.js";
+import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,7 +41,7 @@ function progress(event: Progress) {
   if (lastPhase !== event.phase || event.done === 0) { logActivity(event.phase); lastPhase = event.phase; }
   const bar = el<HTMLProgressElement>("progress");
   bar.hidden = false; bar.max = Math.max(1, event.total); bar.value = event.total ? event.done : 0;
-  el("progress-label").textContent = t(event.phase) + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
+  el("progress-label").textContent = phase(event.phase) + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
   el("progress-file").textContent = event.detail ?? "";
 }
 function finishProgress(message: string) {
@@ -90,6 +90,7 @@ function updateAvailability() {
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
   input("include-test").disabled = busy;
+  select("ui-language").disabled = busy;
   button("switch-ethos").disabled = busy;
   button("install-selected").disabled = busy || catalogueSource === "bundled-metadata" || !!session?.pending ||
     ![...choices].some(([id, choice]) => choice.checked && compatible(id));
@@ -178,7 +179,7 @@ function renderPackages() {
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = choice.release.asset; anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
       finishProgress(t("status.zipReady"));
-      result("SHA-256 " + choice.release.sha256 + (verifiedBy === "github" ? catalogueSource === "github" ? " | matches the official GitHub asset digest." : " | checked against GitHub and catalogue." : " | checked against catalogue; GitHub digest unavailable."));
+      result("SHA-256 " + choice.release.sha256 + " | " + t(verifiedBy === "github" ? catalogueSource === "github" ? "verify.githubDigest" : "verify.githubAndCatalogue" : "verify.catalogueOnly"));
     }));
     const fields = document.createElement("div"); fields.className = "fields";
     fields.append(field(t("packages.version"), versions), field(t("packages.language"), languages));
@@ -210,13 +211,20 @@ async function runAction(work: () => Promise<void>) {
   } finally { busy = false; updateAvailability(); }
 }
 
+function catalogueLabel() {
+  return t({ github: "catalogue.github", hosted: "catalogue.hosted", bundled: "catalogue.bundled", "bundled-metadata": "catalogue.offline" }[catalogueSource]);
+}
+function showCatalogueState() {
+  el("catalog-state").textContent = catalogue ? catalogueLabel() + " | " + new Date(catalogue.generatedAt).toLocaleDateString(language()) : t("packages.loading");
+}
+
 async function loadCatalogue() {
   try {
     const loaded = await service.loadCatalog(base);
     catalogue = loaded.catalogue;
     catalogueSource = loaded.source;
-    const label = t({ github: "catalogue.github", hosted: "catalogue.hosted", bundled: "catalogue.bundled", "bundled-metadata": "catalogue.offline" }[catalogueSource]);
-    el("catalog-state").textContent = label + " | " + new Date(catalogue.generatedAt).toLocaleDateString();
+    const label = catalogueLabel();
+    showCatalogueState();
     logActivity(t("catalogue.count", { source: label, count: catalogue.releases.length }));
     notice(catalogueSource === "bundled-metadata" ? t("catalogue.githubUnavailable") : "");
   } catch (error) {
@@ -234,7 +242,7 @@ async function installSelected() {
   for (const release of selected) {
     progress({ phase: t("status.downloadingAsset", { asset: release.asset }), done: 0, total: 1 });
     const { bytes, verifiedBy } = await service.download(release, base);
-    verified.push(release.asset + (verifiedBy === "github" ? catalogueSource === "github" ? " (GitHub asset digest)" : " (GitHub + catalogue)" : " (catalogue)"));
+    verified.push(release.asset + " (" + t(verifiedBy === "github" ? catalogueSource === "github" ? "verify.shortGithub" : "verify.shortBoth" : "verify.shortCatalogue") + ")");
     await service.install(release, bytes, progress);
     const choice = choices.get(release.packageId); if (choice) choice.checked = false;
     await refreshCard();
@@ -312,13 +320,15 @@ await loadLanguage(base).catch((error) => console.error(error));
 const languageSelect = select("ui-language");
 for (const [code, name] of Object.entries(languages)) languageSelect.append(option(code, name));
 languageSelect.value = language();
+// Disabled while an operation runs; switching re-labels the page and keeps every choice.
 languageSelect.addEventListener("change", () => void loadLanguage(base, languageSelect.value).then(() => {
-  translatePage(); showCard(); renderPackages(); if (catalogue) void loadCatalogue();
+  translatePage(); showCard(); renderPackages(); showCatalogueState();
 }));
 translatePage();
+el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
-void runAction(loadCatalogue);
-// Installable as an app and usable offline, like the Configurator's web build.
+// Registered before the first catalogue load, so that load already goes through it and is kept for offline use.
 if ("serviceWorker" in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));
+  await navigator.serviceWorker.register("./service-worker.js").catch((error) => logActivity(t("status.offlineUnavailable", { error: errorText(error) })));
 }
+void runAction(loadCatalogue);

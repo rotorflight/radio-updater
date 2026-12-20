@@ -403,6 +403,53 @@
    "visible": [],
    "preferred": null,
    "hint": "packages.hintNothing"
+  },
+  {
+   "name": "same date: versions compare as numbers, text without case",
+   "releases": [
+    {
+     "file": "x1",
+     "channel": "release",
+     "version": "2.0a",
+     "tag": "v2.0a",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "x2",
+     "channel": "release",
+     "version": "2.10",
+     "tag": "v2.10",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "x3",
+     "channel": "release",
+     "version": "2.0A",
+     "tag": "v2.0A",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "x4",
+     "channel": "release",
+     "version": "2.9",
+     "tag": "v2.9",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": null,
+   "visible": [
+    "x2",
+    "x4",
+    "x1",
+    "x3"
+   ],
+   "preferred": "x2",
+   "hint": ""
   }
  ],
  "labels": [

@@ -24,13 +24,19 @@ export function pickLanguage(available: string[], stored: string | null, preferr
   return "en";
 }
 
+let request = 0;
 export async function loadLanguage(root: URL, code?: string) {
+  const mine = ++request;
   languages = await fetchJson(new URL("i18n/languages.json", root)).catch(() => ({ en: "English" }));
   base = await fetchJson(new URL("i18n/en.json", root));
   let stored: string | null = null;
   try { stored = localStorage.getItem(STORE); } catch { /* storage may be blocked */ }
   current = code ?? pickLanguage(Object.keys(languages), stored, navigator.languages ?? [navigator.language]);
-  strings = current === "en" ? base : await fetchJson(new URL("i18n/" + current + ".json", root)).catch(() => base);
+  const chosen = current;
+  const loaded = chosen === "en" ? base : await fetchJson(new URL("i18n/" + chosen + ".json", root)).catch(() => base);
+  // A later switch wins over a slower earlier one.
+  if (mine !== request) return;
+  current = chosen; strings = loaded;
   document.documentElement.lang = current;
   if (code) { try { localStorage.setItem(STORE, code); } catch { /* not kept */ } }
 }
@@ -40,6 +46,12 @@ export function language() { return current; }
 export function t(key: string, values: Record<string, string | number> = {}): string {
   const text = strings[key] ?? base[key] ?? key;
   return text.replace(/\{(\w+)\}/g, (match, name) => name in values ? String(values[name]) : match);
+}
+
+/** A progress step from the install code, translated where a text exists for it. */
+export function phase(text: string): string {
+  const key = "phase." + text, translated = t(key);
+  return translated === key ? text : translated;
 }
 
 /** Elements carry data-i18n (text) or data-i18n-placeholder (input placeholder). */

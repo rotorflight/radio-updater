@@ -13,13 +13,7 @@ def confirm_translation_warnings(release, parent):
     if not warning:
         return True
     examples = ", ".join(warning["examples"][:4])
-    message = (
-        f"This upstream commit has {warning['keys']} unresolved translation keys "
-        f"({warning['occurrences']} occurrences).\n\n"
-        "The original Ethos compiler leaves these markers in the source package. "
-        "Some labels or help text may display untranslated markers.\n\n"
-        f"Examples: {examples}\n\nContinue with this development package?"
-    )
+    message = t("development.translationWarning", keys=warning["keys"], occurrences=warning["occurrences"], examples=examples)
     return messagebox.askyesno(t("development.warning"), message, parent=parent)
 
 class DevelopmentDialog:
@@ -136,14 +130,12 @@ class DevelopmentDialog:
             return
         if install and (self.app.store is None or self.app.pending or not self.app.compatible(key)):
             return
-        details = (f"{self.package.get()} | {branch.name} | {language}\n"
-                   f"Commit: {branch.commit}\n\n"
-                   "This is a development package built locally from GitHub source.")
+        details = t("development.details", package=self.package.get(), branch=branch.name, language=language, commit=branch.commit)
         path = None
         if install:
-            details += f"\n\nInstall on {self.app.store.root}? Keep the card connected until the update finishes."
+            details += "\n\n" + t("development.installOn", card=self.app.store.root)
         else:
-            details += "\n\nBuild and export a ZIP?"
+            details += "\n\n" + t("development.export")
         if not messagebox.askyesno(t("development.confirm"), details, parent=self.window):
             return
         if not install:

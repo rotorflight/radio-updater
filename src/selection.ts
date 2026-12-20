@@ -6,11 +6,23 @@ const channelOrder: Record<Channel, number> = { release: 0, candidate: 1, snapsh
 
 export interface Installed { version?: string | null; language?: string | null }
 
+// Numbers compare as numbers, text without regard to case; the Python side uses the same key.
+function natural(version: string): [number, number, string][] {
+  return (version.match(/\d+|\D+/g) ?? []).map((part) => /^\d+$/.test(part) ? [0, Number(part), ""] : [1, 0, part.toLowerCase()]);
+}
+function compareNatural(a: string, b: string): number {
+  const x = natural(a), y = natural(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    for (let j = 0; j < 3; j++) if (x[i][j] !== y[i][j]) return x[i][j] < y[i][j] ? -1 : 1;
+  }
+  return x.length - y.length;
+}
+
 /** Releases first, then release candidates and snapshots; newest first within each. */
 export function sortReleases(releases: Release[]): Release[] {
   return [...releases].sort((a, b) => channelOrder[a.channel] - channelOrder[b.channel] ||
     Date.parse(b.published ?? "1970-01-01") - Date.parse(a.published ?? "1970-01-01") ||
-    b.version.localeCompare(a.version, undefined, { numeric: true }));
+    compareNatural(b.version, a.version));
 }
 
 /** Without "Include test versions" a row offers releases only. */

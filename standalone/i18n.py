@@ -102,3 +102,10 @@ def t(key, **values):
     for name, value in values.items():
         text = text.replace("{" + name + "}", str(value))
     return text
+
+
+def phase(text):
+    """A progress step from the install code, translated where a text exists for it."""
+    key = "phase." + text
+    translated = t(key)
+    return text if translated == key else translated

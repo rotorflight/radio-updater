@@ -50,7 +50,10 @@ export class UpdaterService {
     }
     const response = await fetch(new URL("catalog.json", base), { cache: "no-store" });
     if (!response.ok) throw new Error("HTTP " + response.status);
-    return { catalogue: validateCatalog(await response.json()), source: "hosted" };
+    // The service worker marks the copy it answers with when the network is gone: ZIPs cannot be
+    // downloaded then, so the page treats it as the offline catalogue.
+    const offline = response.headers.get("x-updater-offline") === "1";
+    return { catalogue: validateCatalog(await response.json()), source: offline ? "bundled-metadata" : "hosted" };
   }
 
   async download(release: Release, base: URL) {

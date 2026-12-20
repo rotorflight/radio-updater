@@ -91,3 +91,34 @@ def divider(parent):
     line = tk.Frame(parent, background=LINE, height=1)
     line.pack(fill="x", pady=(8, 6))
     return line
+
+
+def scrollable(parent):
+    """A vertically scrolling area for the page content; the status panel stays outside it."""
+    outer = ttk.Frame(parent)
+    canvas = tk.Canvas(outer, background=BG, highlightthickness=0, borderwidth=0)
+    bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+    inner = ttk.Frame(canvas)
+    window = canvas.create_window((0, 0), window=inner, anchor="nw")
+    canvas.configure(yscrollcommand=bar.set)
+
+    def fit(_event=None):
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        needed = inner.winfo_reqheight() > canvas.winfo_height()
+        if needed and not bar.winfo_ismapped():
+            bar.pack(side="right", fill="y")
+        elif not needed and bar.winfo_ismapped():
+            bar.pack_forget()
+            canvas.yview_moveto(0)
+
+    inner.bind("<Configure>", fit)
+    canvas.bind("<Configure>", lambda event: (canvas.itemconfigure(window, width=event.width), fit()))
+
+    def wheel(event):
+        if bar.winfo_ismapped():
+            canvas.yview_scroll(-1 if (event.delta > 0 or event.num == 4) else 1, "units")
+
+    for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        canvas.bind_all(sequence, wheel, add="+")
+    canvas.pack(side="left", fill="both", expand=True)
+    return outer, inner
