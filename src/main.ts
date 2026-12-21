@@ -3,7 +3,7 @@ import { arrayBuffer } from "./hash.js";
 import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
 import { bestBuild, type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
-import { policies, policyFor } from "./policies.js";
+import { edgetxAdvice, edgetxLevel, type EdgetxLevel, policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
@@ -199,6 +199,19 @@ function compatible(id: PackageId) { return session?.card.system === policyFor(i
 /** Only the open tab's packages are installed; a tick on the other tab is kept for when it is open again. */
 function onTab(id: PackageId) { return policyFor(id).system === systemTab; }
 
+/** The advice on the EdgeTX the card's radio runs (card summary), the same as the desktop app's. */
+function edgetxAdviceLevel(): EdgetxLevel {
+  return session?.card.system === "EdgeTX" ? edgetxLevel(session.card.firmware) : null;
+}
+function edgetxAdviceText(level: Exclude<EdgetxLevel, null>) {
+  const values = { found: session!.card.firmware!, floor: edgetxAdvice.floor, recommended: edgetxAdvice.recommended };
+  return t(level === "unsupported" ? "card.edgetxUnsupported" : "card.edgetxOlder", values);
+}
+/** A confirmation that installs RFSuite for EdgeTX on a radio whose EdgeTX it does not run on carries the warning. */
+function withEdgetxWarning(question: string, ids: readonly PackageId[]) {
+  return ids.includes(edgetxAdvice.packageId) && edgetxAdviceLevel() === "unsupported" ? question + "\n\n" + edgetxAdviceText("unsupported") : question;
+}
+
 function showCard() {
   const dot = el("card-dot");
   dot.classList.toggle("ready", !!session && session.card.system !== "unknown");
@@ -221,6 +234,9 @@ function showCard() {
   if (session?.card.firmware) add(t("card.firmware"), session.card.firmware);
   for (const installed of session?.card.packages ?? []) add(policyFor(installed.id).name, (installed.version ?? t("card.versionUnknown")) + (installed.language ? " | " + installed.language : ""));
   if (session?.card.leftovers.length) add(t("card.previous"), session.card.leftovers.join(", "));
+  const level = edgetxAdviceLevel(), advice = el("card-advice");
+  advice.hidden = !level; advice.classList.toggle("warning", level === "unsupported");
+  advice.textContent = level ? edgetxAdviceText(level) : "";
   const pending = session?.pending;
   el("recovery").hidden = !pending;
   if (pending) {
@@ -462,7 +478,8 @@ async function loadCatalogue() {
 async function installSelected() {
   const selected = [...choices].filter(([id, choice]) => compatible(id) && onTab(id) && choice.checked).map(([, choice]) => choice.release);
   if (!selected.length) throw new Error(t("error.selectPackage"));
-  if (!window.confirm(t("confirm.installSelected", { list: selected.map((release) => policyFor(release.packageId).name + " " + release.version).join(", "), card: session!.label }))) return;
+  if (!window.confirm(withEdgetxWarning(t("confirm.installSelected", { list: selected.map((release) => policyFor(release.packageId).name + " " + release.version).join(", "), card: session!.label }),
+    selected.map((release) => release.packageId)))) return;
   const verified: string[] = [];
   for (const release of selected) {
     progress({ phase: t("status.downloadingAsset", { asset: release.asset }), done: 0, total: 1 });
@@ -513,7 +530,7 @@ async function installLocal() {
   showLocalFound(found);
   logActivity(t("local.found", { name: policyFor(id).name, version: localVersion(release) }) + " " +
     t(check === "official" ? "local.checkOfficial" : check === "checksum" ? "local.checkChecksum" : "local.unverifiedShort"));
-  const question = t("confirm.installOn", { name: policyFor(id).name, version: localVersion(release), card: session!.label });
+  const question = withEdgetxWarning(t("confirm.installOn", { name: policyFor(id).name, version: localVersion(release), card: session!.label }), [id]);
   // An unchecked ZIP needs its own explicit yes: the warning is part of the question.
   if (!window.confirm(check === "unverified" ? t("local.unverified") + "\n\n" + question : question)) {
     result(t("local.cancelled"));

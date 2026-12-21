@@ -18,6 +18,8 @@
  "card.radio": "Sender",
  "card.firmware": "Firmware",
  "card.previous": "Alter Code",
+ "card.edgetxUnsupported": "RFSuite for EdgeTX läuft nicht auf EdgeTX {found}; es braucht EdgeTX {floor} oder neuer. Aktualisiere zuerst EdgeTX.",
+ "card.edgetxOlder": "EdgeTX {found} gefunden. EdgeTX {recommended} wird empfohlen.",
  "card.versionUnknown": "Version unbekannt",
  "card.secure": "Öffne diese Seite über HTTPS, um Downloads zu prüfen oder auf die Karte zuzugreifen.",
  "card.permission": "Der Browser bzw. die Desktop-App fragt nach der Erlaubnis, auf die gewählte Karte zuzugreifen.",

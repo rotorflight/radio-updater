@@ -37,6 +37,29 @@ POLICY_KEYS = ("edgetx-suite", "lua-scripts", "ethos-suite")
 VERSION = re.compile(r"[0-9][0-9A-Za-z.-]{0,80}")
 UNKNOWN_VERSION = "unknown"  # recorded for a local ZIP whose own files name no version
 CORE_LAYOUTS = ("SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite")
+# The EdgeTX a card's radio runs, held against what RFSuite for EdgeTX needs: below "floor" the suite
+# does not run, below "recommended" a newer EdgeTX is advised. The same numbers as the web page's
+# (src/policies.ts edgetxAdvice); they change with an updater release. The Lua Scripts have none.
+EDGETX_ADVICE = {"packageId": "edgetx-suite", "floor": "2.11.0", "recommended": "2.12.6"}
+_EDGETX_RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)", re.ASCII)
+
+
+def _edgetx_version(text):
+    """A release version as EdgeTX writes it to RADIO/radio.yml; a nightly, a release candidate or a
+    custom build is not compared and gets no advice (the web page's edgetxVersion)."""
+    match = _EDGETX_RELEASE.fullmatch(text or "")
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def edgetx_level(firmware):
+    """The advice for a card's EdgeTX: unsupported below the floor, older below the recommended
+    EdgeTX, else None (the web page's edgetxLevel)."""
+    found = _edgetx_version(firmware)
+    if found is None:
+        return None
+    if found < _edgetx_version(EDGETX_ADVICE["floor"]):
+        return "unsupported"
+    return "older" if found < _edgetx_version(EDGETX_ADVICE["recommended"]) else None
 
 
 def sha(data):

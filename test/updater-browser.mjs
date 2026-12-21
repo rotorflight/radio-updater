@@ -565,6 +565,40 @@ try {
     "a ZIP that is no known package is refused naming what it holds");
   await refusedLocal(zipFiles({ ...suiteFiles, ...luaFiles }), en["error.localAmbiguous"].replace("{packages}", "RFSuite for EdgeTX, Rotorflight Lua Scripts"),
     "a ZIP that matches more than one package is refused");
+  // The EdgeTX the radio runs (semver: in RADIO/radio.yml), as the desktop app advises on it: below
+  // 2.11 a warning that the suite does not run, below 2.12.6 a quiet hint, else nothing.
+  const fill = (key, values) => Object.entries(values).reduce((text, [name, value]) => text.replace("{" + name + "}", value), en[key]);
+  const unsupported = (found) => fill("card.edgetxUnsupported", { found, floor: "2.11.0" });
+  const advice = async (semver) => {
+    await seed(edge.page, { "RADIO/radio.yml": "board: tx16smk3\nsemver: " + semver + "\n" });
+    await cardSelected(edge.page, "EdgeTX");
+    await edge.page.waitForFunction((semver) => [...document.querySelectorAll("#card-details dd")].some((d) => d.textContent === semver), semver);
+    const box = edge.page.locator("#card-advice");
+    return { hidden: await box.isHidden(), text: await box.textContent(), warning: await box.evaluate((b) => b.classList.contains("warning")) };
+  };
+  for (const [semver, expected] of [["2.10.5", "unsupported"], ["2.11.0", "older"], ["2.12.5", "older"], ["2.12.6", null], ["3.0.0", null], ["2.12.6-nightly", null]]) {
+    const shown = await advice(semver);
+    check(expected === "unsupported" ? !shown.hidden && shown.warning && shown.text === unsupported(semver) :
+      expected === "older" ? !shown.hidden && !shown.warning && shown.text === fill("card.edgetxOlder", { found: semver, recommended: "2.12.6" }) :
+      shown.hidden && shown.text === "", "EdgeTX " + semver + " on the card: " + (expected ?? "no advice"));
+  }
+  await advice("2.10.5");
+  local = await installLocal(zipFiles(suiteFiles));
+  check(edge.page.dialogs[0].endsWith("\n\n" + unsupported("2.10.5")) && local.message === en["local.cancelled"],
+    "below EdgeTX 2.11 the confirmation for RFSuite for EdgeTX carries the warning");
+  local = await installLocal(zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.3.0"' }));
+  check(!edge.page.dialogs[0].includes(unsupported("2.10.5")), "the Lua Scripts are installed without it");
+  await edge.page.locator("#tab-download").click();
+  edge.page.dialogs = [];
+  await choose(edge.page, "edgetx-suite");
+  await edge.page.locator("#install-selected").click();
+  await edge.page.waitForFunction(() => !document.querySelector("#choose-card").disabled);
+  check(edge.page.dialogs[0]?.endsWith("\n\n" + unsupported("2.10.5")), "and so does the Download tab's confirmation");
+  await advice("2.12.5");
+  await edge.page.locator("#tab-local").click();
+  local = await installLocal(zipFiles(suiteFiles));
+  check(!edge.page.dialogs[0].includes(unsupported("2.12.5")) && !edge.page.dialogs[0].includes("EdgeTX 2.12.6 is recommended"), "from EdgeTX 2.11 on the confirmation has no warning");
+  await advice("2.12.6");
   edge.page.answerDialog = undefined;
   check(edge.errors.length === 0, "EdgeTX UI no uncaught errors");
   await edge.context.close();

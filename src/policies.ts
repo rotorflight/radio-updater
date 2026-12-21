@@ -92,3 +92,28 @@ export function detectPackages(paths: readonly string[]): PackageId[] {
     return policy.requiredFiles.every((required) => present.has(key(required)));
   }).map((policy) => policy.id);
 }
+
+/**
+ * The EdgeTX a card's radio runs, held against what RFSuite for EdgeTX needs: below `floor` the suite
+ * does not run, below `recommended` a newer EdgeTX is advised. Fixed here, they change with an
+ * updater release; the desktop app holds the same numbers (standalone/core.py EDGETX_ADVICE).
+ * The Rotorflight Lua Scripts have no such numbers.
+ */
+export const edgetxAdvice = { packageId: "edgetx-suite", floor: "2.11.0", recommended: "2.12.6" } as const;
+export type EdgetxLevel = "unsupported" | "older" | null;
+/** A release version as EdgeTX writes it to RADIO/radio.yml (`semver: 2.12.6`); anything else (a
+ * nightly, a release candidate, a custom build) is not compared and gets no advice. */
+const edgetxVersion = (text: string | null): number[] | null => {
+  const match = text?.match(/^(\d+)\.(\d+)\.(\d+)$/);
+  return match ? match.slice(1).map(Number) : null;
+};
+const before = (a: number[], b: number[]) => {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+};
+export function edgetxLevel(firmware: string | null): EdgetxLevel {
+  const found = edgetxVersion(firmware);
+  if (!found) return null;
+  if (before(found, edgetxVersion(edgetxAdvice.floor)!)) return "unsupported";
+  return before(found, edgetxVersion(edgetxAdvice.recommended)!) ? "older" : null;
+}

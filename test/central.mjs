@@ -5,7 +5,7 @@ import { preparePackage } from "../dist/app/prepare.js";
 import { installPackage, resumeInstallation, cancelInstallation, pendingTransaction } from "../dist/app/transaction.js";
 import { recognise } from "../dist/app/recognise.js";
 import { matchAsset, channelForTag, validateCatalog } from "../dist/app/catalog.js";
-import { policies } from "../dist/app/policies.js";
+import { edgetxAdvice, edgetxLevel, policies } from "../dist/app/policies.js";
 import { MemoryCard, zipFiles, localRelease, suiteFiles, luaFiles, ethosFiles, edgetxCard, ethosCard } from "./fixtures.mjs";
 
 const suite = zipFiles(suiteFiles), suiteRelease = localRelease("edgetx-suite", suite);
@@ -199,3 +199,25 @@ if (process.env.REAL_PACKAGES === "1") {
     console.log(id, prepared.files.length, prepared.files.reduce((sum, f) => sum + f.size, 0));
   });
 }
+
+// The advice on the EdgeTX the radio runs (issue #14), read from RADIO/radio.yml as the card summary does.
+const edgetxFixtures = [["2.10.5", "unsupported"], ["2.11.0", "older"], ["2.12.5", "older"], ["2.12.6", null], ["3.0.0", null],
+  ["2.12.6-nightly", null], ["custom", null]];
+test("the EdgeTX on the card: below 2.11 a warning, below 2.12.6 a hint, from 2.12.6 on and unparsable nothing", async () => {
+  for (const [semver, level] of edgetxFixtures) {
+    const card = new MemoryCard();
+    await card.put("RADIO/radio.yml", "board: gx15\nsemver: " + semver + "\n");
+    const info = await recognise(card);
+    assert.equal(info.firmware, semver);
+    assert.equal(edgetxLevel(info.firmware), level, semver);
+  }
+  assert.equal(edgetxLevel(null), null);
+  assert.equal(edgetxLevel("2.12"), null, "only a full release version is compared");
+});
+
+test("the EdgeTX advice numbers are the same in the web page and the desktop app", async () => {
+  const core = await readFile(new URL("../standalone/core.py", import.meta.url), "utf8");
+  const desktop = JSON.parse(core.match(/^EDGETX_ADVICE = (\{.*\})$/m)[1]);
+  assert.deepEqual(desktop, { ...edgetxAdvice });
+  assert.deepEqual({ ...edgetxAdvice }, { packageId: "edgetx-suite", floor: "2.11.0", recommended: "2.12.6" });
+});

@@ -12,7 +12,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, UNKNOWN_VERSION, LocalZipError, empty_hint, fetch, preferred_release,
+from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, preferred_release,
                   changelog_page, notes_for, release_page,
                   preselected, recognise, visible_releases, version_label as release_label)
 import theme
@@ -406,7 +406,11 @@ class App:
         self.card_name = tk.StringVar(value=t("card.none"))
         ttk.Label(state, textvariable=self.card_name, style="Strong.TLabel", wraplength=230).pack(side="left")
         self.card_label = tk.StringVar(value=t("card.hint.none"))
-        ttk.Label(card, textvariable=self.card_label, style="Muted.TLabel", wraplength=250).pack(anchor="w", fill="x")
+        self.card_label_widget = ttk.Label(card, textvariable=self.card_label, style="Muted.TLabel", wraplength=250)
+        self.card_label_widget.pack(anchor="w", fill="x")
+        # The advice on the card's EdgeTX (the web page's card-advice): a warning or a quiet hint.
+        self.card_advice = tk.StringVar(value="")
+        self.card_advice_label = ttk.Label(card, textvariable=self.card_advice, style="Muted.TLabel", wraplength=250)
         # Step 1 for Ethos (on the Ethos tab): storage mode; then the drive (the web page's order too).
         self.switch_ethos = ttk.Button(card, text=t("card.step1"), command=self.switch_ethos_storage)
         # Cards found on this computer, as the EdgeTX suite updater lists them; only recognised
@@ -931,10 +935,19 @@ class App:
                 details.append(f"{self.catalog.policies[package]['name']}: {installed[0] or t('card.versionUnknown')}" +
                                (f" | {installed[1]}" if installed[1] else ""))
             self.card_label.set("\n".join(x for x in details if x) or t("card.hint.ready"))
+            level = self.edgetx_level()
+            self.card_advice.set(self.edgetx_advice(level) if level else "")
+            self.card_advice_label.configure(style="Warning.TLabel" if level == "unsupported" else "Muted.TLabel")
+            if level:
+                self.card_advice_label.pack(anchor="w", fill="x", pady=(6, 0), after=self.card_label_widget)
+            else:
+                self.card_advice_label.pack_forget()
             self.card_dot.itemconfigure(self.dot, fill=theme.SUCCESS if ready else theme.WARNING)
         else:
             self.card_name.set(t("card.none"))
             self.card_label.set(t("card.hint.none"))
+            self.card_advice.set("")
+            self.card_advice_label.pack_forget()
             self.card_dot.itemconfigure(self.dot, fill=theme.IDLE)
         if self.pending:
             release = self.pending["release"]
@@ -986,8 +999,23 @@ class App:
         state(self.repair_button, enabled and self.pending is not None and self.pending["phase"] != "complete")
         state(self.cancel_button, enabled and self.pending is not None and self.pending["phase"] in ("staging", "ready"))
 
-    def confirm(self, title):
-        return messagebox.askyesno(t("app.title"), t("confirm.card", action=title, card=self.store.root))
+    def edgetx_level(self):
+        """The advice on the EdgeTX the card's radio runs (the web page's edgetxAdviceLevel)."""
+        return edgetx_level(self.info["firmware"]) if self.info and self.info["system"] == "EdgeTX" else None
+
+    def edgetx_advice(self, level):
+        return t("card.edgetxUnsupported" if level == "unsupported" else "card.edgetxOlder", found=self.info["firmware"],
+                 floor=EDGETX_ADVICE["floor"], recommended=EDGETX_ADVICE["recommended"])
+
+    def with_edgetx_warning(self, question, packages):
+        """A confirmation that installs RFSuite for EdgeTX on a radio whose EdgeTX it does not run on
+        carries the warning (the web page's withEdgetxWarning)."""
+        if EDGETX_ADVICE["packageId"] in packages and self.edgetx_level() == "unsupported":
+            return question + "\n\n" + self.edgetx_advice("unsupported")
+        return question
+
+    def confirm(self, title, packages=()):
+        return messagebox.askyesno(t("app.title"), self.with_edgetx_warning(t("confirm.card", action=title, card=self.store.root), packages))
 
     def install(self):
         """Download the chosen releases and build the chosen development commits, then install all
@@ -1010,7 +1038,7 @@ class App:
             return
         names = [release["asset"] if release else f"{self.catalog.policies[package]['name']} {branch.name} {branch.commit[:7]}"
                  for package, release, branch, _ in chosen]
-        if not self.confirm(t("confirm.install", list=", ".join(names))):
+        if not self.confirm(t("confirm.install", list=", ".join(names)), [package for package, *_ in chosen]):
             return
         policies, store = self.catalog.policies, self.store
 
@@ -1109,7 +1137,8 @@ class App:
             self.show_local_found(release, check)
             line = {"official": "local.checkOfficial", "checksum": "local.checkChecksum"}.get(check, "local.unverifiedShort")
             self.log_line(t("local.found", name=name, version=self.local_version(release)) + " " + t(line))
-            question = t("confirm.installOn", name=name, version=self.local_version(release), card=self.store.root)
+            question = self.with_edgetx_warning(t("confirm.installOn", name=name, version=self.local_version(release), card=self.store.root),
+                                                [release["packageId"]])
             # An unchecked ZIP needs its own explicit yes: the warning is part of the question.
             if check == "unverified":
                 accepted = messagebox.askyesno(t("app.title"), t("local.unverified") + "\n\n" + question,
