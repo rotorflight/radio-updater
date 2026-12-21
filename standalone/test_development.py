@@ -7,9 +7,9 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from core import CardStore, Catalogue, Installer, policy_for_release, prepare, recognise, sha
+from core import CardStore, Catalogue, Installer, LocalZipError, policy_for_release, prepare, recognise, sha
 from development import (Branch, SourceTree, build_archive, discover_branches,
-                         discover_languages, download_and_build, local_development_release)
+                         discover_languages, download_and_build, examine_local_zip)
 from self_test import CATALOGUE, EDGE_CARD, ETHOS_CARD, FaultStore, populate
 
 SHA = "1234567890abcdef1234567890abcdef12345678"
@@ -97,7 +97,7 @@ class DevelopmentTests(unittest.TestCase):
         release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source)
         rebuilt, repeated = build_archive(self.policies, "lua-scripts", BRANCH, "all", source)
         self.assertEqual((release, data), (rebuilt, repeated))
-        self.assertEqual(local_development_release(self.policies, "lua-scripts", release["asset"], data, sha(data)), release)
+        self.assertEqual(examine_local_zip(self.policies, "lua-scripts", release["asset"], data, sha(data)), (release, "checksum"))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             populate(root, EDGE_CARD)
@@ -128,13 +128,18 @@ class DevelopmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "permitted package layout"):
             build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", malicious))
 
-    def test_local_zip_requires_expected_sha256(self):
+    def test_local_zip_entered_sha256_must_match(self):
         release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", LUA))
-        for expected in ("0" * 64, "", "not a hash"):
-            with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, "SHA-256"):
-                local_development_release(self.policies, "lua-scripts", release["asset"], data, expected)
-        self.assertEqual(local_development_release(self.policies, "lua-scripts", release["asset"], data,
-                                                   sha(data).upper()), release)
+        for expected, key in (("0" * 64, "error.hashMismatch"), ("not a hash", "error.hashFormat"), ("a" * 63, "error.hashFormat")):
+            with self.subTest(expected=expected), self.assertRaises(LocalZipError) as refused:
+                examine_local_zip(self.policies, "lua-scripts", release["asset"], data, expected)
+            self.assertEqual(refused.exception.key, key)
+        self.assertEqual(examine_local_zip(self.policies, "lua-scripts", release["asset"], data,
+                                           sha(data).upper()), (release, "checksum"))
+        # Without a SHA-256 the exported build keeps its provenance and is marked unverified.
+        unchecked, check = examine_local_zip(self.policies, "lua-scripts", release["asset"], data, "  ")
+        self.assertEqual(check, "unverified")
+        self.assertEqual(unchecked, dict(release, unverified=True))
 
     def test_ethos_warning_and_runtime_version(self):
         release, data = build_archive(self.policies, "ethos-suite", BRANCH, "en", source_archive("ethos-suite", ETHOS))

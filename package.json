@@ -11,7 +11,7 @@
     "catalog:sync": "node tools/catalog.mjs",
     "catalog:metadata": "node tools/catalog.mjs --metadata-only",
     "serve:updater": "node tools/serve-site.mjs",
-    "test:central": "npm run build && node --test test/central.mjs test/github.mjs test/safety.mjs test/version.mjs test/selection.mjs test/pwa.mjs test/i18n.mjs test/browser-store.mjs test/windows-card.mjs test/drives.mjs test/capabilities.mjs test/desktop-download.mjs test/trace.mjs test/moves.mjs test/page-update.mjs",
+    "test:central": "npm run build && node --test test/central.mjs test/github.mjs test/safety.mjs test/version.mjs test/selection.mjs test/pwa.mjs test/i18n.mjs test/browser-store.mjs test/windows-card.mjs test/drives.mjs test/capabilities.mjs test/desktop-download.mjs test/trace.mjs test/moves.mjs test/page-update.mjs test/local-zip.mjs",
     "test:browser": "node test/updater-browser.mjs",
     "desktop": "python standalone/app.py",
     "package:desktop": "python tools/package-python.py",

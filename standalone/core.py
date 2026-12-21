@@ -11,6 +11,7 @@ import tempfile
 from urllib.parse import unquote, urlsplit, urljoin
 from urllib.request import Request, urlopen
 import zipfile
+import zlib
 
 MAX_ARCHIVE = 128 * 1024 * 1024
 MAX_FILES = 20_000
@@ -31,6 +32,8 @@ TAG = re.compile(r"(release|snapshot)/([0-9][0-9A-Za-z.-]{0,80})")
 HASH = re.compile(r"[0-9a-f]{64}")
 LANGUAGE = re.compile(r"(?:all|[a-z]{2}(?:-[a-z]{2})?)")
 POLICY_KEYS = ("edgetx-suite", "lua-scripts", "ethos-suite")
+VERSION = re.compile(r"[0-9][0-9A-Za-z.-]{0,80}")
+UNKNOWN_VERSION = "unknown"  # recorded for a local ZIP whose own files name no version
 CORE_LAYOUTS = ("SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite")
 
 
@@ -265,7 +268,7 @@ def release_metadata(row):
     if (package not in POLICY_KEYS or
             not all(isinstance(row.get(k), str) for k in
                     ("tag", "version", "language", "channel", "asset", "file", "sha256")) or
-            not re.fullmatch(r"[0-9][0-9A-Za-z.-]{0,80}", row["version"]) or
+            not (VERSION.fullmatch(row["version"]) or (row["version"] == UNKNOWN_VERSION and row.get("channel") == "local")) or
             not LANGUAGE.fullmatch(row["language"]) or row["channel"] not in CHANNELS or
             not integer(row.get("size"), 1, MAX_ARCHIVE) or not HASH.fullmatch(row["sha256"])):
         raise ValueError("Invalid release metadata.")
@@ -278,6 +281,8 @@ def release_metadata(row):
     elif (match_asset(package, row["tag"], asset) != (row["version"], row["language"]) or
           channel(row["tag"]) != row["channel"] or row["file"] != f"packages/{package}/{asset}"):
         raise ValueError("Invalid catalogue asset mapping.")
+    if "unverified" in row and (row["unverified"] is not True or row["channel"] != "local"):
+        raise ValueError("Invalid local ZIP metadata.")
     if "githubAssetId" in row and not integer(row["githubAssetId"], 1, 2**53 - 1):
         raise ValueError("Invalid GitHub asset ID.")
     if "sourceBuild" in row:
@@ -427,18 +432,37 @@ def assert_archive(release, data):
         raise ValueError("Archive size or SHA-256 does not match the selected release.")
 
 
+class LocalZipError(ValueError):
+    """A refusal of a local ZIP, named by its message key (shared with the web page)."""
+    def __init__(self, key):
+        super().__init__(key)
+        self.key = key
+
+
 def verify_expected_sha256(data, expected):
-    """A local ZIP needs a digest from outside the file itself."""
+    """Check a local ZIP against the SHA-256 the pilot entered. The field is optional: True when
+    one was entered and matches, False when it was left empty; anything else is refused."""
     expected = expected.strip().lower() if isinstance(expected, str) else ""
+    if not expected:
+        return False
     if not HASH.fullmatch(expected):
-        raise ValueError("Enter the expected 64-character SHA-256 of the local ZIP.")
+        raise LocalZipError("error.hashFormat")
     if sha(data) != expected:
-        raise ValueError("The local ZIP does not match the expected SHA-256.")
+        raise LocalZipError("error.hashMismatch")
+    return True
 
 
-def local_release(package, filename, data):
-    return release_metadata(dict(packageId=package, tag="local", version="0", language="all",
-        channel="local", asset=Path(filename).name, file="", size=len(data), sha256=sha(data)))
+def local_release(package, filename, data, version="0", unverified=False):
+    return release_metadata(dict(packageId=package, tag="local", version=version, language="all",
+        channel="local", asset=Path(filename).name, file="", size=len(data), sha256=sha(data),
+        **({"unverified": True} if unverified else {})))
+
+
+def official_release(releases, package, data):
+    """The published release a local ZIP is (same package, SHA-256 and size), or None."""
+    digest = sha(data)
+    return next((r for r in releases if r["packageId"] == package and r["sha256"] == digest
+                 and r["size"] == len(data)), None)
 
 
 def ethos_root(names):
@@ -447,6 +471,31 @@ def ethos_root(names):
     if len(roots) != 1:
         raise ValueError("Ethos ZIP must contain a single recognised package root.")
     return roots[0]
+
+
+def package_version(package, data):
+    """The version a package ZIP names in its own files, read as on a card (recognise()); None
+    when it names none or the file cannot be read. Only that one file is unpacked."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = {item.filename.lower(): item for item in archive.infolist() if not item.is_dir()}
+
+            def text(path):
+                item = entries.get(path.lower())
+                if item is None or item.file_size > 1024 * 1024:
+                    return None
+                return archive.read(item).decode("utf-8", errors="replace")
+
+            if package == "edgetx-suite":
+                layouts = [layout for layout in CORE_LAYOUTS if (layout + "/lib/version.lua").lower() in entries]
+                found = suite_version(text(layouts[0] + "/lib/version.lua")) if len(layouts) == 1 else None
+            elif package == "lua-scripts":
+                found = scripts_version(text("SCRIPTS/RF2/rf2.lua"), text("SCRIPTS/RF2/ui.lua"))
+            else:
+                found = ethos_version(text(ethos_root(set(entries)) + "main.lua"))
+    except (zipfile.BadZipFile, zlib.error, ValueError, OSError, RuntimeError, NotImplementedError):
+        return None
+    return found if found and VERSION.fullmatch(found) else None
 
 
 def prepare(policy, release, data):

@@ -26,6 +26,8 @@ export interface Release {
   sha256: string;
   githubAssetId?: number;
   published?: string;
+  /** A local ZIP checked against neither a published release nor a SHA-256 the pilot entered. */
+  unverified?: true;
 }
 
 export interface Catalog {

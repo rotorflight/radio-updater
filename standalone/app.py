@@ -12,7 +12,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, empty_hint, fetch, preferred_release,
+from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, UNKNOWN_VERSION, LocalZipError, empty_hint, fetch, preferred_release,
                   preselected, recognise, visible_releases, version_label as release_label)
 import theme
 import detect
@@ -21,7 +21,7 @@ import update_check
 import i18n
 from i18n import t
 from development import (Branch, discover_languages, discover_version_entries, download_and_build,
-                         local_development_release, version_entry)
+                         examine_local_zip, version_entry)
 from development_ui import (DevelopmentDialog, cached_development_zip, confirm_translation_warnings,
                             drop_development_zip, install_kept)
 
@@ -386,7 +386,7 @@ class App:
         actions.pack(fill="x", pady=(8, 0))
         self.install_button = ttk.Button(actions, text=t("packages.install"), command=self.install, style="Primary.TButton")
         self.install_button.pack(side="right")
-        # Install from a verified local ZIP, folded like the web page's details element.
+        # Install from a local ZIP, folded like the web page's details element.
         tk.Frame(packages, background=theme.LINE, height=1).pack(fill="x", pady=(12, 6))
         self.local_open = tk.BooleanVar(value=False)
         self.local_toggle = ttk.Button(packages, text="▸ " + t("local.title"), style="Link.TButton",
@@ -400,8 +400,13 @@ class App:
         self.local_package = ttk.Combobox(local_row, values=list(catalog.policies), state="readonly", width=20)
         self.local_package.set(next(iter(catalog.policies)))
         self.local_package.pack(side="left")
+        self.local_package.bind("<<ComboboxSelected>>", lambda _event: self.show_local_found())
         self.local_button = ttk.Button(local_row, text=t("local.install"), command=self.install_local, style="Primary.TButton")
         self.local_button.pack(side="right")
+        # What was found in the chosen ZIP, read-only, the same lines as the web page shows.
+        self.local_found = tk.StringVar(value="")
+        self.local_found_label = ttk.Label(self.local, textvariable=self.local_found, style="Muted.TLabel", wraplength=560, justify="left")
+        self.local_found_label.pack(anchor="w", pady=(6, 0))
         # Installation status panel.
         status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
         ttk.Label(status, text=t("status.title"), style="Title.TLabel").pack(anchor="w")
@@ -933,29 +938,65 @@ class App:
                 return path
             self.worker(save, lambda result: self.log_line(t("status.savedZip", path=result, sha=release["sha256"])))
 
+    def local_version(self, release):
+        """The version shown for a local ZIP; "unknown" when its own files name none."""
+        if release["version"] == UNKNOWN_VERSION:
+            return t("packages.unknown")
+        return release_label(release, {"candidate": t("packages.candidate"), "snapshot": t("packages.snapshot")})
+
+    def show_local_found(self, release=None, check=None):
+        """What was found in a local ZIP, read-only (the web page's #local-found)."""
+        if release is None:
+            self.local_found.set("")
+            return
+        line = {"official": "local.checkOfficial", "checksum": "local.checkChecksum"}.get(check, "local.unverified")
+        self.local_found.set(t("local.version") + ": " + self.local_version(release) + "\n" + t(line))
+        self.local_found_label.configure(style="Warning.TLabel" if check == "unverified" else "Muted.TLabel")
+
     def install_local(self):
+        """The web page's installLocal: choose the ZIP, an optional SHA-256, check the ZIP, show what
+        was found, then one confirmation (with the warning for an unchecked ZIP) before any write."""
         package = self.local_package.get()
         if not self.compatible(package) or self.catalog.policies[package]["system"] != self.system_tab.get():
             return
+        self.show_local_found()
         path = filedialog.askopenfilename(title=t("local.chooseFile"), filetypes=[("ZIP archive", "*.zip")])
         if not path:
             return
-        expected = simpledialog.askstring(t("local.install"), t("local.shaPrompt"),
-                                          parent=self.root)
-        if expected and self.confirm(t("confirm.install", list=Path(path).name)):
-            installer = Installer(self.catalog.policies, self.store, self.report)
-            def run():
-                data = read_zip(path)
-                return local_development_release(self.catalog.policies, package, path, data, expected), data
+        expected = simpledialog.askstring(t("local.install"), t("local.shaPrompt"), parent=self.root)
+        if expected is None:  # Cancel; OK on an empty field checks the ZIP against the catalogue
+            return
+        installer = Installer(self.catalog.policies, self.store, self.report)
+        name = self.catalog.policies[package]["name"]
 
-            def verified(result):
-                release, data = result
-                if confirm_translation_warnings(release, self.root):
-                    self.worker(lambda: installer.install(release, data))
-                else:
-                    self.status.set(t("development.cancelled"))
+        def run():
+            data = read_zip(path)
+            try:
+                release, check = examine_local_zip(self.catalog.policies, package, path, data, expected, self.catalog.releases)
+            except LocalZipError as error:
+                raise ValueError(t(error.key)) from None
+            return release, check, data
 
-            self.worker(run, verified)
+        def examined(result):
+            release, check, data = result
+            self.show_local_found(release, check)
+            line = {"official": "local.checkOfficial", "checksum": "local.checkChecksum"}.get(check, "local.unverifiedShort")
+            self.log_line(t("local.found", name=name, version=self.local_version(release)) + " " + t(line))
+            question = t("confirm.installOn", name=name, version=self.local_version(release), card=self.store.root)
+            # An unchecked ZIP needs its own explicit yes: the warning is part of the question.
+            if check == "unverified":
+                accepted = messagebox.askyesno(t("app.title"), t("local.unverified") + "\n\n" + question,
+                                               icon="warning", default="no", parent=self.root)
+            else:
+                accepted = messagebox.askyesno(t("app.title"), question, parent=self.root)
+            if not accepted or not confirm_translation_warnings(release, self.root):
+                self.status.set(t("local.cancelled"))
+                self.log_line(t("local.cancelled"))
+                return
+            done = t("local.doneUnverified" if check == "unverified" else "local.done")
+            self.worker(lambda: installer.install(release, data), lambda _: (self.status.set(done), self.log_line(done)))
+
+        self.worker(run, examined)
 
     def resume(self, repair):
         if not self.pending:

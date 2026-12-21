@@ -1,6 +1,5 @@
 import type { Catalog, PackageId, Progress, Release } from "./model.js";
-import { validateRelease } from "./catalog.js";
-import { arrayBuffer, isHash, sha256 } from "./hash.js";
+import { arrayBuffer } from "./hash.js";
 import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
 import { bestBuild, type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
@@ -11,6 +10,8 @@ import { type CardSession, type CatalogueSource, UpdaterService } from "./servic
 import { setTraceSink, setVerbose } from "./trace.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
 import { PageUpdate } from "./page-update.js";
+import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
+import { UNKNOWN_VERSION } from "./catalog.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -60,7 +61,7 @@ function fillLocalPackages() {
   const local = select("local-package"), kept = local.value;
   local.replaceChildren(...Object.values(policies).filter((policy) => policy.system === systemTab).map((policy) => option(policy.id, policy.name)));
   if ([...local.options].some((entry) => entry.value === kept)) local.value = kept;
-  input("local-language").value = local.value === "lua-scripts" ? "all" : "en";
+  showLocalFound(null);
 }
 // Master and the official branches per package, looked up once when test versions are first
 // shown. The desktop app builds and installs them; the page lists them, disabled, so both show
@@ -404,21 +405,40 @@ async function installSelected() {
   result(t("status.installed", { count: selected.length, list: verified.join(", ") }));
 }
 
+/** The version shown for a local ZIP; "unknown" when its own files name none. */
+const localVersion = (release: Release) => release.version === UNKNOWN_VERSION ? t("packages.unknown") : versionLabel(release, { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") });
+/** What was found in a local ZIP, read-only, the same lines as the desktop app shows. */
+function showLocalFound(found: LocalZip | null) {
+  const box = el("local-found");
+  box.hidden = !found;
+  box.classList.toggle("warning", found?.check === "unverified");
+  box.textContent = !found ? "" : t("local.version") + ": " + localVersion(found.release) + "\n" +
+    t(found.check === "official" ? "local.checkOfficial" : found.check === "checksum" ? "local.checkChecksum" : "local.unverified");
+}
+
 async function installLocal() {
   const file = input("local-file").files?.[0];
-  const expected = input("local-sha").value.trim().toLowerCase();
-  if (!file || !isHash(expected)) throw new Error(t("error.zipAndHash"));
+  showLocalFound(null);
+  if (!file) throw new Error(t("error.chooseZip"));
   if (file.size > 128 * 1024 * 1024) throw new Error(t("error.zipSize"));
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (await sha256(bytes) !== expected) throw new Error(t("error.hashMismatch"));
   const id = select("local-package").value as PackageId;
-  const official = catalogue?.releases.find((release) => release.packageId === id && release.sha256 === expected && release.size === file.size);
-  const release = official ?? validateRelease({ packageId: id, tag: "local", version: input("local-version").value.trim(),
-    language: input("local-language").value.trim().toLowerCase(), channel: "local", asset: file.name, file: "", size: file.size, sha256: expected });
   if (!compatible(id)) throw new Error(t("error.wrongCard"));
-  if (!window.confirm(t("confirm.installOn", { name: policyFor(id).name, version: release.version, card: session!.label }))) return;
+  let found: LocalZip;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  try { found = await examineLocalZip(id, file.name, bytes, input("local-sha").value, catalogue?.releases ?? []); }
+  catch (error) { throw error instanceof LocalZipError ? new Error(t(error.key)) : error; }
+  const { release, check } = found;
+  showLocalFound(found);
+  logActivity(t("local.found", { name: policyFor(id).name, version: localVersion(release) }) + " " +
+    t(check === "official" ? "local.checkOfficial" : check === "checksum" ? "local.checkChecksum" : "local.unverifiedShort"));
+  const question = t("confirm.installOn", { name: policyFor(id).name, version: localVersion(release), card: session!.label });
+  // An unchecked ZIP needs its own explicit yes: the warning is part of the question.
+  if (!window.confirm(check === "unverified" ? t("local.unverified") + "\n\n" + question : question)) {
+    result(t("local.cancelled"));
+    return;
+  }
   await service.install(release, bytes, progress);
-  await refreshCard(); finishProgress(t("status.complete")); result(t("local.done"));
+  await refreshCard(); finishProgress(t("status.complete")); result(t(check === "unverified" ? "local.doneUnverified" : "local.done"));
 }
 
 async function resume(file?: File) {
@@ -446,10 +466,8 @@ async function resume(file?: File) {
 }
 
 fillLocalPackages();
-select("local-package").addEventListener("change", () => {
-  input("local-language").value = select("local-package").value === "lua-scripts" ? "all" : "en";
-  updateAvailability();
-});
+select("local-package").addEventListener("change", () => { showLocalFound(null); updateAvailability(); });
+input("local-file").addEventListener("change", () => showLocalFound(null));
 button("choose-card").addEventListener("click", () => void runAction(async () => {
   // Shown while the picker is open and the card is read, which on Android can take a while.
   el("progress-label").textContent = t("card.reading");

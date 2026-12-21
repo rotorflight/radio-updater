@@ -15,8 +15,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 import zipfile
 
-from core import (DEVELOPMENT_BUILDER, MAX_EXPANDED, MAX_FILES,
-                  fetch, local_release, policy_for_release, prepare,
+from core import (DEVELOPMENT_BUILDER, MAX_ARCHIVE, MAX_EXPANDED, MAX_FILES, UNKNOWN_VERSION, LocalZipError,
+                  fetch, local_release, official_release, package_version, policy_for_release, prepare,
                   validate_source_build, valid_path, unique_paths, verify_expected_sha256)
 import development_i18n as i18n
 
@@ -640,15 +640,33 @@ def download_and_build(policies, package, branch, language, progress=lambda *_: 
         return release, data
 
 
-def local_development_release(policies, package, filename, data, expected_sha256):
+def examine_local_zip(policies, package, filename, data, expected_sha256, releases=()):
+    """Check a local ZIP before anything is written; the same rule as src/local.ts.
+
+    Returns (release, check), check being "official", "checksum" or "unverified". A SHA-256 that
+    was entered must match exactly. A published release of the chosen package (same SHA-256 and
+    size) is that release, with the catalogue's version and language. Any other ZIP is recorded
+    with the version from its own files ("unknown" if they name none) and language "all": the
+    whole package is installed as it is. An exported development ZIP keeps its declared
+    provenance. Without an entered SHA-256 it is marked unverified."""
+    if len(data) > MAX_ARCHIVE:
+        raise LocalZipError("error.zipSize")
+    checked = verify_expected_sha256(data, expected_sha256)
+    official = official_release(releases, package, data)
+    if official is not None:
+        return dict(official), "official"
+    release = local_release(package, filename, data, package_version(package, data) or UNKNOWN_VERSION,
+                            unverified=not checked)
+    return local_development_release(policies, package, release, data), "checksum" if checked else "unverified"
+
+
+def local_development_release(policies, package, release, data):
     """Recover the declared provenance of an exported development ZIP."""
-    verify_expected_sha256(data, expected_sha256)
     roots = {
         "edgetx-suite": ("SCRIPTS/RFSUITE/core/", "SCRIPTS/TOOLS/rfsuite-core/"),
         "lua-scripts": ("SCRIPTS/RF2/", "SCRIPTS/RF/"),
         "ethos-suite": ("", "rfsuite/", "scripts/rfsuite/"),
     }
-    release = local_release(package, filename, data)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         candidates = [i for i in archive.infolist() if i.filename in
                       {prefix + PROVENANCE for prefix in roots[package]}]

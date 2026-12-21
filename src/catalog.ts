@@ -5,6 +5,8 @@ import { validPath } from "./paths.js";
 import { MAX_ARCHIVE_BYTES } from "./zip.js";
 
 const channels: readonly Channel[] = ["release", "candidate", "snapshot", "local"];
+/** The version recorded for a local ZIP whose own files name none. */
+export const UNKNOWN_VERSION = "unknown";
 export const tagPattern = /^(release|snapshot)\/([0-9][0-9A-Za-z.-]{0,80})$/;
 
 export function channelForTag(tag: string): Exclude<Channel, "local"> | null {
@@ -38,7 +40,9 @@ function record(value: unknown): Record<string, unknown> {
 export function validateRelease(value: unknown): Release {
   const row = record(value);
   const policy = policyFor(row.packageId);
-  if (typeof row.tag !== "string" || typeof row.version !== "string" || !/^[0-9][0-9A-Za-z.-]{0,80}$/.test(row.version) ||
+  // A local ZIP whose own files name no version is recorded as "unknown".
+  if (typeof row.tag !== "string" || typeof row.version !== "string" ||
+      !(/^[0-9][0-9A-Za-z.-]{0,80}$/.test(row.version) || (row.version === UNKNOWN_VERSION && row.channel === "local")) ||
       typeof row.language !== "string" || !/^(?:all|[a-z]{2}(?:-[a-z]{2})?)$/.test(row.language) ||
       !channels.includes(row.channel as Channel) || typeof row.asset !== "string" || typeof row.file !== "string" ||
       !Number.isSafeInteger(row.size) || Number(row.size) <= 0 || Number(row.size) > MAX_ARCHIVE_BYTES ||
@@ -53,6 +57,7 @@ export function validateRelease(value: unknown): Release {
   } else if (row.file !== "" || row.tag !== "local") {
     throw new Error("Invalid local ZIP metadata.");
   }
+  if (row.unverified !== undefined && (row.unverified !== true || row.channel !== "local")) throw new Error("Invalid local ZIP metadata.");
   if (row.githubAssetId !== undefined && (!Number.isSafeInteger(row.githubAssetId) || Number(row.githubAssetId) <= 0)) throw new Error("Invalid GitHub asset ID.");
   if (row.published !== undefined && (typeof row.published !== "string" || !Number.isFinite(Date.parse(row.published)))) throw new Error("Invalid publish date.");
   return row as unknown as Release;
