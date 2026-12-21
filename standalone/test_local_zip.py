@@ -1,19 +1,31 @@
-"""Install from a local ZIP: the SHA-256 is optional, the version comes from the package itself.
+"""Install from a local ZIP: the package is detected from the ZIP, the SHA-256 is optional, the
+version comes from the package itself.
 The same rule as the web page (src/local.ts, test/local-zip.mjs)."""
 import gc
+import io
 from pathlib import Path
 import tempfile
 import time
 import tkinter as tk
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import i18n
 from app import App, catalogue_path
-from core import (UNKNOWN_VERSION, CardStore, Catalogue, Installer, LocalZipError, package_version, recognise,
-                  release_metadata, sha)
+from core import (UNKNOWN_VERSION, CardStore, Catalogue, Installer, LocalZipError, detect_packages, package_version,
+                  recognise, release_metadata, sha)
 from development import examine_local_zip
 from self_test import CATALOGUE, EDGE_CARD, ETHOS, LUA, SUITE, archive, populate
+
+
+def names(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as handle:
+        return [item.filename for item in handle.infolist() if not item.is_dir()]
+
+
+def ethos_zip(root=""):
+    return archive({root + path: text for path, text in ETHOS.items()})
 
 
 def published():
@@ -78,19 +90,73 @@ class Examine(unittest.TestCase):
 
     def test_empty_hash_and_a_published_release_is_that_release(self):
         release, data = self.published, self.published_data
-        found, check = examine_local_zip(self.policies, "lua-scripts", "renamed.zip", data, "", self.releases)
+        found, check = examine_local_zip(self.policies, "EdgeTX", "renamed.zip", data, "", self.releases)
         self.assertEqual(check, "official")
         self.assertEqual(found, release)
         self.assertNotIn("unverified", found)
-        self.assertEqual(examine_local_zip(self.policies, "lua-scripts", "renamed.zip", data, release["sha256"], self.releases)[1],
+        self.assertEqual(examine_local_zip(self.policies, "EdgeTX", "renamed.zip", data, release["sha256"], self.releases)[1],
                          "official", "with its SHA-256 entered it is that release just the same")
-        # The same ZIP chosen as another package is no published release of that one.
-        _, other = examine_local_zip(self.policies, "edgetx-suite", "renamed.zip", data, "", self.releases)
-        self.assertEqual(other, "unverified")
+
+    def refused(self, key, tab, data, expected="", releases=None, **values):
+        with self.assertRaises(LocalZipError) as refused:
+            examine_local_zip(self.policies, tab, "chosen.zip", data, expected, self.releases if releases is None else releases)
+        self.assertEqual(refused.exception.key, key)
+        if values:
+            self.assertEqual(refused.exception.values, values)
+
+    def test_the_package_of_a_published_release_is_taken_from_the_catalogue_whatever_its_layout(self):
+        # A published release is that release even where the layout alone would name another
+        # package: the former Package select would have taken it as whatever the pilot picked there.
+        data = archive(SUITE)
+        listed = release_metadata(dict(self.published, tag="release/9.9.0", version="9.9.0", asset="rotorflight-lua-scripts-9.9.0.zip",
+                                       file="packages/lua-scripts/rotorflight-lua-scripts-9.9.0.zip", size=len(data), sha256=sha(data)))
+        self.assertEqual(detect_packages(self.policies, names(data)), ["edgetx-suite"])
+        found, check = examine_local_zip(self.policies, "EdgeTX", "chosen.zip", data, "", [listed])
+        self.assertEqual((found["packageId"], check), ("lua-scripts", "official"))
+        # A published Ethos release on the EdgeTX tab is refused with the tab it belongs to.
+        ethos = ethos_zip("scripts/rfsuite/")
+        release = release_metadata(dict(packageId="ethos-suite", tag="release/2.3.1", version="2.3.1", language="en", channel="release",
+                                        asset="rotorflight-lua-ethos-suite-2.3.1-en.zip",
+                                        file="packages/ethos-suite/rotorflight-lua-ethos-suite-2.3.1-en.zip", size=len(ethos), sha256=sha(ethos)))
+        self.refused("error.localOtherTab", "EdgeTX", ethos, releases=[release], name="RFSuite for Ethos", system="Ethos")
+
+    def test_the_package_is_detected_from_the_layout_of_a_zip_that_is_no_published_release(self):
+        # The case of a pilot who chose the Lua Scripts ZIP while the former Package select said RFSuite for EdgeTX.
+        data = archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.3.0.1"'}))
+        found, check = examine_local_zip(self.policies, "EdgeTX", "rotorflight-lua-scripts-2.3.0.1.zip", data, "", self.releases)
+        self.assertEqual((found["packageId"], found["version"], check), ("lua-scripts", "2.3.0.1", "unverified"))
+        found, _ = examine_local_zip(self.policies, "EdgeTX", "suite.zip", archive(SUITE), "", self.releases)
+        self.assertEqual((found["packageId"], found["version"]), ("edgetx-suite", "1.0.0"))
+        for root in ("", "rfsuite/", "scripts/rfsuite/"):
+            with self.subTest(root=root):
+                found, _ = examine_local_zip(self.policies, "Ethos", "ethos.zip", ethos_zip(root), "", self.releases)
+                self.assertEqual((found["packageId"], found["version"]), ("ethos-suite", "1.0.0"))
+
+    def test_a_package_of_the_other_system_is_refused_with_the_tab_it_belongs_to(self):
+        self.refused("error.localOtherTab", "EdgeTX", ethos_zip(), name="RFSuite for Ethos", system="Ethos")
+        self.refused("error.localOtherTab", "Ethos", archive(LUA), name="Rotorflight Lua Scripts", system="EdgeTX")
+        self.refused("error.hashMismatch", "EdgeTX", ethos_zip(), "0" * 64)  # the entered SHA-256 first, as before
+
+    def test_a_zip_that_is_no_known_package_or_more_than_one_is_refused_naming_what_was_found(self):
+        self.refused("error.localUnknown", "EdgeTX", archive({"README.md": "x", "SCRIPTS/TOOLS/other.lua": "y"}),
+                     packages="RFSuite for EdgeTX, Rotorflight Lua Scripts, RFSuite for Ethos", found="README.md, SCRIPTS")
+        self.refused("error.localUnknown", "EdgeTX", archive({"SCRIPTS/TOOLS/rf2.lua": "tool"}))  # half of the Lua Scripts
+        self.refused("error.localUnknown", "Ethos", archive({"main.lua": "a", "rfsuite/main.lua": "b"}))  # two Ethos roots
+        self.refused("error.localAmbiguous", "EdgeTX", archive(dict(SUITE, **LUA)),
+                     packages="RFSuite for EdgeTX, Rotorflight Lua Scripts")
+        self.refused("error.localUnreadable", "EdgeTX", b"not a zip at all, long enough to be read")
+
+    def test_the_real_releases_are_detected_as_their_own_package(self):
+        found = [(package, CATALOGUE.parent / file) for package, file, _ in REAL if (CATALOGUE.parent / file).is_file()]
+        if not found:
+            self.skipTest("no release ZIP downloaded")
+        for package, path in found:
+            with self.subTest(path=path.name):
+                self.assertEqual(detect_packages(self.policies, names(path.read_bytes())), [package])
 
     def test_empty_hash_and_no_match_is_marked_unverified(self):
         data = archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": 'luaVersion = "9.9.9"'}))
-        found, check = examine_local_zip(self.policies, "lua-scripts", "mine.zip", data, "", self.releases)
+        found, check = examine_local_zip(self.policies, "EdgeTX", "mine.zip", data, "", self.releases)
         self.assertEqual(check, "unverified")
         self.assertIs(found["unverified"], True)
         self.assertEqual((found["channel"], found["version"], found["language"]), ("local", "9.9.9", "all"))
@@ -100,9 +166,9 @@ class Examine(unittest.TestCase):
         data = archive(LUA)
         for expected, key in (("0" * 64, "error.hashMismatch"), ("xyz", "error.hashFormat")):
             with self.subTest(expected=expected), self.assertRaises(LocalZipError) as refused:
-                examine_local_zip(self.policies, "lua-scripts", "mine.zip", data, expected, self.releases)
+                examine_local_zip(self.policies, "EdgeTX", "mine.zip", data, expected, self.releases)
             self.assertEqual(refused.exception.key, key)
-        found, check = examine_local_zip(self.policies, "lua-scripts", "mine.zip", data, " " + sha(data).upper() + " ",
+        found, check = examine_local_zip(self.policies, "EdgeTX", "mine.zip", data, " " + sha(data).upper() + " ",
                                          self.releases)
         self.assertEqual(check, "checksum")
         self.assertNotIn("unverified", found)
@@ -113,16 +179,16 @@ class Examine(unittest.TestCase):
         digest = sha(data)
         for entered in ("sha256:" + digest, " SHA256: " + digest.upper(), "sha256:" + digest[:32] + " " + digest[32:]):
             with self.subTest(entered=entered):
-                _, check = examine_local_zip(self.policies, "lua-scripts", "mine.zip", data, entered, self.releases)
+                _, check = examine_local_zip(self.policies, "EdgeTX", "mine.zip", data, entered, self.releases)
                 self.assertEqual(check, "checksum")
         for entered, key in (("sha256:" + "0" * 64, "error.hashMismatch"), ("sha256:" + digest[:57], "error.hashFormat")):
             with self.subTest(entered=entered), self.assertRaises(LocalZipError) as refused:
-                examine_local_zip(self.policies, "lua-scripts", "mine.zip", data, entered, self.releases)
+                examine_local_zip(self.policies, "EdgeTX", "mine.zip", data, entered, self.releases)
             self.assertEqual(refused.exception.key, key)
 
     def test_an_unreadable_version_is_recorded_as_unknown(self):
         data = archive(dict(ETHOS, **{"main.lua": "return {}"}))
-        found, _ = examine_local_zip(self.policies, "ethos-suite", "mine.zip", data, "", self.releases)
+        found, _ = examine_local_zip(self.policies, "Ethos", "mine.zip", data, "", self.releases)
         self.assertEqual(found["version"], UNKNOWN_VERSION)
         release_metadata(dict(found))
 
@@ -194,10 +260,9 @@ class LocalZipWindow(unittest.TestCase):
             time.sleep(0.02)
         self.fail("the window did not settle: " + self.app.status.get())
 
-    def install(self, package, data, expected):
+    def install(self, data, expected):
         path = Path(self.files.name) / "chosen.zip"
         path.write_bytes(data)
-        self.app.local_package.set(package)
         with patch("tkinter.filedialog.askopenfilename", return_value=str(path)), \
              patch("tkinter.simpledialog.askstring", return_value=expected):
             self.app.install_local()
@@ -211,13 +276,13 @@ class LocalZipWindow(unittest.TestCase):
     def test_no_match_warns_and_cancel_installs_nothing(self):
         self.answer = False
         before = self.app.store.read("SCRIPTS/RF2/old.lua")
-        self.install("lua-scripts", archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": 'luaVersion = "9.9.9"'})), "")
+        self.install(archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": 'luaVersion = "9.9.9"'})), "")
         self.assertEqual(len(self.questions), 1)
         message, options = self.questions[0]
         self.assertTrue(message.startswith(i18n.t("local.unverified")), message)
         self.assertIn("9.9.9", message)
         self.assertEqual(options.get("default"), "no", "No is the default answer")
-        self.assertIn("Version: 9.9.9", self.app.local_found.get())
+        self.assertIn("Package: Rotorflight Lua Scripts\nVersion: 9.9.9", self.app.local_found.get())
         self.assertIn(i18n.t("local.unverified"), self.app.local_found.get())
         self.assertIn(i18n.t("local.cancelled"), self.log())
         self.assertNotIn("verified and installed", self.log())
@@ -226,7 +291,7 @@ class LocalZipWindow(unittest.TestCase):
         self.assertIsNone(Installer(self.app.catalog.policies, self.app.store).pending())
 
     def test_no_match_confirmed_installs_and_never_says_verified(self):
-        self.install("lua-scripts", archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": 'luaVersion = "9.9.9"'})), "")
+        self.install(archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": 'luaVersion = "9.9.9"'})), "")
         self.assertEqual(self.errors, [])
         self.assertIn("9.9.9", self.app.store.read("SCRIPTS/RF2/rf2.lua").decode())
         self.assertIn(i18n.t("local.doneUnverified"), self.log())
@@ -235,7 +300,7 @@ class LocalZipWindow(unittest.TestCase):
     def test_a_published_release_without_hash_installs_as_that_release(self):
         release, data = published()
         self.app.catalog.releases = self.app.catalog.releases + [release]
-        self.install("lua-scripts", data, "")
+        self.install(data, "")
         message, options = self.questions[0]
         self.assertNotIn(i18n.t("local.unverified"), message)
         self.assertIn(release["version"], message)
@@ -244,25 +309,57 @@ class LocalZipWindow(unittest.TestCase):
         self.assertIn(release["version"], self.app.store.read("SCRIPTS/RF2/rf2.lua").decode())
 
     def test_a_wrong_hash_is_refused_before_any_question(self):
-        self.install("lua-scripts", archive(LUA), "0" * 64)
+        self.install(archive(LUA), "0" * 64)
         self.assertEqual(self.questions, [])
         self.assertEqual(self.errors, [i18n.t("error.hashMismatch")])
         self.assertIsNone(self.app.store.read("RFUPDATE/transaction.json"))
 
     def test_cancel_at_the_checksum_prompt_does_nothing(self):
-        self.install("lua-scripts", archive(LUA), None)
+        self.install(archive(LUA), None)
         self.assertEqual((self.questions, self.errors, self.app.local_found.get()), ([], [], ""))
 
-    def test_a_tab_switch_that_changes_the_local_package_clears_what_was_found(self):
+    def test_a_tab_switch_clears_what_was_found(self):
         self.app.local_found.set("Version: 1.2.0")
         self.app.choose_tab("Ethos")
-        self.assertEqual(self.app.local_package.get(), "ethos-suite")
-        self.assertEqual(self.app.local_found.get(), "", "the findings belonged to the other package")
+        self.assertEqual(self.app.local_found.get(), "", "the findings were checked against the other tab")
+        self.assertEqual(str(self.app.local_button["state"]), "disabled", "an EdgeTX card takes no ZIP on the Ethos tab")
+
+    def test_the_detected_package_is_shown_and_named_in_the_question(self):
+        # A Lua Scripts ZIP with no package to choose: the case the former Package select refused only at the install.
+        self.answer = False
+        self.install(archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.3.0.1"'})), "")
+        self.assertEqual(self.errors, [])
+        self.assertTrue(self.app.local_found.get().startswith("Package: Rotorflight Lua Scripts\nVersion: 2.3.0.1\n"),
+                        self.app.local_found.get())
+        self.assertIn("Rotorflight Lua Scripts 2.3.0.1", self.questions[0][0])
+        self.assertIn("Local ZIP: Rotorflight Lua Scripts 2.3.0.1.", self.log())
+
+    def test_a_suite_zip_is_detected_and_installed(self):
+        self.install(archive(SUITE), "")
+        self.assertEqual(self.errors, [])
+        self.assertIn("RFSuite for EdgeTX 1.0.0", self.questions[0][0])
+        self.assertEqual(recognise(self.app.store)["packages"]["edgetx-suite"][0], "1.0.0")
+
+    def test_an_ethos_zip_on_the_edgetx_tab_is_refused_with_the_tab_before_any_question(self):
+        self.install(archive(ETHOS), "")
+        self.assertEqual(self.questions, [])
+        self.assertEqual(self.errors, [i18n.t("error.localOtherTab", name="RFSuite for Ethos", system="Ethos")])
+        self.assertIn("switch to the Ethos tab", self.errors[0])
+        self.assertEqual(self.app.local_found.get(), "")
+        self.assertIsNone(self.app.store.read("RFUPDATE/transaction.json"))
+
+    def test_an_unknown_zip_is_refused_before_any_question(self):
+        self.install(archive({"README.md": "x"}), "")
+        self.assertEqual(self.questions, [])
+        self.assertEqual(len(self.errors), 1)
+        self.assertTrue(self.errors[0].startswith("This ZIP is not a package the updater knows"), self.errors[0])
+        self.assertIn("README.md", self.errors[0])
+        self.assertIsNone(self.app.store.read("RFUPDATE/transaction.json"))
 
     def test_an_unreadable_version_shows_unknown(self):
         data = archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": "no version"}))
         self.answer = False
-        self.install("lua-scripts", data, sha(data))
+        self.install(data, sha(data))
         self.assertIn("Version: unknown", self.app.local_found.get())
         self.assertIn(i18n.t("local.checkChecksum"), self.app.local_found.get())
         self.assertNotIn(i18n.t("local.unverified"), self.questions[0][0])

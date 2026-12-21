@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { serveSite } from "../tools/serve-site.mjs";
 import { sha256 } from "../dist/app/hash.js";
-import { luaFiles, localRelease, zipFiles } from "./fixtures.mjs";
+import { ethosFiles, luaFiles, localRelease, suiteFiles, zipFiles } from "./fixtures.mjs";
 
 const channel = process.argv[2] ?? "chrome";
 const quick = process.argv.includes("--quick");
@@ -138,7 +138,7 @@ try {
   check(tabBoxes.map(([name]) => name).join() === "EdgeTX,Ethos" && tabBoxes[0][1] === tabBoxes[1][1], "the two tabs are alike and in alphabetical order");
   await tab(fallback.page, "Ethos").click();
   check(await selected(fallback.page) === "Ethos" && JSON.stringify(await rows(fallback.page)) === '["ethos-suite"]' &&
-    JSON.stringify(await fallback.page.locator("#local-package option").allTextContents()) === '["RFSuite for Ethos"]', "a click on Ethos shows the Ethos package only, also for a local ZIP");
+    await fallback.page.locator("#local-package").count() === 0, "a click on Ethos shows the Ethos package only; a local ZIP has no package to choose");
   await fallback.page.reload();
   await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("Loading"));
   check(await selected(fallback.page) === "Ethos", "the chosen tab is remembered");
@@ -404,7 +404,6 @@ try {
     (await (async () => { const v = "sha256:" + "a".repeat(64); await edge.page.locator("#local-sha").fill(v);
       const got = await edge.page.locator("#local-sha").inputValue(); await edge.page.locator("#local-sha").fill(""); return got === v; })()),
     "a SHA-256 pasted with GitHub's sha256: prefix is not cut off by the field");
-  await edge.page.locator("#local-package").selectOption("lua-scripts");
   const localBytes = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.2.0"' });
   await edge.page.locator("#debug-log").check();
   let local = await installLocal(localBytes, await sha256(localBytes));
@@ -416,8 +415,10 @@ try {
     /place SCRIPTS\/RF2\/rf2\.lua: (moved|copied)/.test(steps) && /Verifying installation: \d+ files \| \d+ ms/.test(steps) &&
     /Cleanup: \d+ temporary files/.test(steps), "the debug log names every step of an installation with its file or count and duration");
   check(!local.error && local.message.includes("Local ZIP verified"), "local ZIP verifies and installs through form");
-  check(local.found === "Version: 1.2.0\n" + en["local.checkChecksum"] && edge.page.dialogs[0].includes("Rotorflight Lua Scripts 1.2.0"),
-    "the version read from the ZIP is shown before the confirmation and named in it");
+  check(local.found === "Package: Rotorflight Lua Scripts\nVersion: 1.2.0\n" + en["local.checkChecksum"] && edge.page.dialogs[0].includes("Rotorflight Lua Scripts 1.2.0"),
+    "the package detected and the version read from the ZIP are shown before the confirmation and named in it");
+  check(steps.includes("Local ZIP: no published release matches") && steps.includes("Local ZIP: layout candidates: lua-scripts") &&
+    steps.includes("Local ZIP: package lua-scripts (layout)"), "the debug log names each step of the package detection");
   check(await read(edge.page, "SCRIPTS/RF2/settings.lua") === "pilot RF2 settings", "settings preserved through recovery and local ZIP");
 
   local = await installLocal(localBytes, "0".repeat(64));
@@ -429,7 +430,7 @@ try {
   edge.page.answerDialog = (dialog) => dialog.dismiss();
   local = await installLocal(unknownBytes);
   check(edge.page.dialogs.length === 1 && edge.page.dialogs[0].startsWith(en["local.unverified"]) && local.warning &&
-    local.found === "Version: 9.9.9\n" + en["local.unverified"], "an empty SHA-256 and no published release: the warning, then a confirmation");
+    local.found === "Package: Rotorflight Lua Scripts\nVersion: 9.9.9\n" + en["local.unverified"], "an empty SHA-256 and no published release: the warning, then a confirmation");
   check(local.message === en["local.cancelled"] && (await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.2.0") &&
     await read(edge.page, "RFUPDATE/transaction.json") === null, "cancelled there, nothing is installed");
   edge.page.answerDialog = undefined;
@@ -443,7 +444,7 @@ try {
   const publishedBytes = new Uint8Array(await (await fetch(url + published.file)).arrayBuffer());
   local = await installLocal(publishedBytes, "", "renamed.zip");
   check(!local.error && local.message.includes("Local ZIP verified") && local.found.includes(en["local.checkOfficial"]) &&
-    local.found.startsWith("Version: " + published.version) && !edge.page.dialogs[0].includes(en["local.unverified"]),
+    local.found.startsWith("Package: Rotorflight Lua Scripts\nVersion: " + published.version) && !edge.page.dialogs[0].includes(en["local.unverified"]),
     "an empty SHA-256 and a published release: treated as that release, without the warning");
   check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes(published.version), "the published release is on the card");
   check(await edge.page.locator("#local-found details.release-notes").count() === 1, "a local ZIP that is a published release shows that release's notes");
@@ -451,10 +452,27 @@ try {
   const noVersion = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": "return {}" });
   edge.page.answerDialog = (dialog) => dialog.dismiss();
   local = await installLocal(noVersion, await sha256(noVersion));
-  check(local.found.startsWith("Version: unknown") && edge.page.dialogs[0].includes("Rotorflight Lua Scripts unknown"),
+  check(local.found.startsWith("Package: Rotorflight Lua Scripts\nVersion: unknown") && edge.page.dialogs[0].includes("Rotorflight Lua Scripts unknown"),
     "a package that names no version is shown as unknown");
   await edge.page.locator("#local-sha").fill("a");
   check(await edge.page.locator("#local-found").isHidden(), "a changed checksum clears what was found for the earlier one");
+  // The package comes from the ZIP: a suite ZIP is the suite, with no package chosen anywhere.
+  local = await installLocal(zipFiles(suiteFiles));
+  check(local.found.startsWith("Package: RFSuite for EdgeTX\nVersion: 1.0.0") && edge.page.dialogs[0].includes("RFSuite for EdgeTX 1.0.0") &&
+    local.message === en["local.cancelled"], "a suite ZIP is detected as RFSuite for EdgeTX");
+  const refusedLocal = async (bytes, text, label) => {
+    const before = await read(edge.page, "SCRIPTS/RF2/rf2.lua");
+    local = await installLocal(bytes);
+    check(local.error && local.message === text && edge.page.dialogs.length === 0 && await edge.page.locator("#local-found").isHidden() &&
+      await read(edge.page, "RFUPDATE/transaction.json") === null && await read(edge.page, "SCRIPTS/RF2/rf2.lua") === before, label);
+  };
+  await refusedLocal(zipFiles(ethosFiles), en["error.localOtherTab"].replace("{name}", "RFSuite for Ethos").replace("{system}", "Ethos"),
+    "an Ethos ZIP on the EdgeTX tab is refused with the tab it belongs to, before any question, nothing written");
+  await refusedLocal(zipFiles({ "README.md": "x", "docs/a.txt": "y" }), en["error.localUnknown"]
+    .replace("{packages}", "RFSuite for EdgeTX, Rotorflight Lua Scripts, RFSuite for Ethos").replace("{found}", "README.md, docs"),
+    "a ZIP that is no known package is refused naming what it holds");
+  await refusedLocal(zipFiles({ ...suiteFiles, ...luaFiles }), en["error.localAmbiguous"].replace("{packages}", "RFSuite for EdgeTX, Rotorflight Lua Scripts"),
+    "a ZIP that matches more than one package is refused");
   edge.page.answerDialog = undefined;
   check(edge.errors.length === 0, "EdgeTX UI no uncaught errors");
   await edge.context.close();

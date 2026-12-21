@@ -487,10 +487,12 @@ def assert_archive(release, data):
 
 
 class LocalZipError(ValueError):
-    """A refusal of a local ZIP, named by its message key (shared with the web page)."""
-    def __init__(self, key):
+    """A refusal of a local ZIP, named by its message key and the values it names (shared with the
+    web page)."""
+    def __init__(self, key, **values):
         super().__init__(key)
         self.key = key
+        self.values = values
 
 
 def normalise_hash(value):
@@ -521,19 +523,43 @@ def local_release(package, filename, data, version="0", unverified=False):
         **({"unverified": True} if unverified else {})))
 
 
-def official_release(releases, package, data):
-    """The published release a local ZIP is (same package, SHA-256 and size), or None."""
+def official_release(releases, data):
+    """The published release a local ZIP is, of any package (same SHA-256 and size), or None."""
     digest = sha(data)
-    return next((r for r in releases if r["packageId"] == package and r["sha256"] == digest
-                 and r["size"] == len(data)), None)
+    return next((r for r in releases if r["sha256"] == digest and r["size"] == len(data)), None)
+
+
+def find_ethos_root(names):
+    """The one folder of an Ethos ZIP that holds main.lua (names lower case): "", rfsuite/ or
+    scripts/rfsuite/; None when there is none or more than one."""
+    roots = [root for root in ("", "rfsuite/", "scripts/rfsuite/") if root + "main.lua" in names]
+    return roots[0] if len(roots) == 1 else None
 
 
 def ethos_root(names):
     """The one folder of an Ethos ZIP that holds main.lua (names lower case): "", rfsuite/ or scripts/rfsuite/."""
-    roots = [root for root in ("", "rfsuite/", "scripts/rfsuite/") if root + "main.lua" in names]
-    if len(roots) != 1:
+    root = find_ethos_root(names)
+    if root is None:
         raise ValueError("Ethos ZIP must contain a single recognised package root.")
-    return roots[0]
+    return root
+
+
+def detect_packages(policies, paths):
+    """The packages a ZIP's layout matches: those whose required files it holds, after the same
+    root folder normalisation the installer applies to that package (an Ethos ZIP's package root
+    becomes scripts/rfsuite/). The same rule as the web page (src/policies.ts detectPackages)."""
+    names = {path.lower() for path in paths}
+    found = []
+    for package, policy in policies.items():
+        present = names
+        if package == "ethos-suite":
+            root = find_ethos_root(names)
+            if root is None:
+                continue
+            present = {"scripts/rfsuite/" + name[len(root):] for name in names if name.startswith(root)}
+        if all(required.lower() in present for required in policy["requiredFiles"]):
+            found.append(package)
+    return found
 
 
 def package_version(package, data):

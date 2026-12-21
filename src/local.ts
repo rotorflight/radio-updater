@@ -1,8 +1,8 @@
-import type { PackageId, Release } from "./model.js";
+import type { PackageId, RadioSystem, Release } from "./model.js";
 import { UNKNOWN_VERSION, validateRelease } from "./catalog.js";
 import { decoder, isHash, sha256, normaliseHash } from "./hash.js";
 import { key } from "./paths.js";
-import { ethosRoot } from "./prepare.js";
+import { detectPackages, findEthosRoot, policies } from "./policies.js";
 import { coreLayouts, ethosVersion, scriptsVersion, suiteVersion } from "./recognise.js";
 import { MAX_ARCHIVE_BYTES, readZip } from "./zip.js";
 import { debug, traced } from "./trace.js";
@@ -11,10 +11,41 @@ import { debug, traced } from "./trace.js";
  * entered, or neither (installed only after an explicit confirmation). */
 export type LocalCheck = "official" | "checksum" | "unverified";
 export interface LocalZip { release: Release; check: LocalCheck }
-export type LocalZipProblem = "error.zipSize" | "error.hashFormat" | "error.hashMismatch";
-/** A refusal named by its message key, so each front end words it in the pilot's language. */
+export type LocalZipProblem = "error.zipSize" | "error.hashFormat" | "error.hashMismatch" | "error.localUnreadable" |
+  "error.localUnknown" | "error.localAmbiguous" | "error.localOtherTab";
+/** A refusal named by its message key and the values it names, so each front end words it in the
+ * pilot's language. */
 export class LocalZipError extends Error {
-  constructor(readonly key: LocalZipProblem) { super(key); }
+  constructor(readonly key: LocalZipProblem, readonly values: Record<string, string> = {}) { super(key); }
+}
+
+const names = (ids: readonly PackageId[]) => ids.map((id) => policies[id].name).join(", ");
+const MAX_SHOWN = 6;
+/** What the top level of a ZIP holds, for the refusal of a ZIP that is no known package. */
+function topLevel(paths: readonly string[]): string {
+  const found = [...new Set(paths.map((path) => path.split("/")[0]).filter(Boolean))].sort();
+  const shown = found.slice(0, MAX_SHOWN).map((name) => name.length > 40 ? name.slice(0, 40) + "..." : name);
+  return found.length > MAX_SHOWN ? shown.join(", ") + ", ..." : shown.join(", ");
+}
+
+/**
+ * Which package a local ZIP is: the package of the published release it is (any package in the
+ * catalogue), else the one package its layout matches (src/policies.ts detectPackages). None or
+ * more than one is refused. The same rule as the desktop app (standalone/development.py).
+ */
+function detect(paths: readonly string[], official: Release | undefined): PackageId {
+  if (official) {
+    debug("Local ZIP: package " + official.packageId + " (published release)");
+    return official.packageId;
+  }
+  const candidates = detectPackages(paths);
+  debug("Local ZIP: layout candidates: " + (candidates.join(", ") || "none"));
+  if (candidates.length === 0) {
+    throw new LocalZipError("error.localUnknown", { packages: names(Object.keys(policies) as PackageId[]), found: topLevel(paths) || "-" });
+  }
+  if (candidates.length > 1) throw new LocalZipError("error.localAmbiguous", { packages: names(candidates) });
+  debug("Local ZIP: package " + candidates[0] + " (layout)");
+  return candidates[0];
 }
 
 const RECORDED = /^[0-9][0-9A-Za-z.-]{0,80}$/;
@@ -36,7 +67,8 @@ export async function packageVersion(id: PackageId, bytes: Uint8Array): Promise<
     } else if (id === "lua-scripts") {
       found = scriptsVersion(await text("SCRIPTS/RF2/rf2.lua"));
     } else {
-      found = ethosVersion(await text(ethosRoot(new Set(entries.keys())) + "main.lua")).version;
+      const root = findEthosRoot(new Set(entries.keys()));
+      found = root === null ? null : ethosVersion(await text(root + "main.lua")).version;
     }
     return found !== null && RECORDED.test(found) ? found : null;
   } catch {
@@ -45,14 +77,16 @@ export async function packageVersion(id: PackageId, bytes: Uint8Array): Promise<
 }
 
 /**
- * Check a local ZIP before anything is written. A SHA-256 that was entered must match exactly.
- * A ZIP that is a published release of the chosen package (same SHA-256 and size) is that
- * release, with the catalogue's version and language. Any other ZIP is recorded with the
- * version from its own files ("unknown" if they name none) and language "all": the whole
- * package is installed as it is, nothing is chosen by language. Without an entered SHA-256 it
- * is marked unverified.
+ * Check a local ZIP before anything is written, on the tab of `system`. A SHA-256 that was entered
+ * must match exactly. The package is detected (see detect): a ZIP that is a published release of
+ * any package (same SHA-256 and size) is that release, with the catalogue's version and language;
+ * any other ZIP is the one package its layout matches. A package of the other system is refused
+ * with the tab it belongs to. A ZIP that is no published release is recorded with the version
+ * from its own files ("unknown" if they name none) and language "all": the whole package is
+ * installed as it is, nothing is chosen by language. Without an entered SHA-256 it is marked
+ * unverified.
  */
-export async function examineLocalZip(id: PackageId, name: string, bytes: Uint8Array, expected: string,
+export async function examineLocalZip(system: RadioSystem, name: string, bytes: Uint8Array, expected: string,
   releases: readonly Release[]): Promise<LocalZip> {
   if (bytes.length > MAX_ARCHIVE_BYTES) throw new LocalZipError("error.zipSize");
   const wanted = normaliseHash(expected);
@@ -61,12 +95,22 @@ export async function examineLocalZip(id: PackageId, name: string, bytes: Uint8A
   debug("Local ZIP " + name + ": " + bytes.length + " bytes, SHA-256 " + digest);
   if (wanted && digest !== wanted) throw new LocalZipError("error.hashMismatch");
   debug(wanted ? "Local ZIP: the entered SHA-256 matches" : "Local ZIP: no SHA-256 entered");
-  const official = releases.find((release) => release.packageId === id && release.sha256 === digest && release.size === bytes.length);
-  if (official) {
-    debug("Local ZIP: published release " + official.tag + " (" + official.asset + ")");
-    return { release: official, check: "official" };
+  const official = releases.find((release) => release.sha256 === digest && release.size === bytes.length);
+  debug(official ? "Local ZIP: published release " + official.tag + " (" + official.asset + ") of " + official.packageId :
+    "Local ZIP: no published release matches");
+  let paths: string[];
+  try { paths = readZip(bytes).map((entry) => entry.name); }
+  catch (error) {
+    debug("Local ZIP: not readable as a ZIP: " + (error instanceof Error ? error.message : String(error)));
+    throw new LocalZipError("error.localUnreadable");
   }
-  debug("Local ZIP: no published release matches");
+  const id = detect(paths, official);
+  const policy = policies[id];
+  if (policy.system !== system) {
+    debug("Local ZIP: " + id + " belongs to the " + policy.system + " tab, not " + system);
+    throw new LocalZipError("error.localOtherTab", { name: policy.name, system: policy.system });
+  }
+  if (official) return { release: official, check: "official" };
   const found = await traced("reading the version from the package", () => packageVersion(id, bytes));
   debug("Local ZIP: version from the package: " + (found ?? "none"));
   const release = validateRelease({ packageId: id, tag: "local", version: found ?? UNKNOWN_VERSION,

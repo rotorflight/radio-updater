@@ -14,9 +14,10 @@ import tempfile
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 import zipfile
+import zlib
 
 from core import (DEVELOPMENT_BUILDER, MAX_ARCHIVE, MAX_EXPANDED, MAX_FILES, UNKNOWN_VERSION, LocalZipError,
-                  fetch, local_release, official_release, package_version, policy_for_release, prepare, sha,
+                  detect_packages, fetch, local_release, official_release, package_version, policy_for_release, prepare, sha,
                   validate_source_build, valid_path, unique_paths, verify_expected_sha256)
 import development_i18n as i18n
 from diagnostics import debug, is_verbose, traced
@@ -649,12 +650,63 @@ def download_and_build(policies, package, branch, language, progress=lambda *_: 
         return release, data
 
 
-def examine_local_zip(policies, package, filename, data, expected_sha256, releases=()):
-    """Check a local ZIP before anything is written; the same rule as src/local.ts.
+MAX_SHOWN = 6
+
+
+def package_names(policies, packages):
+    return ", ".join(policies[package]["name"] for package in packages)
+
+
+def top_level(paths):
+    """What the top level of a ZIP holds, for the refusal of a ZIP that is no known package."""
+    found = sorted({path.split("/")[0] for path in paths if path.split("/")[0]})
+    shown = [name[:40] + "..." if len(name) > 40 else name for name in found[:MAX_SHOWN]]
+    return ", ".join(shown) + (", ..." if len(found) > MAX_SHOWN else "")
+
+
+# Where an exported development ZIP keeps its provenance, per package.
+DEVELOPMENT_ROOTS = {
+    "edgetx-suite": ("SCRIPTS/RFSUITE/core/", "SCRIPTS/TOOLS/rfsuite-core/"),
+    "lua-scripts": ("SCRIPTS/RF2/", "SCRIPTS/RF/"),
+    "ethos-suite": ("", "rfsuite/", "scripts/rfsuite/"),
+}
+
+
+def detect_local_package(policies, paths, official):
+    """Which package a local ZIP is: the package of the published release it is (any package in the
+    catalogue), else the one package its layout matches (core.detect_packages). None or more than
+    one is refused. The same rule as the web page (src/local.ts). The desktop app also recognises
+    the development ZIPs it exports by their provenance file, since their layout may be an older
+    one (RF 1.x) the current policy does not name."""
+    if official is not None:
+        debug(f"Local ZIP: package {official['packageId']} (published release)")
+        return official["packageId"]
+    candidates = detect_packages(policies, paths)
+    names = set(paths)
+    for package, roots in DEVELOPMENT_ROOTS.items():
+        if package not in candidates and any(root + PROVENANCE in names for root in roots):
+            debug(f"Local ZIP: development build provenance of {package}")
+            candidates.append(package)
+    candidates = [package for package in policies if package in candidates]
+    debug("Local ZIP: layout candidates: " + (", ".join(candidates) or "none"))
+    if not candidates:
+        raise LocalZipError("error.localUnknown", packages=package_names(policies, policies),
+                            found=top_level(paths) or "-")
+    if len(candidates) > 1:
+        raise LocalZipError("error.localAmbiguous", packages=package_names(policies, candidates))
+    debug(f"Local ZIP: package {candidates[0]} (layout)")
+    return candidates[0]
+
+
+def examine_local_zip(policies, system, filename, data, expected_sha256, releases=()):
+    """Check a local ZIP before anything is written, on the tab of `system`; the same rule as
+    src/local.ts.
 
     Returns (release, check), check being "official", "checksum" or "unverified". A SHA-256 that
-    was entered must match exactly. A published release of the chosen package (same SHA-256 and
-    size) is that release, with the catalogue's version and language. Any other ZIP is recorded
+    was entered must match exactly. The package is detected (detect_local_package): a published
+    release of any package (same SHA-256 and size) is that release, with the catalogue's version
+    and language; any other ZIP is the one package its layout matches. A package of the other
+    system is refused with the tab it belongs to. A ZIP that is no published release is recorded
     with the version from its own files ("unknown" if they name none) and language "all": the
     whole package is installed as it is. An exported development ZIP keeps its declared
     provenance. Without an entered SHA-256 it is marked unverified."""
@@ -664,11 +716,25 @@ def examine_local_zip(policies, package, filename, data, expected_sha256, releas
         debug(f"Local ZIP {Path(filename).name}: {len(data)} bytes, SHA-256 {sha(data)}")
     checked = verify_expected_sha256(data, expected_sha256)
     debug("Local ZIP: the entered SHA-256 matches" if checked else "Local ZIP: no SHA-256 entered")
-    official = official_release(releases, package, data)
+    official = official_release(releases, data)
+    debug(f"Local ZIP: published release {official['tag']} ({official['asset']}) of {official['packageId']}"
+          if official is not None else "Local ZIP: no published release matches")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            paths = [item.filename for item in archive.infolist() if not item.is_dir()]
+    except (zipfile.BadZipFile, zlib.error, ValueError, OSError, RuntimeError, NotImplementedError) as error:
+        debug(f"Local ZIP: not readable as a ZIP: {error}")
+        raise LocalZipError("error.localUnreadable") from None
+    if not paths:
+        debug("Local ZIP: not readable as a ZIP: no files")
+        raise LocalZipError("error.localUnreadable")
+    package = detect_local_package(policies, paths, official)
+    policy = policies[package]
+    if policy["system"] != system:
+        debug(f"Local ZIP: {package} belongs to the {policy['system']} tab, not {system}")
+        raise LocalZipError("error.localOtherTab", name=policy["name"], system=policy["system"])
     if official is not None:
-        debug(f"Local ZIP: published release {official['tag']} ({official['asset']})")
         return dict(official), "official"
-    debug("Local ZIP: no published release matches")
     found = traced("reading the version from the package", lambda: package_version(package, data))
     debug(f"Local ZIP: version from the package: {found or 'none'}")
     release = local_release(package, filename, data, found or UNKNOWN_VERSION, unverified=not checked)
@@ -677,14 +743,9 @@ def examine_local_zip(policies, package, filename, data, expected_sha256, releas
 
 def local_development_release(policies, package, release, data):
     """Recover the declared provenance of an exported development ZIP."""
-    roots = {
-        "edgetx-suite": ("SCRIPTS/RFSUITE/core/", "SCRIPTS/TOOLS/rfsuite-core/"),
-        "lua-scripts": ("SCRIPTS/RF2/", "SCRIPTS/RF/"),
-        "ethos-suite": ("", "rfsuite/", "scripts/rfsuite/"),
-    }
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         candidates = [i for i in archive.infolist() if i.filename in
-                      {prefix + PROVENANCE for prefix in roots[package]}]
+                      {prefix + PROVENANCE for prefix in DEVELOPMENT_ROOTS[package]}]
         if not candidates:
             return release
         if len(candidates) != 1 or candidates[0].file_size > 8192:

@@ -56,13 +56,9 @@ function selectTab(system: SystemTab, byCard = false) {
   else if (session && session.card.system !== "unknown" && session.card.system !== system) {
     logActivity(t("tabs.manual", { system, card: session.card.system }));
   }
-  showTabs(); showSteps(); showCard(); showEthosState(ethosState); showCapabilities(); fillLocalPackages(); renderPackages();
-}
-function fillLocalPackages() {
-  const local = select("local-package"), kept = local.value;
-  local.replaceChildren(...Object.values(policies).filter((policy) => policy.system === systemTab).map((policy) => option(policy.id, policy.name)));
-  if ([...local.options].some((entry) => entry.value === kept)) local.value = kept;
-  showLocalFound(null);
+  showTabs(); showSteps(); showCard(); showEthosState(ethosState); showCapabilities(); renderPackages();
+  // What was found in a local ZIP was checked against the other tab.
+  showLocalFound(null); updateAvailability();
 }
 // Master and the official branches per package, looked up once when test versions are first
 // shown. The desktop app builds and installs them; the page lists them, disabled, so both show
@@ -214,8 +210,7 @@ function updateAvailability() {
   const reload = document.getElementById("page-reload") as HTMLButtonElement | null;
   if (reload) reload.disabled = busy;
   input("repair-file").disabled = busy || !pending;
-  const localCompatible = compatible(select("local-package").value as PackageId);
-  button("install-local").disabled = busy || !localCompatible;
+  button("install-local").disabled = busy || !localReady();
   for (const control of el("local-form").querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) control.disabled = busy;
   for (const row of el("packages").querySelectorAll<HTMLElement>(".package")) {
     const id = row.dataset.package as PackageId;
@@ -438,6 +433,9 @@ async function installSelected() {
   result(t("status.installed", { count: selected.length, list: verified.join(", ") }));
 }
 
+/** A local ZIP is taken on the tab of the chosen card, with nothing interrupted; its package is
+ * detected from the ZIP itself. */
+function localReady() { return !!session && !session.pending && session.card.system === systemTab; }
 /** The version shown for a local ZIP; "unknown" when its own files name none. */
 const localVersion = (release: Release) => release.version === UNKNOWN_VERSION ? t("packages.unknown") : versionLabel(release, { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") });
 /** What was found in a local ZIP, read-only, the same lines as the desktop app shows. */
@@ -445,7 +443,8 @@ function showLocalFound(found: LocalZip | null) {
   const box = el("local-found");
   box.hidden = !found;
   box.classList.toggle("warning", found?.check === "unverified");
-  box.textContent = !found ? "" : t("local.version") + ": " + localVersion(found.release) + "\n" +
+  box.textContent = !found ? "" : t("local.package") + ": " + policyFor(found.release.packageId).name + "\n" +
+    t("local.version") + ": " + localVersion(found.release) + "\n" +
     t(found.check === "official" ? "local.checkOfficial" : found.check === "checksum" ? "local.checkChecksum" : "local.unverified");
   // A published release shows its notes; any other ZIP has none.
   if (found?.check === "official") {
@@ -460,13 +459,14 @@ async function installLocal() {
   showLocalFound(null);
   if (!file) throw new Error(t("error.chooseZip"));
   if (file.size > 128 * 1024 * 1024) throw new Error(t("error.zipSize"));
-  const id = select("local-package").value as PackageId;
-  if (!compatible(id)) throw new Error(t("error.wrongCard"));
+  if (!localReady()) throw new Error(t("error.wrongCard"));
   let found: LocalZip;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  try { found = await examineLocalZip(id, file.name, bytes, input("local-sha").value, catalogue?.releases ?? []); }
-  catch (error) { throw error instanceof LocalZipError ? new Error(t(error.key)) : error; }
+  try { found = await examineLocalZip(systemTab, file.name, bytes, input("local-sha").value, catalogue?.releases ?? []); }
+  catch (error) { throw error instanceof LocalZipError ? new Error(t(error.key, error.values)) : error; }
   const { release, check } = found;
+  const id = release.packageId;
+  if (!compatible(id)) throw new Error(t("error.wrongCard"));
   showLocalFound(found);
   logActivity(t("local.found", { name: policyFor(id).name, version: localVersion(release) }) + " " +
     t(check === "official" ? "local.checkOfficial" : check === "checksum" ? "local.checkChecksum" : "local.unverifiedShort"));
@@ -504,9 +504,7 @@ async function resume(file?: File) {
   await refreshCard(); finishProgress(t("status.recovered")); result(t("status.recoveredText"));
 }
 
-fillLocalPackages();
-select("local-package").addEventListener("change", () => { showLocalFound(null); updateAvailability(); });
-// What was found belongs to that file, package and checksum; a change to any of them clears it.
+// What was found belongs to that file and checksum; a change to either clears it.
 input("local-file").addEventListener("change", () => showLocalFound(null));
 input("local-sha").addEventListener("input", () => showLocalFound(null));
 button("choose-card").addEventListener("click", () => void runAction(async () => {

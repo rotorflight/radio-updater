@@ -67,3 +67,28 @@ export function validatePackagePaths(policy: PackagePolicy, paths: readonly stri
     }
   }
 }
+
+/** The one folder of an Ethos ZIP that holds main.lua (names as `key()` gives them): the ZIP root,
+ * rfsuite/ or scripts/rfsuite/; null when there is none or more than one. */
+export function findEthosRoot(names: ReadonlySet<string>): string | null {
+  const roots = ["", "rfsuite/", "scripts/rfsuite/"].filter((dir) => names.has(dir + "main.lua"));
+  return roots.length === 1 ? roots[0] : null;
+}
+
+/**
+ * The packages a ZIP's layout matches: those whose required files it holds, after the same root
+ * folder normalisation the installer applies to that package (an Ethos ZIP's package root becomes
+ * scripts/rfsuite/). The same rule as the desktop app (standalone/core.py detect_packages).
+ */
+export function detectPackages(paths: readonly string[]): PackageId[] {
+  const names = new Set(paths.map(key));
+  return Object.values(policies).filter((policy) => {
+    let present = names;
+    if (policy.id === "ethos-suite") {
+      const root = findEthosRoot(names);
+      if (root === null) return false;
+      present = new Set([...names].filter((name) => name.startsWith(root)).map((name) => key("scripts/rfsuite/" + name.slice(root.length))));
+    }
+    return policy.requiredFiles.every((required) => present.has(key(required)));
+  }).map((policy) => policy.id);
+}

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from core import CardStore, Catalogue, Installer, LocalZipError, policy_for_release, prepare, recognise, sha
+from core import CardStore, Catalogue, Installer, LocalZipError, detect_packages, policy_for_release, prepare, recognise, sha
 from development import (Branch, SourceTree, build_archive, discover_branches,
                          discover_languages, download_and_build, examine_local_zip)
 from self_test import CATALOGUE, EDGE_CARD, ETHOS_CARD, FaultStore, populate
@@ -97,7 +97,7 @@ class DevelopmentTests(unittest.TestCase):
         release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source)
         rebuilt, repeated = build_archive(self.policies, "lua-scripts", BRANCH, "all", source)
         self.assertEqual((release, data), (rebuilt, repeated))
-        self.assertEqual(examine_local_zip(self.policies, "lua-scripts", release["asset"], data, sha(data)), (release, "checksum"))
+        self.assertEqual(examine_local_zip(self.policies, "EdgeTX", release["asset"], data, sha(data)), (release, "checksum"))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             populate(root, EDGE_CARD)
@@ -124,6 +124,11 @@ class DevelopmentTests(unittest.TestCase):
             self.assertEqual(store.read("SCRIPTS/RF2/rf2.lua"), b"old RF2")
             self.assertEqual(store.read("SOUNDS/en/custom.wav"), b"pilot")
             self.assertEqual(store.read("SCRIPTS/RF/ui.lua"), b"return 2")
+        # Exported as a local ZIP, its package is recognised by its provenance: the RF 1.x layout has
+        # none of the files the current Lua Scripts policy requires.
+        self.assertEqual(detect_packages(self.policies, [i.filename for i in zipfile.ZipFile(io.BytesIO(data)).infolist()]), [])
+        unchecked, check = examine_local_zip(self.policies, "EdgeTX", release["asset"], data, "")
+        self.assertEqual((unchecked, check), (dict(release, unverified=True), "unverified"))
         malicious = dict(RF1, **{"src/SOUNDS/en/custom.wav": "unexpected"})
         with self.assertRaisesRegex(ValueError, "permitted package layout"):
             build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", malicious))
@@ -132,12 +137,12 @@ class DevelopmentTests(unittest.TestCase):
         release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", LUA))
         for expected, key in (("0" * 64, "error.hashMismatch"), ("not a hash", "error.hashFormat"), ("a" * 63, "error.hashFormat")):
             with self.subTest(expected=expected), self.assertRaises(LocalZipError) as refused:
-                examine_local_zip(self.policies, "lua-scripts", release["asset"], data, expected)
+                examine_local_zip(self.policies, "EdgeTX", release["asset"], data, expected)
             self.assertEqual(refused.exception.key, key)
-        self.assertEqual(examine_local_zip(self.policies, "lua-scripts", release["asset"], data,
+        self.assertEqual(examine_local_zip(self.policies, "EdgeTX", release["asset"], data,
                                            sha(data).upper()), (release, "checksum"))
         # Without a SHA-256 the exported build keeps its provenance and is marked unverified.
-        unchecked, check = examine_local_zip(self.policies, "lua-scripts", release["asset"], data, "  ")
+        unchecked, check = examine_local_zip(self.policies, "EdgeTX", release["asset"], data, "  ")
         self.assertEqual(check, "unverified")
         self.assertEqual(unchecked, dict(release, unverified=True))
 

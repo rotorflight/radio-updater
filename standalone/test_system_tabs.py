@@ -60,7 +60,6 @@ class SystemTabs(Window):
     def test_a_chosen_tab_shows_its_packages_and_is_remembered(self):
         self.app.choose_tab("Ethos")
         self.assertEqual(self.shown(), ["ethos-suite"])
-        self.assertEqual(list(self.app.local_package["values"]), ["ethos-suite"])
         self.assertEqual(i18n.setting("systemTab"), "Ethos")
         self.assertEqual(i18n.setting("language"), "en", "the other settings are kept")
         for widget in self.root.winfo_children():
@@ -136,13 +135,11 @@ class TabsWithCard(Window):
         self.assertFalse(suite.checked.get(), "and so is the untick")
         self.assertEqual(str(self.app.install_button["state"]), "normal")
 
-    def test_the_local_zip_package_is_one_of_the_open_tab(self):
-        self.app.local_package.set("lua-scripts")
+    def test_a_local_zip_is_taken_on_the_tab_of_the_card(self):
+        self.assertFalse(hasattr(self.app, "local_package"), "the package of a local ZIP is detected, not chosen")
         self.app.choose_tab("Ethos")
-        self.assertEqual(self.app.local_package.get(), "ethos-suite")
-        self.assertEqual(str(self.app.local_button["state"]), "disabled", "an EdgeTX card takes no Ethos ZIP")
+        self.assertEqual(str(self.app.local_button["state"]), "disabled", "an EdgeTX card takes no ZIP on the Ethos tab")
         self.app.choose_tab("EdgeTX")
-        self.assertIn(self.app.local_package.get(), ("edgetx-suite", "lua-scripts"))
         self.assertEqual(str(self.app.local_button["state"]), "normal")
 
     def test_the_tabs_are_reached_and_opened_by_keyboard(self):
