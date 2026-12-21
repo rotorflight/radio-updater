@@ -1,0 +1,1 @@
+- Faster updates, above all on Android: in one uninterrupted installation a file the card already holds is read twice instead of six times, once to compare it and once in the final check of all files. Files that are written are still read back at once and checked again at their place, and Resume still checks everything again.

@@ -1280,30 +1280,39 @@ class Installer:
             return "placed"
         raise SourceMissing(f"File verification failed: {STAGING}/{path}")
 
-    def stage(self, tx, records, contents):
+    def stage(self, tx, records, contents, fresh=False):
+        """Put what is not on the card yet into staging and return where every file now is, each one
+        verified by this action: the caller applies from that answer and does not read the files
+        again. fresh: a new installation, which has just compared the card and has nothing in
+        staging; a resume looks at every file, since the card may have changed since the
+        interruption."""
         if {rec["path"]: rec for rec in records} != {rec["path"]: rec for rec in tx["files"]}:
             raise ValueError("Choose exactly the original package ZIP to resume staging.")
         unchanged = set(tx.get("unchanged", ()))
         policy = policy_for_release(self.policies, tx["release"])
+        where = {}
 
         def stage_file(record):
             path = record["path"]
-            if self.matches(f"{STAGING}/{path}", record):
+            if not fresh and self.matches(f"{STAGING}/{path}", record):
+                where[path] = "staged"
                 debug(f"stage {path}: already staged")
                 return
             # Already in place: unchanged from the start, or moved there before an interruption.
             # An entry file always needs its staged copy.
             if (not entry_file(policy, path) and (path in unchanged or tx["phase"] == "applying")
-                    and self.matches(path, record)):
+                    and (fresh or self.matches(path, record))):
+                where[path] = "placed"
                 debug(f"stage {path}: already in place")
                 return
             self.write(f"{STAGING}/{path}", contents[path], record)
+            where[path] = "staged"
             debug(f"stage {path}: written ({record['size']} bytes)")
 
         self.group(records, "Staging package", stage_file)
-        self.group(records, "Verifying staging", lambda record: self.source(tx, record))
         if tx["phase"] == "staging":
             self.save(tx, "ready")
+        return where
 
     def check_destinations(self, tx, policy, stale):
         """Refuse file/directory conflicts at any destination before the first change."""
@@ -1377,8 +1386,9 @@ class Installer:
         if not self.store.list(WORKSPACE):
             self.store.remove(WORKSPACE)
 
-    def finish(self, tx):
-        self.group(tx["files"], "Verifying installation", lambda record: self.verify(record["path"], record))
+    def finish(self, tx, records=None):
+        """records: what this action has not verified in place yet; every file when it starts here."""
+        self.group(tx["files"] if records is None else records, "Verifying installation", lambda record: self.verify(record["path"], record))
         if tx["phase"] != "complete":
             self.save(tx, "complete")
         self.cleanup()
@@ -1397,20 +1407,22 @@ class Installer:
             raise ValueError(f"Not enough free space on the card: {missing} MB more are needed.")
         self.progress(phase, total, total, "")
 
-    def apply(self, tx):
-        """The card was checked at the start of this action."""
+    def apply(self, tx, where=None):
+        """The card was checked at the start of this action. where: where this action's staging left
+        every file, verified; without it (a resume from the journal alone) every file is looked for."""
         policy = policy_for_release(self.policies, tx["release"])
         if tx["phase"] == "complete":
             self.finish(tx)
             return
         if tx["phase"] not in ("ready", "applying"):
             raise ValueError("The package has not been fully staged.")
-        where = {}
+        if where is None:
+            where = {}
 
-        def locate(record):
-            where[record["path"]] = self.source(tx, record)
+            def locate(record):
+                where[record["path"]] = self.source(tx, record)
 
-        self.group(tx["files"], "Verifying staging", locate)
+            self.group(tx["files"], "Verifying staging", locate)
         entries = [entry + suffix for entry in policy["entryFiles"] for suffix in ("", "c", ".crswap", "c.crswap")]
         for path in entries:
             if self.store.kind(path) == "directory":
@@ -1465,10 +1477,12 @@ class Installer:
 
         code = [record for record in tx["files"] if not entry_file(policy, record["path"])]
         self.group(code, "Installing code and resources", place)
-        # Code and resources are verified where they now are before the entries that start them return.
+        # Every code and resource file, the unchanged ones too, is verified where it now is before
+        # the entries that start them return. Only the entries, copied after this, are then left.
         self.group(code, "Verifying code and resources", lambda record: self.verify(record["path"], record))
-        self.group([record for record in tx["files"] if entry_file(policy, record["path"])], "Restoring entry files", copy)
-        self.finish(tx)
+        starts = [record for record in tx["files"] if entry_file(policy, record["path"])]
+        self.group(starts, "Restoring entry files", copy)
+        self.finish(tx, starts)
 
     def install(self, release, data):
         self.written = False  # one Installer may install several packages, one after the other
@@ -1487,8 +1501,7 @@ class Installer:
             tx["unchanged"] = unchanged
         self.check_cancel()  # the last moment nothing is on the card yet
         self.save(tx, "staging")
-        self.stage(tx, records, contents)
-        self.apply(tx)
+        self.apply(tx, self.stage(tx, records, contents, fresh=True))
 
     def resume(self, data=None, recover=None):
         """Finish an interrupted installation. `recover`, if given, returns the original ZIP again
@@ -1504,11 +1517,12 @@ class Installer:
             data = recover()
         if tx["phase"] == "staging" and data is None:
             raise ValueError("Provide the original ZIP to complete staging.")
+        where = None
         if data is not None and tx["phase"] != "complete":
             records, contents, _ = prepare(policy, tx["release"], data)
-            self.stage(tx, records, contents)
+            where = self.stage(tx, records, contents)
         try:
-            self.apply(tx)
+            self.apply(tx, where)
         except SourceMissing:
             # Raised while locating the files, before any change: stage again from the original.
             if data is not None or recover is None:
@@ -1518,8 +1532,7 @@ class Installer:
             if original is None:
                 raise
             records, contents, _ = prepare(policy, tx["release"], original)
-            self.stage(tx, records, contents)
-            self.apply(tx)
+            self.apply(tx, self.stage(tx, records, contents))
 
     def cancel(self):
         tx = self.pending()

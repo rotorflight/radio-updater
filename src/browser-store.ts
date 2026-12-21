@@ -119,8 +119,24 @@ export class BrowserCardStore implements CardStore {
     const folder = key(parent(path));
     for (const listed of [...this.known.listings.keys()]) if (key(listed) === folder) this.known.listings.delete(listed);
   }
-  /** A retry after InvalidStateError walks from the card root again, as before the cache. */
-  private readonly fresh = () => this.forget("");
+  /** Our own removal of `name` from `folder`: the listing kept of that folder loses the name instead of
+   * being read from the card again. The same folder listed in another casing is dropped as before. */
+  private removed(folder: string, name: string) {
+    if (!this.known) return;
+    const listings = this.known.listings;
+    for (const [listed, entries] of [...listings]) {
+      if (listed === folder) {
+        const left = entries.then((all) => all.filter((entry) => entry.name !== name));
+        left.catch(() => {});
+        listings.set(listed, left);
+      } else if (key(listed) === key(folder)) listings.delete(listed);
+    }
+  }
+  /** A retry after InvalidStateError walks from the card root again, as before the cache: everything
+   * known below the root folders of the paths the refused call used is dropped, nothing else. */
+  private fresh(...paths: string[]): () => void {
+    return () => { for (const path of paths) this.forget(path.split("/")[0]); };
+  }
   /** Runs `work` once more after a NotFoundError that a folder handle kept by this operation may
    * have caused (listing it, or creating in it): the folder is walked again from the card root. */
   private async again<T>(path: string, work: () => Promise<T>): Promise<T> {
@@ -220,11 +236,11 @@ export class BrowserCardStore implements CardStore {
         return entryIn(await this.listOnce(parent(path)), basename(path))?.kind ?? null;
       }
       return (await this.handle(path, expected))?.kind ?? null;
-    }, undefined, this.fresh);
+    }, undefined, this.fresh(path));
   }
 
   async list(path: string): Promise<Entry[]> {
-    return settle("list", path || "card root", () => this.listOnce(path), undefined, this.fresh);
+    return settle("list", path || "card root", () => this.listOnce(path), undefined, this.fresh(path));
   }
 
   private async listOnce(path: string): Promise<Entry[]> {
@@ -247,18 +263,25 @@ export class BrowserCardStore implements CardStore {
     return [...await listing];
   }
 
+  async read(path: string): Promise<Uint8Array | null> { return this.readFile(path); }
+  async readSized(path: string, size: number): Promise<Uint8Array | null> { return this.readFile(path, size); }
+
   /** The handle, the File and its bytes all come from the one attempt: a File is never read twice. */
-  async read(path: string): Promise<Uint8Array | null> {
+  private async readFile(path: string, size?: number): Promise<Uint8Array | null> {
     return settle("read", path, async () => {
       const handle = await this.handle(path);
       if (!handle) return null;
-      if (handle.kind !== "file") throw new Error("Expected a file: " + path);
+      if (handle.kind !== "file") {
+        if (size !== undefined) return null;
+        throw new Error("Expected a file: " + path);
+      }
       return traced("read " + path, async () => {
         const file = await (handle as FileSystemFileHandle).getFile();
+        if (size !== undefined && file.size !== size) return null;
         if (file.size > 256 * 1024 * 1024) throw new Error("Unsupported file read: " + path);
         return new Uint8Array(await file.arrayBuffer());
       });
-    }, undefined, this.fresh);
+    }, undefined, this.fresh(path));
   }
 
   async size(path: string): Promise<number | null> {
@@ -266,13 +289,13 @@ export class BrowserCardStore implements CardStore {
       const handle = await this.handle(path);
       if (!handle || handle.kind !== "file") return null;
       return traced("size of " + path, async () => (await (handle as FileSystemFileHandle).getFile()).size);
-    }, undefined, this.fresh);
+    }, undefined, this.fresh(path));
   }
 
   /** Each attempt writes the whole file from a fresh lookup and removes a file it created itself when it fails. */
   async write(path: string, bytes: Uint8Array): Promise<void> {
     validPath(path);
-    return settle("write", path, () => this.again(parent(path), () => this.writeOnce(path, bytes)), undefined, this.fresh);
+    return settle("write", path, () => this.again(parent(path), () => this.writeOnce(path, bytes)), undefined, this.fresh(path));
   }
 
   private async writeOnce(path: string, bytes: Uint8Array): Promise<void> {
@@ -308,7 +331,7 @@ export class BrowserCardStore implements CardStore {
       try { return (await this.handle(from))?.kind === "file"; }
       catch (error) { return isInvalidState(error); }
     };
-    return settle("move", from + " to " + to, () => this.moveOnce(from, to), staged, this.fresh);
+    return settle("move", from + " to " + to, () => this.moveOnce(from, to), staged, this.fresh(from, to));
   }
 
   private async moveOnce(from: string, to: string): Promise<void> {
@@ -343,7 +366,7 @@ export class BrowserCardStore implements CardStore {
   /** A retry walks the folder again from the card root: what an earlier attempt removed is not listed again. */
   async removeTree(path: string, removed: () => void): Promise<void> {
     if (key(path) !== "rfupdate/staging" && key(path) !== "rfupdate/native-writes") throw new Error("Refusing recursive removal outside updater staging.");
-    try { return await settle("remove", path, () => this.removeTreeOnce(path, removed), undefined, this.fresh); }
+    try { return await settle("remove", path, () => this.removeTreeOnce(path, removed), undefined, this.fresh(path)); }
     finally { this.forget(path); }
   }
 
@@ -372,8 +395,8 @@ export class BrowserCardStore implements CardStore {
   /** `expected`: what the caller removes, a file (the default) or a folder; it is opened as that first. */
   async remove(path: string, recursive = false, expected: Kind = recursive ? "directory" : "file"): Promise<void> {
     validPath(path);
-    try { return await settle("remove", path, () => this.removeOnce(path, recursive, expected), undefined, this.fresh); }
-    finally { this.forget(path); }
+    try { await settle("remove", path, () => this.removeOnce(path, recursive, expected), undefined, this.fresh(path)); }
+    catch (error) { this.forget(path); throw error; }
   }
 
   private async removeOnce(path: string, recursive: boolean, expected: Kind): Promise<void> {
@@ -385,8 +408,12 @@ export class BrowserCardStore implements CardStore {
     // return for a folder whose files were already gone.
     if (recursive && handle.kind === "directory") {
       for (const entry of await this.listOnce(path)) await this.removeOnce(path + "/" + entry.name, true, entry.kind);
-      this.forget(path);
     }
     await traced("remove " + path, () => dir.removeEntry(handle.name));
+    // What was known below a removed folder goes with it; the folder that held it only loses the name.
+    if (this.known) for (const map of [this.known.folders, this.known.listings]) {
+      for (const cached of [...map.keys()]) if (within(cached, path)) map.delete(cached);
+    }
+    this.removed(parent(path), handle.name);
   }
 }

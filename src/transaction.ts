@@ -156,6 +156,10 @@ function samePlan(tx: Transaction, prepared: PreparedPackage): boolean {
 
 /** Whether the card holds the record's bytes at path; the size is asked first, so a file of another size is never read. */
 async function holds(store: CardStore, path: string, record: FileRecord): Promise<boolean> {
+  if (store.readSized) {
+    const bytes = await store.readSized(path, record.size);
+    return !!bytes && bytes.length === record.size && await sha256(bytes) === record.sha256;
+  }
   if (store.size && await store.size(path) !== record.size) return false;
   return matchesFile(store, path, record);
 }
@@ -210,25 +214,35 @@ async function locateAll(store: CardStore, tx: Transaction, listener: ProgressLi
   return where;
 }
 
-async function stage(store: CardStore, tx: Transaction, prepared: PreparedPackage, listener: ProgressListener) {
+/** Puts what is not on the card yet into staging and says where every file now is, each one verified
+ * by this action: the caller applies from that answer and does not read the files again. `fresh`: a
+ * new installation, which has just compared the card and has nothing in staging; a resume looks at
+ * every file, since the card may have changed since the interruption. */
+async function stage(store: CardStore, tx: Transaction, prepared: PreparedPackage, listener: ProgressListener, fresh = false): Promise<Map<string, Location>> {
   if (!samePlan(tx, prepared)) throw new Error("Choose exactly the original package ZIP to resume staging.");
   const unchanged = new Set(tx.unchanged ?? []);
+  const where = new Map<string, Location>();
   const progress = progressCounter("Staging package", prepared.files.length, listener);
   await phaseStep("Staging package", prepared.files.length, () => parallel(prepared.files, async (file) => {
     const destination = stagePath(file.path);
     // Already in place (unchanged from the start, or moved there before an interruption): not written
     // again. An entry file always needs its staged copy.
-    if (await matchesFile(store, destination, file)) debug("stage " + file.path + ": already staged");
-    else if (!isEntry(policyFor(tx.release.packageId), file.path) && (unchanged.has(file.path) || tx.phase === "applying") &&
-        await matchesFile(store, file.path, file)) debug("stage " + file.path + ": already in place");
-    else {
+    if (!fresh && await matchesFile(store, destination, file)) {
+      where.set(file.path, "staged");
+      debug("stage " + file.path + ": already staged");
+    } else if (!isEntry(policyFor(tx.release.packageId), file.path) && (unchanged.has(file.path) || tx.phase === "applying") &&
+        (fresh || await matchesFile(store, file.path, file))) {
+      where.set(file.path, "placed");
+      debug("stage " + file.path + ": already in place");
+    } else {
       await writeVerified(store, destination, file.bytes, file);
+      where.set(file.path, "staged");
       debug("stage " + file.path + ": written (" + file.size + " bytes)");
     }
     progress(file.path);
   }));
-  await locateAll(store, tx, listener);
   if (tx.phase === "staging") await saveState(store, tx, "ready");
+  return where;
 }
 
 async function capacityProbe(store: CardStore, files: readonly FileRecord[], listener: ProgressListener) {
@@ -398,19 +412,21 @@ async function cleanup(store: CardStore, listener: ProgressListener): Promise<vo
   if ((await store.list(WORKSPACE)).length === 0) await store.remove(WORKSPACE, false, "directory");
 }
 
-async function finish(store: CardStore, tx: Transaction, listener: ProgressListener) {
-  await verifyFiles(store, tx.files, (file) => file.path, "Verifying installation", listener);
+/** `files`: what this action has not verified in place yet; every file when it starts here. */
+async function finish(store: CardStore, tx: Transaction, listener: ProgressListener, files: readonly FileRecord[] = tx.files) {
+  await verifyFiles(store, files, (file) => file.path, "Verifying installation", listener);
   if (tx.phase !== "complete") await saveState(store, tx, "complete");
   await cleanup(store, listener);
   listener({ phase: "Installation complete", done: 1, total: 1 });
 }
 
-/** The card was checked at the start of this action. */
-async function apply(store: CardStore, tx: Transaction, listener: ProgressListener) {
+/** The card was checked at the start of this action. `located`: where this action's staging left
+ * every file, verified; without it (a resume from the journal alone) every file is looked for. */
+async function apply(store: CardStore, tx: Transaction, listener: ProgressListener, located?: Map<string, Location>) {
   const policy = policyFor(tx.release.packageId);
   if (tx.phase === "complete") { await finish(store, tx, listener); return; }
   if (tx.phase !== "ready" && tx.phase !== "applying") throw new Error("The package has not been fully staged.");
-  const where = await locateAll(store, tx, listener);
+  const where = located ?? await locateAll(store, tx, listener);
   const moving = { on: !!store.move && (store.canMove?.() ?? true) };
   // Discover existing ownership and directory conflicts before the irreversible
   // phase whenever the old installation is still complete.
@@ -428,10 +444,11 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   await removeEntryFiles(store, policy);
   await prune(store, policy, stale, listener);
   await placeGroup(store, tx, policy, where, moving, listener);
-  // Code and resources are verified where they now are before the entries that start them return.
+  // Every code and resource file, the unchanged ones too, is verified where it now is before the
+  // entries that start them return. Only the entries, copied after this, are then left to verify.
   await verifyFiles(store, tx.files.filter((file) => !isEntry(policy, file.path)), (file) => file.path, "Verifying code and resources", listener);
   await copyEntries(store, tx, policy, listener);
-  await finish(store, tx, listener);
+  await finish(store, tx, listener, tx.files.filter((file) => isEntry(policy, file.path)));
 }
 
 export async function installPackage(store: CardStore, release: Release, bytes: Uint8Array, listener: ProgressListener = () => {},
@@ -454,8 +471,7 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
     // The last moment nothing is on the card yet.
     if (options.signal?.aborted) throw new Cancelled(guard.run.phase, false);
     await saveState(store, tx, "staging", guard.run);
-    await stage(store, tx, prepared, report);
-    await apply(store, tx, report);
+    await apply(store, tx, report, await stage(store, tx, prepared, report, true));
   });
 }
 
@@ -476,18 +492,17 @@ export async function resumeInstallation(store: CardStore, bytes?: Uint8Array, l
       // The original archive can repair missing or damaged staging even after the
       // destructive boundary. Never downgrade an applying transaction to ready.
       const prepared = await preparePackage(tx.release, original);
-      await stage(store, tx, prepared, report);
+      return stage(store, tx, prepared, report);
     };
-    if (bytes && tx.phase !== "complete") await restage(bytes);
-    try { await apply(store, tx, report); }
+    const located = bytes && tx.phase !== "complete" ? await restage(bytes) : undefined;
+    try { await apply(store, tx, report, located); }
     catch (error) {
       // Raised while the files are located, before any change.
       if (!(error instanceof SourceMissing) || bytes || !recover) throw error;
       debug("Resume: a file is neither staged nor in place; fetching the original ZIP again");
       const original = await recover();
       if (!original) throw error;
-      await restage(original);
-      await apply(store, tx, report);
+      await apply(store, tx, report, await restage(original));
     }
   });
 }

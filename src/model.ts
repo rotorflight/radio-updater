@@ -81,6 +81,8 @@ export interface CardStore {
   read(path: string): Promise<Uint8Array | null>;
   /** The size of a file without reading it; a store without it is read instead. */
   size?(path: string): Promise<number | null>;
+  /** The bytes of a file of exactly this size, looked up once; null for another size or no file. */
+  readSized?(path: string, size: number): Promise<Uint8Array | null>;
   write(path: string, bytes: Uint8Array): Promise<void>;
   /** `expected`: a file or a folder, where the caller knows which it removes. */
   remove(path: string, recursive?: boolean, expected?: Entry["kind"]): Promise<void>;

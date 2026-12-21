@@ -158,7 +158,39 @@ class Moves(unittest.TestCase):
         self.installer.resume(self.data)
         self.assert_installed()
 
-    def test_unchanged_file_changed_before_applying_stops_before_any_change(self):
+    def count_reads(self):
+        reads, original = {}, self.store.read
+
+        def read(path, *args, **kwargs):
+            reads[path] = reads.get(path, 0) + 1
+            return original(path, *args, **kwargs)
+        self.store.read = read
+        self.addCleanup(setattr, self.store, "read", original)
+        return reads
+
+    def test_in_one_run_an_unchanged_file_is_read_twice(self):
+        """To compare and in the final check (0.1.6: six times)."""
+        same, fresh = CODE[:5], CODE[5:]
+        put(self.root, {path: PACKAGE[path] for path in same})
+        reads = self.count_reads()
+        self.installer.install(self.release, self.data)
+        self.assertEqual([reads.get(path) for path in same], [2] * len(same))
+        # Written and read back in staging, then read at its place after the move.
+        self.assertEqual([(reads.get(f"{STAGING}/{path}"), reads.get(path)) for path in fresh], [(1, 1)] * len(fresh))
+        self.assert_installed()
+
+    def test_a_resume_reads_every_file_again(self):
+        self.interrupt_after(3)
+        self.events.clear()
+        reads = self.count_reads()
+        self.installer.resume()
+        phases = self.phases()
+        self.assertLess(phases.index("Verifying staging"), phases.index("Installing code and resources"))
+        for path in CODE:
+            self.assertGreaterEqual(reads.get(path, 0), 1, path)
+        self.assert_installed()
+
+    def test_an_unchanged_file_damaged_during_the_run_is_found_before_the_entries_return(self):
         put(self.root, {CODE[0]: PACKAGE[CODE[0]]})
         original = self.installer.save
 
@@ -169,10 +201,13 @@ class Moves(unittest.TestCase):
         self.installer.save = save
         with self.assertRaisesRegex(ValueError, "File verification failed"):
             self.installer.install(self.release, self.data)
-        self.assertEqual(self.installer.pending()["phase"], "ready")
-        self.assertEqual(self.store.read("SCRIPTS/TOOLS/rfsuite.lua"), b"old entry")
-        self.installer.cancel()
-        self.assertIsNone(self.store.kind("RFUPDATE"))
+        self.installer.save = original
+        self.assertEqual(self.installer.pending()["phase"], "applying")
+        self.assertIsNone(self.store.kind(ENTRY), "nothing starts the unverified code")
+        with self.assertRaisesRegex(ValueError, "File verification failed"):
+            self.installer.resume()
+        self.installer.resume(self.data)
+        self.assert_installed()
 
     def test_entry_files_are_never_left_unstaged(self):
         put(self.root, {ENTRY: PACKAGE[ENTRY]})

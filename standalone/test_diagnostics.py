@@ -72,7 +72,7 @@ class Steps(unittest.TestCase):
                         r"^read RADIO/radio\.yml \| \d+ ms$", r"^Unpacked \d+ files; package layout checked \(lua-scripts\)$",
                         r"^Archive: \d+ files, 1 protected left out; SHA-256 and size match$", r"^Unchanged: \d+ of \d+ files$",
                         r"^Journal: phase staging \(\d+ files\)$", r"^stage SCRIPTS/RF2/rf2\.lua: written \(\d+ bytes\)$",
-                        r"^Staging package: \d+ files \| \d+ ms$", r"^locate SCRIPTS/RF2/rf2\.lua: staged$", r"^Space check: \d+ bytes needed",
+                        r"^Staging package: \d+ files \| \d+ ms$", r"^Space check: \d+ bytes needed",
                         r"^Journal: phase applying", r"^remove obsolete SCRIPTS/RF2/old\.lua$", r"^place SCRIPTS/RF2/rf2\.lua: moved$",
                         r"^restore entry SCRIPTS/TOOLS/rf2\.lua: copied$", r"^Verifying installation: \d+ files \| \d+ ms$",
                         r"^Journal: phase complete", r"^Cleanup: \d+ temporary files$"):

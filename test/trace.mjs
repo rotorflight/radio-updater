@@ -100,7 +100,7 @@ test("with the debug log on, an installation names every step with its file or c
   for (const pattern of [/^Install lua-scripts 1\.0\.0 \(fixture\.zip, \d+ bytes\)$/m, /^checking the card \| \d+ ms$/m,
     /^Unpacked \d+ files; package layout checked \(lua-scripts\)$/m, /^Archive: \d+ files, 1 protected left out; SHA-256 and size match$/m,
     /^Unchanged: \d+ of \d+ files$/m, /^Journal: phase staging \(\d+ files\)$/m, /^stage SCRIPTS\/RF2\/rf2\.lua: written \(\d+ bytes\)$/m,
-    /^Staging package: \d+ files \| \d+ ms$/m, /^locate SCRIPTS\/RF2\/rf2\.lua: staged$/m, /^Space check: \d+ bytes needed/m,
+    /^Staging package: \d+ files \| \d+ ms$/m, /^Space check: \d+ bytes needed/m,
     /^Journal: phase applying/m, /^remove obsolete SCRIPTS\/RF2\/old\.lua$/m, /^place SCRIPTS\/RF2\/rf2\.lua: copied$/m,
     /^restore entry SCRIPTS\/TOOLS\/rf2\.lua: copied$/m, /^Verifying installation: \d+ files \| \d+ ms$/m, /^Journal: phase complete/m,
     /^Cleanup: \d+ temporary files$/m]) assert.match(log, pattern);

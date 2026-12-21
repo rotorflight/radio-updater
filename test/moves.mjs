@@ -233,7 +233,45 @@ test("unchanged files are in the journal, are not staged, and a later change is 
   await assertInstalled(card);
 });
 
-test("an unchanged file edited before applying stops before any change and can be cancelled", async () => {
+/** How often each path was read since `card.reads` was last cleared. */
+function countReads(card) {
+  const read = card.read.bind(card);
+  card.reads = new Map();
+  card.read = async (path) => { card.reads.set(path, (card.reads.get(path) ?? 0) + 1); return read(path); };
+  return (path) => card.reads.get(path) ?? 0;
+}
+
+test("in one run an unchanged file is read twice, to compare and in the final check (0.1.6: six times)", async () => {
+  for (const Card of [MovingCard, MemoryCard]) {
+    const card = await edgetxCard(Card);
+    const same = code.slice(0, 5), fresh = code.slice(5);
+    for (const path of same) await card.put(path, files[path]);
+    const reads = countReads(card);
+    await installPackage(card, release, zip);
+    assert.deepEqual(same.map(reads), same.map(() => 2), Card.name);
+    // Written and read back in staging, then read at its place after the last write there.
+    for (const path of fresh) assert(reads(STAGING + path) >= 1 && reads(path) >= 1, path);
+    if (Card === MovingCard) for (const path of fresh) assert.deepEqual([reads(STAGING + path), reads(path)], [1, 1], path);
+    card.read = Object.getPrototypeOf(card).read;
+    await assertInstalled(card);
+  }
+});
+
+test("a resume reads every file again, whatever the interrupted run had verified", async () => {
+  const card = await edgetxCard(MovingCard);
+  await card.put(code[0], files[code[0]]);
+  await interruptAfter(card, 3).catch(() => {}); // its own count of moved files does not apply here
+  card.fault = null;
+  assert.equal((await pendingTransaction(card)).phase, "applying");
+  const reads = countReads(card);
+  const phases = [];
+  await resumeInstallation(card, undefined, ({ phase }) => { if (!phases.includes(phase)) phases.push(phase); });
+  assert(phases.indexOf("Verifying staging") < phases.indexOf("Removing obsolete package files"), "all files are located before a removal");
+  for (const path of code) assert(reads(path) >= 1, path);
+  assert.equal(reads(code[0]), 2, "located, and checked at the end");
+});
+
+test("an unchanged file damaged during the run is found by the final check, before the entries return", async () => {
   const card = await edgetxCard(MovingCard);
   await card.put(code[0], files[code[0]]);
   card.fault = async (op, path) => {
@@ -242,10 +280,11 @@ test("an unchanged file edited before applying stops before any change and can b
   };
   await assert.rejects(installPackage(card, release, zip), /File verification failed/);
   card.fault = null;
-  assert.equal((await pendingTransaction(card)).phase, "ready");
-  assert((await card.text("SCRIPTS/TOOLS/rfsuite.lua")).includes("rfsuite-core"), "old entry still in place");
-  await cancelInstallation(card);
-  assert.equal(await card.kind("RFUPDATE"), null);
+  assert.equal((await pendingTransaction(card)).phase, "applying");
+  for (const path of ENTRIES) assert.equal(await card.kind(path), null, "nothing starts the unverified code");
+  await assert.rejects(resumeInstallation(card), /File verification failed/);
+  await resumeInstallation(card, zip);
+  await assertInstalled(card);
 });
 
 test("an interrupted cleanup resumes", async () => {
