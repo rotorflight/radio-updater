@@ -98,9 +98,10 @@ function logActivity(message: string, head = false) {
   const line = "[" + new Date().toLocaleTimeString() + "] " + message;
   (head ? activityHead : activityLines).push(line);
   const log = el("activity-text");
-  // Long enough for a debug run through a whole card. Appending keeps a long debug run cheap;
-  // the text is rebuilt only when old lines are dropped.
-  if (activityLines.length > 5000) { activityLines.splice(0, 1000); log.textContent = activityHead.concat(activityLines).join("\n") + "\n"; }
+  // Long enough for a debug run through a whole suite installation (about 29 000 lines, as the
+  // desktop app keeps them all). Appending keeps a long debug run cheap; the text is rebuilt only
+  // when old lines are dropped.
+  if (activityLines.length > 60_000) { activityLines.splice(0, 10_000); log.textContent = activityHead.concat(activityLines).join("\n") + "\n"; }
   else log.append(line + "\n");
   log.scrollTop = log.scrollHeight;
   button("save-log").disabled = false;
@@ -330,7 +331,8 @@ function githubLink(text: string, href: string) {
 /** The release notes of one release, collapsed. The body is set as text only: markup in it is
  * shown as it is written, never parsed as HTML. */
 function notesView(id: PackageId) {
-  const box = document.createElement("details"); box.className = "release-notes";
+  // One open at a time (a shared name), as in the desktop app, so the install button stays in view.
+  const box = document.createElement("details"); box.className = "release-notes"; box.name = "release-notes";
   const summary = document.createElement("summary"); summary.textContent = t("notes.title");
   const text = document.createElement("pre"); text.className = "notes-text";
   const links = document.createElement("p"); links.className = "notes-links";

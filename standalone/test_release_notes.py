@@ -140,6 +140,14 @@ class NotesWindow(unittest.TestCase):
         self.choose(self.second)
         self.assertEqual(notes.content(), i18n.t("notes.empty"))
 
+    def test_one_panel_open_at_a_time_keeps_the_install_button_in_view(self):
+        row = self.row()
+        row.notes.flip()
+        self.assertTrue(row.notes.open)
+        self.app.local_notes.flip()
+        self.assertTrue(self.app.local_notes.open)
+        self.assertFalse(row.notes.open, "opening another panel closes the first")
+
     def test_a_catalogue_without_notes_says_so_and_a_development_build_names_its_commit(self):
         self.app.catalog.notes = {}
         self.choose(self.first)

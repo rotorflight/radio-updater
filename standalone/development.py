@@ -19,7 +19,7 @@ from core import (DEVELOPMENT_BUILDER, MAX_ARCHIVE, MAX_EXPANDED, MAX_FILES, UNK
                   fetch, local_release, official_release, package_version, policy_for_release, prepare, sha,
                   validate_source_build, valid_path, unique_paths, verify_expected_sha256)
 import development_i18n as i18n
-from diagnostics import debug, traced
+from diagnostics import debug, is_verbose, traced
 
 MAX_SOURCE = 256 * 1024 * 1024
 MAX_SOURCE_EXPANDED = 512 * 1024 * 1024
@@ -660,7 +660,8 @@ def examine_local_zip(policies, package, filename, data, expected_sha256, releas
     provenance. Without an entered SHA-256 it is marked unverified."""
     if len(data) > MAX_ARCHIVE:
         raise LocalZipError("error.zipSize")
-    debug(f"Local ZIP {Path(filename).name}: {len(data)} bytes, SHA-256 {sha(data)}")
+    if is_verbose():  # the SHA-256 once more, only for the debug log
+        debug(f"Local ZIP {Path(filename).name}: {len(data)} bytes, SHA-256 {sha(data)}")
     checked = verify_expected_sha256(data, expected_sha256)
     debug("Local ZIP: the entered SHA-256 matches" if checked else "Local ZIP: no SHA-256 entered")
     official = official_release(releases, package, data)

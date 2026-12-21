@@ -255,7 +255,8 @@ try {
       await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
       check(await page.locator("#page-update").isHidden(), "no update notice on the build the page started with (nor on the worker's first install)");
       const luaNotes = page.locator('[data-package="lua-scripts"] details.release-notes');
-      check(await luaNotes.count() === 1 && !(await luaNotes.evaluate((box) => box.open)), "each package shows its release notes, collapsed");
+      check(await luaNotes.count() === 1 && !(await luaNotes.evaluate((box) => box.open)) && await luaNotes.evaluate((box) => box.name) === "release-notes",
+        "each package shows its release notes, collapsed, one panel open at a time");
       await luaNotes.locator("summary").click();
       const notesText = luaNotes.locator(".notes-text");
       check(await notesText.evaluate((box) => box.children.length) === 0 && (await notesText.textContent()) === markup &&

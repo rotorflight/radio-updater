@@ -73,11 +73,15 @@ class NotesView:
         self.open = False
         self.links = {}
         self.shown = ""
+        # One release-notes panel open at a time, so the window never pushes its install button
+        # out of view (the web page's details elements share one name for the same).
+        app.notes_views = getattr(app, "notes_views", [])
+        app.notes_views.append(self)
         self.outer = ttk.Frame(parent, style=style)
         self.toggle = ttk.Button(self.outer, text="▸ " + t("notes.title"), style="Link.TButton", command=self.flip)
         self.toggle.pack(anchor="w")
         self.body = ttk.Frame(self.outer, style=style)
-        self.text = tk.Text(self.body, height=9, wrap="word", relief="solid", borderwidth=1, font="TkFixedFont",
+        self.text = tk.Text(self.body, height=6, wrap="word", relief="solid", borderwidth=1, font="TkFixedFont",
                             background=theme.SUNKEN, foreground=theme.TEXT, highlightthickness=0)
         scroll = ttk.Scrollbar(self.body, orient="vertical", command=self.text.yview)
         self.text.configure(yscrollcommand=scroll.set, state="disabled")
@@ -92,6 +96,10 @@ class NotesView:
                                          command=lambda: open_github(self.links.get("changelog")))
 
     def flip(self):
+        if not self.open:
+            for other in self.app.notes_views:
+                if other is not self and other.open:
+                    other.flip()
         self.open = not self.open
         self.toggle.configure(text=("▾ " if self.open else "▸ ") + t("notes.title"))
         if self.open:
@@ -303,6 +311,7 @@ class PackageRow:
 class App:
     def __init__(self, root, catalog, first=True):
         self.root, self.catalog = root, catalog
+        self.notes_views = []
         self.store = None
         self.info = None
         self.pending = None

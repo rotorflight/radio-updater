@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 import zipfile
 import zlib
 
-from diagnostics import debug, note, traced
+from diagnostics import debug, is_verbose, note, traced
 
 MAX_ARCHIVE = 128 * 1024 * 1024
 MAX_FILES = 20_000
@@ -461,7 +461,7 @@ class Catalogue:
                     official.get("size") != release["size"] or
                     (official.get("digest") and official["digest"] != "sha256:" + release["sha256"])):
                 raise ValueError("GitHub release metadata differs from the hosted catalogue.")
-            debug("GitHub digest: " + ("not reachable" if official is None else "matches" if official.get("digest") else "not published"))
+            debug("GitHub digest: " + ("matches" if official is not None and official.get("digest") else "not published or not reachable"))
         return data
 
 
@@ -610,11 +610,12 @@ class SourceMissing(ValueError):
     """A file of the package is neither in staging nor in place; raised before any change."""
 
 
-def _card_step(describe):
-    """Each card access is one traced step, named as on the web page (src/browser-store.ts)."""
+def _card_step(describe, missing=False):
+    """Each card access is one traced step, named as on the web page (src/browser-store.ts);
+    `missing`: a None answer reads as "not there", as the web page's NotFoundError does."""
     def wrap(method):
         def run(self, *args, **kwargs):
-            return traced(describe(*args), lambda: method(self, *args, **kwargs))
+            return traced(describe(*args), lambda: method(self, *args, **kwargs), (lambda value: value is None) if missing else None)
         run.__name__, run.__doc__ = method.__name__, method.__doc__
         return run
     return wrap
@@ -682,7 +683,7 @@ class CardStore:
                 raise ValueError(f"A file blocks a directory: {current.name}")
         return info
 
-    @_card_step(lambda path: f"look up {path or 'card root'}")
+    @_card_step(lambda path: f"look up {path or 'card root'}", missing=True)
     def kind(self, path):
         resolved = self.resolve(path)
         if resolved is None:
@@ -702,7 +703,7 @@ class CardStore:
             names[item.name.lower()] = (item.name, "directory" if stat.S_ISDIR(self.check_entry(item).st_mode) else "file")
         return list(names.values())
 
-    @_card_step(lambda path: f"size of {path}")
+    @_card_step(lambda path: f"size of {path}", missing=True)
     def size(self, path):
         """The size of a regular file without reading it; None when there is none."""
         resolved = self.resolve(path)
@@ -711,7 +712,7 @@ class CardStore:
         info = self.check_entry(resolved)
         return info.st_size if stat.S_ISREG(info.st_mode) else None
 
-    @_card_step(lambda path: f"read {path}")
+    @_card_step(lambda path: f"read {path}", missing=True)
     def read(self, path):
         resolved = self.resolve(path)
         if resolved is None:
@@ -812,7 +813,7 @@ class CardStore:
         for item in files:
             if not stat.S_ISREG(self.check_chain(item).st_mode):
                 raise ValueError(f"Unexpected entry in updater staging: {item.name}")
-            item.unlink()
+            traced(f"remove {item.relative_to(self.root).as_posix()}", item.unlink)
             tick()
         for folder in folders:
             if not stat.S_ISDIR(self.check_chain(folder).st_mode):
@@ -1218,7 +1219,7 @@ class Installer:
         if tx["phase"] == "ready":
             self.save(tx, "applying")
         for path in entries:
-            if self.store.kind(path) is not None:
+            if is_verbose() and self.store.kind(path) is not None:  # one more lookup, only for the debug log
                 debug(f"remove entry {path}")
             self.store.remove(path)
             if self.store.kind(path) is not None:

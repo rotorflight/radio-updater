@@ -69,8 +69,9 @@ def _elapsed(start):
     return f"{round((time.monotonic() - start) * 1000)} ms"
 
 
-def traced(label, work):
-    """Run work() as one named step; returns its result, raises its error."""
+def traced(label, work, absent=None):
+    """Run work() as one named step; returns its result, raises its error. `absent(result)` true
+    means the thing looked for is not there, which the web page's store reports as NotFoundError."""
     global _watcher
     start = time.monotonic()
     step = next(_ids)
@@ -82,7 +83,7 @@ def traced(label, work):
                 _watcher.start()
     try:
         value = work()
-        debug(f"{label} | {_elapsed(start)}")
+        debug(f"{label} | not there after {_elapsed(start)}" if absent and absent(value) else f"{label} | {_elapsed(start)}")
         return value
     except FileNotFoundError:
         # A missing file is the normal answer to most probes, not an error.
