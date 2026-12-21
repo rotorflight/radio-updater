@@ -501,6 +501,8 @@ export async function cancelInstallation(store: CardStore, listener: ProgressLis
     await verifyCard(store, policyFor(tx.release.packageId), guard, options);
     if (tx.phase !== "staging" && tx.phase !== "ready") throw new Error("The existing installation has been modified. Resume the update to finish it.");
     debug("Cancel: journal phase " + tx.phase);
-    await cleanup(store, guard.report);
+    // Once files are removed the discard runs to its end: a stop here would leave a journal that
+    // reads as fully staged while its files are gone, which Resume cannot finish without the ZIP.
+    await cleanup(store, listener);
   });
 }

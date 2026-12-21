@@ -176,6 +176,16 @@ class Cancel(unittest.TestCase):
         self.assertFalse(raised.exception.written)
         self.assertIsNone(self.store.kind("RFUPDATE"))
 
+    def test_a_discard_that_has_begun_to_remove_files_runs_to_its_end(self):
+        installer, _ = self.installer_cancelled_at("Staging package", 3)
+        with self.assertRaises(Cancelled):
+            installer.install(self.release, self.data)
+        installer, _ = self.installer_cancelled_at("Removing temporary files", 0)
+        stop = installer.stop
+        installer.cancel()
+        self.assertTrue(stop.is_set())
+        self.assertIsNone(self.store.kind("RFUPDATE"))
+
     def test_cancelled_while_applying_resumes_without_the_zip(self):
         installer, _ = self.installer_cancelled_at("Installing code and resources", 1)
         with self.assertRaises(Cancelled) as raised:

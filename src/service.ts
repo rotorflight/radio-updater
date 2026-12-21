@@ -3,6 +3,7 @@ import { downloadRelease, validateCatalog } from "./catalog.js";
 import { BrowserCardStore } from "./browser-store.js";
 import { arrayBuffer } from "./hash.js";
 import { recognise } from "./recognise.js";
+import { Cancelled } from "./store.js";
 import { note, traced } from "./trace.js";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "./transaction.js";
 
@@ -41,13 +42,17 @@ export class UpdaterService {
 
   /** Reads what is on the card and whether an installation was left unfinished, naming each step. */
   private async read(store: BrowserCardStore, signal?: AbortSignal): Promise<CardSession> {
+    // Cancel may land in the last read of a step, which has no card call after it to stop before.
+    const go = () => { if (signal?.aborted) throw new Cancelled("Checking the card", false); };
     // One operation: the folders listed and opened to recognise the card serve the check for an
     // unfinished installation too, and are dropped when it is over.
     return store.operation(async () => {
       const start = performance.now();
       const card = await traced("recognising the card", () => recognise(store, signal));
+      go();
       note("Card read: " + card.system + (card.storage ? " (" + card.storage + ")" : "") + " in " + Math.round(performance.now() - start) + " ms");
       const pending = card.system === "unknown" ? null : await traced("checking for an unfinished installation", () => pendingTransaction(store));
+      go();
       if (pending) note("Unfinished installation found: " + pending.phase);
       return { label: store.label, card, pending };
     });

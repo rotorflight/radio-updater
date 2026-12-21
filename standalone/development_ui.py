@@ -101,6 +101,9 @@ class DevelopmentDialog:
         self.export.pack(side="left")
         self.install = ttk.Button(actions, text=t("development.install"), command=lambda: self.build(True))
         self.install.pack(side="right")
+        # This window holds the input, so it has its own Cancel while a build is installed (not while
+        # it is downloaded and built, which have none).
+        self.stop_button = ttk.Button(actions, text=t("action.cancel"), command=app.stop_action)
         self.window.grab_set()
         self.window.after(100, self.load_branches)
         self.window.after(150, self.availability)
@@ -124,6 +127,12 @@ class DevelopmentDialog:
         self.export.configure(state="normal" if ready else "disabled")
         compatible = self.app.store is not None and not self.app.pending and self.app.compatible(self.packages[self.package.get()])
         self.install.configure(state="normal" if ready and compatible else "disabled")
+        stoppable = self.app.busy and self.app.stop is not None
+        if stoppable and not self.stop_button.winfo_manager():
+            self.stop_button.pack(side="right", padx=(0, 8))
+        elif not stoppable and self.stop_button.winfo_manager():
+            self.stop_button.pack_forget()
+        self.stop_button.configure(state="disabled" if stoppable and self.app.stop.is_set() else "normal")
         self.window.after(150, self.availability)
 
     def load_branches(self):

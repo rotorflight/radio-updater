@@ -9,6 +9,7 @@ from unittest.mock import patch
 import i18n
 from app import App, catalogue_path
 from core import Cancelled, CardStore, Catalogue, local_release, recognise
+from development_ui import DevelopmentDialog
 from self_test import EDGE_CARD, LUA, archive, populate
 
 
@@ -102,6 +103,53 @@ class ActionBar(unittest.TestCase):
                 log = self.app.log.get("1.0", "end")
                 self.assertIn("Cancelled by the user: Staging package", log)
                 self.assertIn(message, log)
+
+    def test_a_long_status_leaves_cancel_its_place(self):
+        self.root.geometry("900x700")
+        gate = threading.Event()
+        self.app.worker(lambda: gate.wait(10), stop=threading.Event())
+        self.app.status.set("Staging package (7/2009) — " + "SCRIPTS/RFSUITE/core/app/pages/helicopter_setup/gfx/light/" * 4)
+        self.root.update()
+        button, line = self.app.stop_button, self.app.stop_button.master
+        self.assertTrue(button.winfo_ismapped())
+        self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
+        self.assertLessEqual(button.winfo_x() + button.winfo_width(), line.winfo_width())
+        gate.set()
+        self.wait(lambda: not self.app.busy)
+
+    def test_the_branch_window_has_its_own_cancel_while_a_build_is_installed(self):
+        with patch.object(DevelopmentDialog, "load_branches", lambda _self: None):
+            self.app.open_development()
+        dialog = self.app.development_dialog
+        gate = threading.Event()
+        self.app.worker(lambda: gate.wait(10))  # the download and build
+        for _ in range(3):
+            dialog.availability()
+        self.assertFalse(dialog.stop_button.winfo_manager())
+        gate.set()
+        self.wait(lambda: not self.app.busy)
+        gate.clear()
+        stop = threading.Event()
+        self.app.worker(lambda: gate.wait(10), stop=stop)  # the install
+        dialog.availability()
+        self.root.update()
+        self.assertTrue(dialog.stop_button.winfo_ismapped())
+        dialog.stop_button.invoke()
+        self.assertTrue(stop.is_set())
+        gate.set()
+        self.wait(lambda: not self.app.busy)
+        dialog.availability()
+        self.assertFalse(dialog.stop_button.winfo_manager())
+        dialog.close()
+
+    def test_a_cancel_while_the_second_package_is_staged_names_both(self):
+        def action():
+            self.app.events.put(("installed", "lua-scripts"))
+            raise Cancelled("Staging package", True)
+        self.app.worker(action, stop=threading.Event())
+        self.wait(lambda: not self.app.busy)
+        self.assertEqual(self.app.status.get(), "Cancelled after the current file. 1 package(s) were installed before; "
+                         "the next one is not finished: Resume installation finishes it.")
 
     def test_a_cancel_after_the_first_of_two_packages_does_not_say_nothing_was_written(self):
         def action():

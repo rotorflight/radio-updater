@@ -47,3 +47,8 @@ export function inOperation<T>(store: CardStore, work: () => Promise<T>): Promis
 export class Cancelled extends Error {
   constructor(readonly phase: string, readonly written: boolean) { super("Cancelled by the user: " + phase); this.name = "Cancelled"; }
 }
+/** The text (i18n key) for a stop: `installed` packages were finished by the same action before it. */
+export function cancelledKey(written: boolean, installed: number): string {
+  if (written) return installed ? "action.cancelledPartlyResume" : "action.cancelledResume";
+  return installed ? "action.cancelledPartly" : "action.cancelledNothing";
+}

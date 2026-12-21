@@ -8,7 +8,7 @@ import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 import { debug, note, setTraceSink, setVerbose } from "./trace.js";
-import { Cancelled } from "./store.js";
+import { Cancelled, cancelledKey } from "./store.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
 import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
@@ -476,7 +476,7 @@ async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = 
       // installation that had begun to write offers Resume.
       closePhase();
       logActivity(t("action.cancelledLog", { phase: phase(error.phase) }));
-      result(error.written ? t("action.cancelledResume") : installedNow ? t("action.cancelledPartly", { count: installedNow }) : t("action.cancelledNothing"));
+      result(t(cancelledKey(error.written, installedNow), { count: installedNow }));
       el<HTMLProgressElement>("progress").hidden = true;
       // Nothing written: what the page shows of the card still holds.
       if (session && error.written) {

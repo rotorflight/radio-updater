@@ -1530,4 +1530,7 @@ class Installer:
         if tx["phase"] not in ("staging", "ready"):
             raise ValueError("The existing installation has been modified. Resume the update.")
         debug(f"Cancel: journal phase {tx['phase']}")
+        # Once files are removed the discard runs to its end: a stop here would leave a journal that
+        # reads as fully staged while its files are gone, which Resume cannot finish without the ZIP.
+        self.stop = None
         self.cleanup()

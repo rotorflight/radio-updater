@@ -403,7 +403,8 @@ class App:
         line.pack(fill="x")
         self.status = tk.StringVar(value=t("status.ready"))
         self.stop_button = ttk.Button(line, text=t("action.cancel"), command=self.stop_action)
-        ttk.Label(line, textvariable=self.status, style="Panel.TLabel", wraplength=900).pack(side="left", fill="x", expand=True, pady=(0, 4))
+        ttk.Label(line, textvariable=self.status, style="Panel.TLabel", wraplength=900).grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        line.columnconfigure(0, weight=1)  # a long status gives way; Cancel keeps its own column
         self.progress = ttk.Progressbar(action, mode="determinate")
         self.progress.pack(fill="x")
         layout = ttk.Frame(page)
@@ -811,8 +812,9 @@ class App:
                         # installation that had begun to write offers Resume.
                         phase, written = value
                         self.log_line(t("action.cancelledLog", phase=i18n.phase(phase)))
-                        message = (t("action.cancelledResume") if written else t("action.cancelledPartly", count=self.installed_now)
-                                   if self.installed_now else t("action.cancelledNothing"))
+                        key = (("action.cancelledPartlyResume" if written else "action.cancelledPartly") if self.installed_now
+                               else "action.cancelledResume" if written else "action.cancelledNothing")
+                        message = t(key, count=self.installed_now)
                         self.status.set(message)
                         self.log_line(message)
                         self.inspect()
@@ -1022,9 +1024,9 @@ class App:
         # Cancel is the one control that works while an action runs.
         stoppable = self.busy and getattr(self, "stop", None) is not None
         if stoppable and not self.stop_button.winfo_manager():
-            self.stop_button.pack(side="right", padx=(8, 0))
+            self.stop_button.grid(row=0, column=1, sticky="e", padx=(8, 0))
         elif not stoppable and self.stop_button.winfo_manager():
-            self.stop_button.pack_forget()
+            self.stop_button.grid_remove()
         self.stop_button.configure(state="disabled" if stoppable and self.stop.is_set() else "normal")
         enabled = not self.busy
         ready = enabled and self.store is not None and self.pending is None
