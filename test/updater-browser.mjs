@@ -415,6 +415,52 @@ try {
   check((await waitOperation(edge.page)).includes("Recovery") && await edge.page.locator("#recovery").isHidden(), "UI resumes interrupted application without download");
   check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.1.0"), "recovered package version verified");
 
+  // A FAT card under Windows refused a file call with InvalidStateError for a moment after the file
+  // was written. Chrome's own getFile() is made to refuse the first N calls for one file after each
+  // write (on this card, real OPFS handles): the store retries up to three times and says so in the
+  // page's activity log.
+  const settling = async (count, error = "InvalidStateError") => {
+    const before = (await edge.page.locator("#activity-text").textContent()).length;
+    const outcome = await edge.page.evaluate(async ({ release, data, count, error }) => {
+    const { BrowserCardStore, setRetryPauses } = await import("/app/browser-store.js");
+    const { installPackage, resumeInstallation, pendingTransaction } = await import("/app/transaction.js");
+    setRetryPauses([0, 0, 0]);
+    const proto = FileSystemFileHandle.prototype, getFile = proto.getFile, createWritable = proto.createWritable;
+    let left = 0, refused = 0;
+    proto.createWritable = async function (...args) {
+      const stream = await createWritable.apply(this, args), close = stream.close.bind(stream), name = this.name;
+      stream.close = async () => { await close(); if (name === "test.lua") left = count; };
+      return stream;
+    };
+    proto.getFile = async function () {
+      if (this.name === "test.lua" && left > 0) { left--; refused++; throw new DOMException("An operation that depends on state cached in an interface object was made but the state had changed since it was read from disk.", error); }
+      return getFile.call(this);
+    };
+    const store = new BrowserCardStore(await navigator.storage.getDirectory());
+    let failure = null, resumed = false;
+    try { await installPackage(store, release, new Uint8Array(data)); }
+    catch (reason) { failure = reason.name + ": " + reason.message; }
+    finally { proto.getFile = getFile; proto.createWritable = createWritable; setRetryPauses([100, 300, 1000]); }
+    if (failure && await pendingTransaction(store)) { await resumeInstallation(store, new Uint8Array(data)); resumed = !await pendingTransaction(store); }
+    return { failure, refused, resumed };
+    }, { release: localRelease("lua-scripts", settleZip(count, error), "1.1.9"), data: Array.from(settleZip(count, error)), count, error });
+    const log = (await edge.page.locator("#activity-text").textContent()).slice(before).split("\n");
+    return { ...outcome, retries: log.map((line) => line.replace(/^\[[^\]]+\] /, "")).filter((line) => line.startsWith("Retrying ")) };
+  };
+  // Each run brings other bytes for the file, so it is written (and refused) again.
+  const settleZip = (count, error) => zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.1.9"', "SCRIPTS/RF2/MSP/test.lua": "settled code " + count + error });
+  let settled = await settling(1);
+  check(!settled.failure && settled.refused > 0 && settled.retries.length === settled.refused &&
+    settled.retries.includes("Retrying read RFUPDATE/staging/SCRIPTS/RF2/MSP/test.lua: the card changed the file after it was opened (attempt 1 of 3)") &&
+    await read(edge.page, "SCRIPTS/RF2/MSP/test.lua") === "settled code 1InvalidStateError", "a file Chrome refuses once after each write is read on a retry, logged");
+  settled = await settling(3);
+  check(!settled.failure && settled.retries.some((line) => line.endsWith("(attempt 3 of 3)")), "refused three times after a write, the file is still installed");
+  settled = await settling(4);
+  check(settled.failure?.startsWith("InvalidStateError: An operation that depends on state cached") && settled.retries.length === 3 && settled.resumed &&
+    await read(edge.page, "SCRIPTS/RF2/MSP/test.lua") === "settled code 4InvalidStateError", "refused four times, the installation stops with the error and Resume finishes it");
+  settled = await settling(1, "NotReadableError");
+  check(settled.failure?.startsWith("NotReadableError") && settled.retries.length === 0 && settled.refused === 1, "any other DOMException is not retried");
+
   const en = JSON.parse(await readFile(new URL("../i18n/en.json", import.meta.url), "utf8"));
   // One local ZIP through the form: the SHA-256 field may stay empty, the version is read from the ZIP.
   const installLocal = async (bytes, sha = "", name = "local.zip") => {

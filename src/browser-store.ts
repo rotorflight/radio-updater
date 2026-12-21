@@ -5,6 +5,36 @@ import { debug, note, traced } from "./trace.js";
 
 const isMissing = (error: unknown) => error instanceof DOMException && error.name === "NotFoundError";
 const isMismatch = (error: unknown) => error instanceof DOMException && error.name === "TypeMismatchError";
+const isInvalidState = (error: unknown) => error instanceof DOMException && error.name === "InvalidStateError";
+
+// Chromium rejects a File System Access call with InvalidStateError ("An operation that depends on
+// state cached in an interface object was made but the state had changed since it was read from
+// disk") when the browser's own file call failed without a more specific reason
+// (base::File::FILE_ERROR_FAILED). Opening a handle, getFile(), writing, moving and removing can all
+// fail that way; reading the bytes of a File that is out of date fails with NotReadableError
+// instead. On a FAT card the same call succeeds a moment later, as a resumed installation showed. Such
+// a call is therefore tried again, a few times with growing pauses, each time from a fresh lookup
+// from the card root, so no handle or File from the failed attempt is used again. No other error is
+// retried; after the last attempt the error stands and the installation can be resumed.
+let retryPauses: readonly number[] = [100, 300, 1000];
+/** For tests: the pauses before each retry (their count is the number of retries). */
+export function setRetryPauses(pauses: readonly number[]) { retryPauses = pauses; }
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Runs one card operation, again after an InvalidStateError while `again()` (asked before each retry) allows it. */
+async function settle<T>(operation: string, path: string, work: () => Promise<T>, again: () => Promise<boolean> = async () => true): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const start = performance.now();
+    try { return await work(); }
+    catch (error) {
+      if (!isInvalidState(error) || attempt > retryPauses.length || !await again()) throw error;
+      const wait = retryPauses[attempt - 1];
+      note("Retrying " + operation + " " + path + ": the card changed the file after it was opened (attempt " + attempt + " of " + retryPauses.length + ")");
+      debug("retry " + operation + " " + path + ": InvalidStateError after " + Math.round(performance.now() - start) + " ms, next attempt in " + wait + " ms");
+      await pause(wait);
+    }
+  }
+}
 
 async function lookup(dir: FileSystemDirectoryHandle, name: string, where: string, preferred: "file" | "directory" = "file"): Promise<FileSystemHandle | null> {
   const direct = (kind: "file" | "directory") => traced<FileSystemHandle>("open " + kind + " " + where,
@@ -62,10 +92,15 @@ export class BrowserCardStore implements CardStore {
   }
 
   async kind(path: string): Promise<Entry["kind"] | null> {
-    return path === "" ? "directory" : (await this.handle(path))?.kind ?? null;
+    if (path === "") return "directory";
+    return settle("lookup", path, async () => (await this.handle(path))?.kind ?? null);
   }
 
   async list(path: string): Promise<Entry[]> {
+    return settle("list", path || "card root", () => this.listOnce(path));
+  }
+
+  private async listOnce(path: string): Promise<Entry[]> {
     const dir = await this.directory(path);
     if (!dir) return [];
     return traced("list " + (path || "card root"), async () => {
@@ -75,37 +110,35 @@ export class BrowserCardStore implements CardStore {
     });
   }
 
+  /** The handle, the File and its bytes all come from the one attempt: a File is never read twice. */
   async read(path: string): Promise<Uint8Array | null> {
-    const handle = await this.handle(path);
-    if (!handle) return null;
-    if (handle.kind !== "file") throw new Error("Expected a file: " + path);
-    const load = (fileHandle: FileSystemFileHandle) => traced("read " + path, async () => {
-      const file = await fileHandle.getFile();
-      if (file.size > 256 * 1024 * 1024) throw new Error("Unsupported file read: " + path);
-      return new Uint8Array(await file.arrayBuffer());
+    return settle("read", path, async () => {
+      const handle = await this.handle(path);
+      if (!handle) return null;
+      if (handle.kind !== "file") throw new Error("Expected a file: " + path);
+      return traced("read " + path, async () => {
+        const file = await (handle as FileSystemFileHandle).getFile();
+        if (file.size > 256 * 1024 * 1024) throw new Error("Unsupported file read: " + path);
+        return new Uint8Array(await file.arrayBuffer());
+      });
     });
-    try { return await load(handle as FileSystemFileHandle); }
-    catch (error) {
-      // Chrome refuses to read a File whose modification time changed after getFile(). On a FAT
-      // card under Windows that happens to a file written a moment ago, whose time is settled
-      // after it was closed. A fresh handle and File describe the file as it is now; this is
-      // tried once, and only for that error.
-      if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
-      note("Read again, the file changed after it was opened: " + path);
-      const fresh = await this.handle(path);
-      if (!fresh || fresh.kind !== "file") throw error;
-      return load(fresh as FileSystemFileHandle);
-    }
   }
 
   async size(path: string): Promise<number | null> {
-    const handle = await this.handle(path);
-    if (!handle || handle.kind !== "file") return null;
-    return traced("size of " + path, async () => (await (handle as FileSystemFileHandle).getFile()).size);
+    return settle("size of", path, async () => {
+      const handle = await this.handle(path);
+      if (!handle || handle.kind !== "file") return null;
+      return traced("size of " + path, async () => (await (handle as FileSystemFileHandle).getFile()).size);
+    });
   }
 
+  /** Each attempt writes the whole file from a fresh lookup and removes a file it created itself when it fails. */
   async write(path: string, bytes: Uint8Array): Promise<void> {
     validPath(path);
+    return settle("write", path, () => this.writeOnce(path, bytes));
+  }
+
+  private async writeOnce(path: string, bytes: Uint8Array): Promise<void> {
     const dir = (await this.directory(parent(path), true))!;
     const existing = await lookup(dir, basename(path), path);
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + path);
@@ -129,8 +162,14 @@ export class BrowserCardStore implements CardStore {
     return typeof FileSystemFileHandle !== "undefined" && typeof (FileSystemFileHandle.prototype as { move?: unknown }).move === "function";
   }
 
+  /** Tried again only while the staged file is still where it was: a move that took effect is never repeated. */
   async move(from: string, to: string): Promise<void> {
     validPath(from); validPath(to);
+    return settle("move", from + " to " + to, () => this.moveOnce(from, to),
+      async () => (await this.handle(from).catch(() => null))?.kind === "file");
+  }
+
+  private async moveOnce(from: string, to: string): Promise<void> {
     const source = await this.handle(from);
     if (!source || source.kind !== "file") throw new Error("Missing file to move: " + from);
     const dir = (await this.directory(parent(to), true))!;
@@ -151,8 +190,13 @@ export class BrowserCardStore implements CardStore {
     }
   }
 
+  /** A retry walks the folder again from the card root: what an earlier attempt removed is not listed again. */
   async removeTree(path: string, removed: () => void): Promise<void> {
     if (key(path) !== "rfupdate/staging" && key(path) !== "rfupdate/native-writes") throw new Error("Refusing recursive removal outside updater staging.");
+    return settle("remove", path, () => this.removeTreeOnce(path, removed));
+  }
+
+  private async removeTreeOnce(path: string, removed: () => void): Promise<void> {
     const outer = await this.directory(parent(path));
     const handle = outer && await lookup(outer, basename(path), path, "directory");
     if (!outer || !handle) return;
@@ -173,8 +217,13 @@ export class BrowserCardStore implements CardStore {
     await traced("remove " + path, () => outer.removeEntry(handle.name));
   }
 
+  /** A retry looks the entry up again: one an earlier attempt removed is simply not there. */
   async remove(path: string, recursive = false): Promise<void> {
     validPath(path);
+    return settle("remove", path, () => this.removeOnce(path, recursive));
+  }
+
+  private async removeOnce(path: string, recursive: boolean): Promise<void> {
     const dir = await this.directory(parent(path));
     const handle = dir && await lookup(dir, basename(path), path);
     if (!dir || !handle) return;
@@ -182,7 +231,7 @@ export class BrowserCardStore implements CardStore {
     // removeEntry with { recursive: true } through the system's storage access was seen not to
     // return for a folder whose files were already gone.
     if (recursive && handle.kind === "directory") {
-      for (const entry of await this.list(path)) await this.remove(path + "/" + entry.name, true);
+      for (const entry of await this.listOnce(path)) await this.removeOnce(path + "/" + entry.name, true);
     }
     await traced("remove " + path, () => dir.removeEntry(handle.name));
   }

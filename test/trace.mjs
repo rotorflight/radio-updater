@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { BrowserCardStore } from "../dist/app/browser-store.js";
+import { BrowserCardStore, setRetryPauses } from "../dist/app/browser-store.js";
 import { setSlowThresholds, setTraceSink, setVerbose, traced } from "../dist/app/trace.js";
 
 const lines = [];
@@ -56,8 +56,8 @@ test("the card store names the path it is waiting on", async () => {
   assert.ok(lines.some((line) => line.startsWith("Still waiting: open file sdcard.cpuid")), lines.join("\n"));
 });
 
-// A card file whose first File snapshot is stale, as Chrome reports a FAT file under Windows whose
-// modification time settled after it was written.
+// A card file whose first read is refused with InvalidStateError, as Chrome refused a file on a FAT
+// card under Windows a moment after it was written.
 class StaleOnce {
   constructor(error = "InvalidStateError") { this.kind = "directory"; this.name = "card"; this.reads = 0; this.error = error; }
   async getFileHandle(name) {
@@ -74,12 +74,13 @@ class StaleOnce {
   async *values() {}
 }
 
-test("a file read while its time settles is read again once, with a fresh handle", async () => {
-  setTraceSink((line) => lines.push(line));
+test("a file read refused with InvalidStateError is read again, with a fresh handle", async () => {
+  setTraceSink((line) => lines.push(line)); setRetryPauses([0, 0, 0]);
   const folder = new StaleOnce();
-  assert.deepEqual([...await new BrowserCardStore(folder).read("radio.yml")], [1, 2, 3]);
+  try { assert.deepEqual([...await new BrowserCardStore(folder).read("radio.yml")], [1, 2, 3]); }
+  finally { setRetryPauses([100, 300, 1000]); }
   assert.equal(folder.reads, 2);
-  assert.ok(lines.some((line) => line.startsWith("Read again, the file changed after it was opened: radio.yml")), lines.join("\n"));
+  assert.ok(lines.includes("Retrying read radio.yml: the card changed the file after it was opened (attempt 1 of 3)"), lines.join("\n"));
 });
 
 test("other read errors are not retried", async () => {
