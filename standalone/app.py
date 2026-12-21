@@ -12,7 +12,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, preferred_release,
+from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, preferred_release,
                   changelog_page, notes_for, release_page,
                   preselected, recognise, visible_releases, version_label as release_label)
 import theme
@@ -48,6 +48,8 @@ SOURCES = ("download", "local")  # below them, where the package comes from; Dow
 
 # One-off steps whose duration says nothing.
 UNTIMED = ("Unchanged files", "Installation complete")
+# Steps whose count says nothing; the same list as the web page's.
+UNCOUNTED = ("Checking allocation", "Checking the card")
 
 
 def read_zip(path):
@@ -317,6 +319,7 @@ class App:
         self.info = None
         self.pending = None
         self.busy = False
+        self.stop = None  # the Cancel of the running action on the card, if it has one
         # Kept when the window is rebuilt in another language: background lookups still report here.
         self.events = getattr(self, "events", None) or queue.Queue()
         # Step lines from any thread reach the activity log through the event queue.
@@ -360,15 +363,19 @@ class App:
         # window is too short, so progress and the log are never pushed out of sight.
         bottom = ttk.Frame(root, padding=(22, 0, 22, 0))
         bottom.pack(side="bottom", fill="x")
+        # Above the scrolling page and fixed: the intro, the tab rows and right below them the status
+        # of the running action with its progress and Cancel, as on the web page.
+        top = ttk.Frame(root, padding=(22, 16, 22, 0))
+        top.pack(fill="x")
         area, page_holder = theme.scrollable(root)
         area.pack(fill="both", expand=True)
-        page = ttk.Frame(page_holder, padding=(22, 16, 22, 8))
+        page = ttk.Frame(page_holder, padding=(22, 0, 22, 8))
         page.pack(fill="both", expand=True)
-        ttk.Label(page, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
-        ttk.Label(page, text=t("intro.text"),
+        ttk.Label(top, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
+        ttk.Label(top, text=t("intro.text"),
                   style="PageMuted.TLabel").pack(anchor="w", pady=(0, 12))
         # Filled by the start-up check when a newer updater is published.
-        self.update_notice = ttk.Label(page, style="Notice.TLabel", cursor="hand2")
+        self.update_notice = ttk.Label(top, style="Notice.TLabel", cursor="hand2")
         self.update_url = None
         self.update_notice.bind("<Button-1>", lambda _event: self.update_url and webbrowser.open(self.update_url))
         # One tab per radio system, in alphabetical order and alike, so neither brand comes first by
@@ -377,7 +384,7 @@ class App:
         stored = i18n.setting("systemTab")
         self.system_tab = tk.StringVar(value=getattr(self, "kept_tab", None) or (stored if stored in SYSTEMS else SYSTEMS[0]))
         self.shown_tab = self.system_tab.get()
-        self.tab_buttons = self.tab_row(page, {system: system for system in SYSTEMS}, self.system_tab,
+        self.tab_buttons = self.tab_row(top, {system: system for system in SYSTEMS}, self.system_tab,
                                         lambda: self.choose_tab(self.system_tab.get()))
         # Below them, where the package comes from: the published releases or a ZIP the pilot has.
         # Download first; the choice is kept per system tab. The same rule as the web page.
@@ -386,8 +393,19 @@ class App:
         self.source_tabs = getattr(self, "kept_sources", None) or {
             system: "local" if stored.get(system) == "local" else "download" for system in SYSTEMS}
         self.source_tab = tk.StringVar(value=self.source_tabs[self.system_tab.get()])
-        self.source_buttons = self.tab_row(page, {"download": t("source.download"), "local": t("source.local")},
+        self.source_buttons = self.tab_row(top, {"download": t("source.download"), "local": t("source.local")},
                                            self.source_tab, lambda: self.choose_source(self.source_tab.get()))
+        self.first_tab_row = self.tab_buttons[SYSTEMS[0]].master
+        # The status of the running action, its progress and Cancel (shown while an installation runs).
+        _, action = theme.panel(top, fill="x", pady=(0, 10))
+        action.configure(padding=(14, 8))
+        line = ttk.Frame(action, style="Panel.TFrame")
+        line.pack(fill="x")
+        self.status = tk.StringVar(value=t("status.ready"))
+        self.stop_button = ttk.Button(line, text=t("action.cancel"), command=self.stop_action)
+        ttk.Label(line, textvariable=self.status, style="Panel.TLabel", wraplength=900).pack(side="left", fill="x", expand=True, pady=(0, 4))
+        self.progress = ttk.Progressbar(action, mode="determinate")
+        self.progress.pack(fill="x")
         layout = ttk.Frame(page)
         layout.pack(fill="x")
         self.page_layout = layout
@@ -494,11 +512,7 @@ class App:
         status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
         ttk.Label(status, text=t("status.title"), style="Title.TLabel").pack(anchor="w")
         theme.divider(status)
-        self.status = tk.StringVar(value=t("status.ready"))
-        ttk.Label(status, textvariable=self.status, style="Panel.TLabel", wraplength=960).pack(fill="x", pady=(6, 4))
-        self.progress = ttk.Progressbar(status, mode="determinate")
-        self.progress.pack(fill="x")
-        ttk.Label(status, text=t("status.log"), style="Strong.TLabel").pack(anchor="w", pady=(10, 4))
+        ttk.Label(status, text=t("status.log"), style="Strong.TLabel").pack(anchor="w", pady=(4, 4))
         self.log = tk.Text(status, height=4, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
                            relief="flat", highlightthickness=1, highlightbackground=theme.LINE, font=("Consolas", 9) if sys.platform == "win32" else ("Menlo", 10) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9))
         # Packed from the bottom first, so a short window shrinks the log and never hides the button.
@@ -637,7 +651,7 @@ class App:
         if newer:
             self.update_url = newer["url"]
             self.update_notice.configure(text=t("update.available", version=newer["version"]))
-            self.update_notice.pack(anchor="w", pady=(0, 10), before=self.page_layout)
+            self.update_notice.pack(anchor="w", pady=(0, 10), before=self.first_tab_row)
 
     def change_language(self):
         """Rebuild the window in the chosen language; the card and the catalogue stay."""
@@ -711,19 +725,37 @@ class App:
             self.log_line(t("status.phaseTook", phase=i18n.phase(self.last_phase), seconds=f"{took:.1f}"))
         self.last_phase = ""
 
-    def worker(self, action, callback=None):
+    def worker(self, action, callback=None, stop=None):
+        """`stop`: the threading.Event of an action on the card the pilot can cancel (the Installer's)."""
         if self.busy:
             return
         self.busy = True
+        self.stop = stop
+        self.installed_now = 0  # packages this action has finished installing
         self.last_phase = ""
         self.availability()
         def execute():
             try:
                 result = action()
                 self.events.put(("done", (callback, result)))
+            except Cancelled as stopped:
+                self.events.put(("cancelled", (stopped.phase, stopped.written)))
             except Exception as error:
                 self.events.put(("error", str(error)))
         threading.Thread(target=execute, daemon=True).start()
+
+    def stop_action(self):
+        """Cancel: the running action stops after the current file or step."""
+        if self.stop is None or self.stop.is_set():
+            return
+        self.stop.set()
+        diagnostics.note(t("action.cancelling"))
+        self.status.set(t("action.cancelling"))
+        self.availability()
+
+    def installer(self):
+        """An Installer for one action on the card, with its own Cancel."""
+        return Installer(self.catalog.policies, self.store, self.report, threading.Event())
 
     def poll(self):
         try:
@@ -757,6 +789,7 @@ class App:
                     self.availability()
                     continue
                 if event == "installed":
+                    self.installed_now += 1
                     for row in self.rows:
                         if row.policy["id"] == value:
                             row.checked.set(False)
@@ -768,12 +801,24 @@ class App:
                         self.close_phase(stamp)
                         self.log_line(t("status.unchanged", count=done, total=total) if phase == "Unchanged files" else i18n.phase(phase))
                         self.last_phase, self.phase_started = phase, stamp
-                    self.status.set(f"{i18n.phase(phase)} ({done}/{total})" + (f" — {detail}" if detail else ""))
+                    counted = "" if phase in UNCOUNTED else f" ({done}/{total})"
+                    self.status.set(f"{i18n.phase(phase)}{counted}" + (f" — {detail}" if detail else ""))
                     self.progress.configure(maximum=max(1, total), value=done)
                 else:
                     self.busy = False
+                    self.stop = None
                     self.close_phase()
-                    if event == "error":
+                    if event == "cancelled":
+                        # Stopped after the current file or step; the card is read again, so an
+                        # installation that had begun to write offers Resume.
+                        phase, written = value
+                        self.log_line(t("action.cancelledLog", phase=i18n.phase(phase)))
+                        message = (t("action.cancelledResume") if written else t("action.cancelledPartly", count=self.installed_now)
+                                   if self.installed_now else t("action.cancelledNothing"))
+                        self.status.set(message)
+                        self.log_line(message)
+                        self.inspect()
+                    elif event == "error":
                         self.status.set(value)
                         self.log_line(value)
                         messagebox.showerror(t("app.title"), value)
@@ -973,6 +1018,13 @@ class App:
     def availability(self):
         if not hasattr(self, "install_button"):
             return
+        # Cancel is the one control that works while an action runs.
+        stoppable = self.busy and getattr(self, "stop", None) is not None
+        if stoppable and not self.stop_button.winfo_manager():
+            self.stop_button.pack(side="right", padx=(8, 0))
+        elif not stoppable and self.stop_button.winfo_manager():
+            self.stop_button.pack_forget()
+        self.stop_button.configure(state="disabled" if stoppable and self.stop.is_set() else "normal")
         enabled = not self.busy
         ready = enabled and self.store is not None and self.pending is None
         for row in self.rows:
@@ -1061,7 +1113,7 @@ class App:
                         or self.log_line(t("development.cancelled"))]
             if not packages:
                 return
-            installer = Installer(policies, store, self.report)
+            installer = self.installer()
 
             def run():
                 for release, data in packages:
@@ -1069,7 +1121,7 @@ class App:
                     # As on the web page: each package is unticked as soon as it is installed,
                     # so a later failure does not offer it again.
                     self.events.put(("installed", release["packageId"]))
-            self.worker(run, lambda _result: self.status.set(t("status.complete")))
+            self.worker(run, lambda _result: self.status.set(t("status.complete")), stop=installer.stop)
 
         self.worker(fetch_all, install_all)
 
@@ -1119,7 +1171,7 @@ class App:
         expected = simpledialog.askstring(t("local.install"), t("local.shaPrompt"), parent=self.root)
         if expected is None:  # Cancel; OK on an empty field checks the ZIP against the catalogue
             return
-        installer = Installer(self.catalog.policies, self.store, self.report)
+        installer = self.installer()
 
         def run():
             data = read_zip(path)
@@ -1150,7 +1202,7 @@ class App:
                 self.log_line(t("local.cancelled"))
                 return
             done = t("local.doneUnverified" if check == "unverified" else "local.done")
-            self.worker(lambda: installer.install(release, data), lambda _: (self.status.set(done), self.log_line(done)))
+            self.worker(lambda: installer.install(release, data), lambda _: (self.status.set(done), self.log_line(done)), stop=installer.stop)
 
         self.worker(run, examined)
 
@@ -1173,7 +1225,7 @@ class App:
         if rebuild and not path:
             detail += "\n" + t("confirm.rebuild", commit=source["commit"])
         if self.confirm(detail):
-            installer = Installer(self.catalog.policies, self.store, self.report)
+            installer = self.installer()
 
             def recover():
                 # Only asked for when a file is neither staged nor in place: the release again from
@@ -1198,12 +1250,12 @@ class App:
                     data = None
                 installer.resume(data, recover=recover)
                 drop_development_zip(original)
-            self.worker(run)
+            self.worker(run, stop=installer.stop)
 
     def cancel(self):
         if self.pending and self.confirm(t("confirm.cancelDesktop")):
-            installer = Installer(self.catalog.policies, self.store, self.report)
-            self.worker(installer.cancel)
+            installer = self.installer()
+            self.worker(installer.cancel, stop=installer.stop)
 
     def open_development(self):
         if self.busy:

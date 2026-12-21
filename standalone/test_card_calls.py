@@ -1,0 +1,164 @@
+"""How many calls a recognition makes to the card (each costs time over a radio's USB storage), and
+the Cancel button: an action stops after the current file or step, the same as on the web page.
+The numbers before are those of 0.1.5 on the same cards; the tests hold the new numbers, never a
+timing."""
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+from core import Cancelled, CardStore, Catalogue, Installer, local_release, recognise
+from self_test import CATALOGUE, EDGE_CARD, SUITE, archive, populate
+from test_apply_moves import CODE, ENTRY, PACKAGE, put
+
+# The tree of a tester's EdgeTX card, as in the web page's tests (test/fixtures.mjs fieldCardFiles).
+FIELD_CARD = {
+    "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", "MODELS/model00.yml": "pilot model",
+    "IMAGES/logo.png": "image", "LOGS/log.csv": "log", "SCREENSHOTS/shot.png": "shot",
+    "THEMES/EdgeTX/theme.yml": "theme", "CROSSFIRE/crsf.bin": "crsf", "EEPROM/eeprom.bin": "eeprom",
+    "FIRMWARE/fw.bin": "fw", "BACKUP/backup.bin": "backup", "DOCS/readme.txt": "docs",
+    "edgetx.sdcard.version": "v2.12", "fonts.txt": "fonts",
+    "SCRIPTS/TOOLS/rfsuite.lua": 'chunk = loadScript("/SCRIPTS/RFSUITE/core/main.lua")',
+    "SCRIPTS/TOOLS/rf2.lua": "rf2 tool",
+    **{f"SCRIPTS/TOOLS/other{i}.lua": "tool" for i in range(1, 7)},
+    "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 1\n",
+    "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "en"',
+    "SCRIPTS/RFSUITE/core/build.txt": "059fe7cd\n", "SCRIPTS/RFSUITE/core/main.lua": "main",
+    "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.3.0"',
+    "SCRIPTS/FUNCTIONS/rfsbg.lua": "bg", "SCRIPTS/MIXES/mix.lua": "mix", "SCRIPTS/TELEMETRY/telem.lua": "telem",
+    "SCRIPTS/WIZARD/wizard.lua": "wizard",
+    "WIDGETS/rfsuite/app.lua": "widget", "WIDGETS/rfsuitesvc/app.lua": "service",
+    "TEMPLATES/5.Rotorflight/Rotorflight.yml": "template", "SOUNDS/rf/beep.wav": "beep",
+    "SOUNDS/rf/en/stat/alerts/esc.wav": "alert", "SOUNDS/en/system/hello.wav": "hello",
+}
+FIELD_ETHOS = {
+    "sdcard.cpuid": "marker", "radio.bin": "radio",
+    "scripts/rfsuite/main.lua": 'local version = {major = 2, minor = 3, revision = 0, suffix = ""}',
+    "scripts/rfsuite/audio/en/beep.wav": "beep", "scripts/rfsuite/lib/code.lua": "code",
+    "scripts/other/main.lua": "other", "models/model.bin": "model", "bitmaps/logo.bmp": "logo", "audio/en/beep.wav": "beep",
+}
+
+
+def _counted(name):
+    def method(self, *args, **kwargs):
+        if not self.inner:
+            self.calls[name] = self.calls.get(name, 0) + 1
+        self.inner += 1
+        try:
+            return getattr(CardStore, name)(self, *args, **kwargs)
+        finally:
+            self.inner -= 1
+    return method
+
+
+class CountingStore(CardStore):
+    """Counts the calls recognition makes; the store's calls to itself are not counted."""
+    def __init__(self, root):
+        super().__init__(root)
+        self.calls, self.inner = {}, 0
+
+    kind, list, entries, read, size = (_counted(name) for name in ("kind", "list", "entries", "read", "size"))
+
+
+class CardCalls(unittest.TestCase):
+    def card(self, files):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        put(Path(temp.name), files)
+        return CountingStore(temp.name)
+
+    def test_an_edgetx_card_is_read_from_three_listings_without_probing_ethos_markers(self):
+        store = self.card(FIELD_CARD)
+        info = recognise(store)
+        self.assertEqual((info["system"], info["board"], info["firmware"], info["storage"]), ("EdgeTX", "tx15", "2.12.6", None))
+        self.assertEqual(info["packages"], {"edgetx-suite": ("0.3.1", "en"), "lua-scripts": ("2.3.0", "all")})
+        # 0.1.5: 28 calls (17 lookups, 11 reads); now the root, SCRIPTS and SCRIPTS/TOOLS are listed
+        # and only files that are there are read.
+        self.assertEqual(store.calls, {"entries": 3, "read": 8})
+        self.assertNotIn("kind", store.calls, "no name is looked up on its own: no Ethos marker, no layout as a file and a folder")
+
+    def test_an_ethos_card_is_read_from_two_listings(self):
+        store = self.card(FIELD_ETHOS)
+        info = recognise(store)
+        self.assertEqual((info["system"], info["storage"]), ("Ethos", "sdcard"))
+        self.assertEqual(info["packages"], {"ethos-suite": ("2.3.0", "en")})
+        # 0.1.5: 17 calls (13 lookups, 1 listing, 3 reads).
+        self.assertEqual(store.calls, {"entries": 2, "read": 2, "list": 1})
+
+    def test_older_layouts_are_still_read_where_the_listing_shows_them(self):
+        store = self.card(dict(FIELD_CARD, **{
+            "SCRIPTS/TOOLS/rfsuite.lua": 'loadScript("/SCRIPTS/TOOLS/rfsuite-core/main.lua")',
+            "SCRIPTS/TOOLS/rfsuite-core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"}))
+        self.assertEqual(recognise(store)["packages"]["edgetx-suite"], ("0.2.1", None))
+
+
+class Cancel(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        populate(self.root, EDGE_CARD)
+        self.store = CardStore(self.root)
+        self.policies = Catalogue(CATALOGUE).policies
+        self.data = archive(PACKAGE)
+        self.release = local_release("edgetx-suite", "local.zip", self.data)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def installer_cancelled_at(self, phase, done):
+        stop = threading.Event()
+        after = []
+
+        def progress(at, count, _total, _detail):
+            if stop.is_set():
+                after.append(at)
+            elif at == phase and count == done:
+                stop.set()
+        return Installer(self.policies, self.store, progress, stop), after
+
+    def test_cancelled_while_the_card_is_checked_writes_nothing(self):
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(Cancelled) as raised:
+            Installer(self.policies, self.store, stop=stop).install(self.release, self.data)
+        self.assertEqual((raised.exception.phase, raised.exception.written), ("Checking the card", False))
+        self.assertIsNone(self.store.kind("RFUPDATE"))
+
+    def test_cancelled_before_staging_leaves_nothing_on_the_card(self):
+        installer, _ = self.installer_cancelled_at("Comparing with the card", 2)
+        with self.assertRaises(Cancelled) as raised:
+            installer.install(self.release, self.data)
+        self.assertEqual((raised.exception.phase, raised.exception.written), ("Comparing with the card", False))
+        self.assertIsNone(self.store.kind("RFUPDATE"))
+
+    def test_cancelled_during_staging_stops_after_the_file_and_resumes(self):
+        installer, after = self.installer_cancelled_at("Staging package", 2)
+        with self.assertRaises(Cancelled) as raised:
+            installer.install(self.release, self.data)
+        self.assertEqual((raised.exception.phase, raised.exception.written), ("Staging package", True))
+        self.assertEqual(after, [], "nothing more is done once the current file is")
+        self.assertEqual(Installer(self.policies, self.store).pending()["phase"], "staging")
+        Installer(self.policies, self.store).resume(self.data)
+        for path in CODE + [ENTRY]:
+            self.assertEqual(self.store.read(path), PACKAGE[path].encode(), path)
+        self.assertIsNone(self.store.kind("RFUPDATE"))
+
+    def test_cancel_as_the_last_step_ends_is_a_finished_installation(self):
+        installer, _ = self.installer_cancelled_at("Installation complete", 1)
+        installer.install(self.release, self.data)
+        self.assertIsNone(self.store.kind("RFUPDATE"))
+
+    def test_cancelled_while_applying_resumes_without_the_zip(self):
+        installer, _ = self.installer_cancelled_at("Installing code and resources", 1)
+        with self.assertRaises(Cancelled) as raised:
+            installer.install(self.release, self.data)
+        self.assertEqual((raised.exception.phase, raised.exception.written), ("Installing code and resources", True))
+        self.assertEqual(Installer(self.policies, self.store).pending()["phase"], "applying")
+        Installer(self.policies, self.store).resume()
+        for path in CODE + [ENTRY]:
+            self.assertEqual(self.store.read(path), PACKAGE[path].encode(), path)
+        self.assertEqual(self.store.read("SCRIPTS/RFSUITE/user/preferences.ini"), b"pilot settings")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

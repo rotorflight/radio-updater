@@ -430,7 +430,7 @@ try {
   // Its test.lua differs from the next fixture's, so that one has it to move again.
   const cancelZip = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.0.7"', "SCRIPTS/RF2/MSP/test.lua": "code of the cancelled run",
     "SCRIPTS/RF2/MSP/more.lua": "more code ".repeat(50) });
-  const cancelAt = async (phaseName) => {
+  const cancelAt = async (phaseName, before = async () => {}) => {
     await edge.page.evaluate(() => {
       const proto = FileSystemFileHandle.prototype, folders = FileSystemDirectoryHandle.prototype;
       window.slowCard = { getFile: proto.getFile, createWritable: proto.createWritable, values: folders.values };
@@ -446,6 +446,7 @@ try {
       buffer: Buffer.from(cancelZip) });
     await edge.page.locator("#install-local").click();
     await edge.page.waitForFunction((name) => document.querySelector("#progress-label").textContent.startsWith(name), phaseName, { polling: "raf", timeout: 60_000 });
+    await before();
     await edge.page.locator("#cancel-action").click();
     await edge.page.waitForFunction(() => !document.querySelector("#choose-card").disabled, undefined, { timeout: 120_000 });
     await edge.page.evaluate(() => { const proto = FileSystemFileHandle.prototype; proto.getFile = window.slowCard.getFile; proto.createWritable = window.slowCard.createWritable;
@@ -458,7 +459,19 @@ try {
   let cancelled = await cancelAt("Comparing with the card");
   check(cancelled.message === "Cancelled. Nothing was written to the card." && cancelled.log.includes("Cancelled by the user: Comparing with the card") &&
     await edge.page.locator("#recovery").isHidden() && await read(edge.page, "RFUPDATE/transaction.json") === null, "Cancel before staging stops with nothing written, and the log says where");
-  cancelled = await cancelAt("Staging package");
+  let lockedAgain = false;
+  cancelled = await cancelAt("Staging package", async () => {
+    // The page goes to the background and comes back, as on a tablet whose app is left for a moment.
+    lockedAgain = await edge.page.evaluate(() => {
+      const before = window.wakeLocks.held;
+      const show = (state) => { Object.defineProperty(document, "visibilityState", { configurable: true, value: state }); document.dispatchEvent(new Event("visibilitychange")); };
+      show("hidden"); show("visible");
+      delete document.visibilityState;
+      return window.wakeLocks.held === before + 1;
+    });
+  });
+  check(lockedAgain && cancelled.log.includes("The page was hidden while the action ran.") && cancelled.log.includes("The page is in view again."),
+    "a page hidden while an action runs is logged, and the screen lock is taken again on return");
   check(cancelled.message.startsWith("Cancelled after the current file.") && cancelled.log.includes("Cancelled by the user: Staging package") &&
     await edge.page.locator("#recovery").isVisible(), "Cancel during staging stops after the current file and offers to resume");
   await edge.page.locator("#repair-file").setInputFiles({ name: "cancel.zip", mimeType: "application/zip",

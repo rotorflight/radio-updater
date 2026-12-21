@@ -4,7 +4,7 @@ from i18n import t
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from core import MAX_ARCHIVE, Installer, sha
+from core import MAX_ARCHIVE, Cancelled, sha
 import i18n
 from development import discover_languages, discover_sources, download_and_build
 
@@ -49,7 +49,12 @@ def cached_development_zip(release):
 def install_kept(installer, release, data):
     """Install, keeping a development build's ZIP until the installation is complete."""
     keep_development_zip(release, data)
-    installer.install(release, data)
+    try:
+        installer.install(release, data)
+    except Cancelled as stopped:
+        if not stopped.written:  # nothing on the card needs the ZIP
+            drop_development_zip(release)
+        raise
     drop_development_zip(release)
 
 
@@ -198,7 +203,7 @@ class DevelopmentDialog:
                 filetypes=[("ZIP archive", "*.zip")])
             if not path:
                 return
-        store = self.app.store
+        installer = self.app.installer() if install else None
 
         def finished(release):
             source = release["sourceBuild"]
@@ -214,12 +219,12 @@ class DevelopmentDialog:
 
             def apply():
                 if install:
-                    install_kept(Installer(self.app.catalog.policies, store, self.app.report), release, data)
+                    install_kept(installer, release, data)
                 else:
                     Path(path).write_bytes(data)
                 return release
 
-            self.app.worker(apply, finished)
+            self.app.worker(apply, finished, stop=installer.stop if installer else None)
 
         self.app.worker(lambda: download_and_build(self.app.catalog.policies, key, branch, language, self.app.report),
                         prepared)

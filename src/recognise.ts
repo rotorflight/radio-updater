@@ -103,7 +103,7 @@ async function identifyCard(card: CardView): Promise<CardInfo> {
     (await card.has("models", "directory") || await card.has("bitmaps", "directory"))));
   const result: CardInfo = {
     system: radioYml !== null ? "EdgeTX" : ethos ? "Ethos" : scripts && hints >= 3 ? "EdgeTX" : "unknown",
-    board: pick(radioYml, /^board:\s*["']?([\w-]+)/m),
+    board: pick(radioYml, /^board:[ \t]*["']?([\w-]+)/m),
     firmware: pick(radioYml, /^semver:[ \t]*["']?([0-9A-Za-z_.+-]+)/m),
     packages: [], leftovers: [],
     storage: markers.get("sdcard.cpuid") ? "sdcard" : markers.get("radio.cpuid") ? "radio" : markers.get("flash.cpuid") ? "flash" : null,

@@ -179,6 +179,7 @@ function finishProgress(message: string) {
 // at the top of the window then, with Cancel beside it for an action on the card; the desktop app has it
 // below its tabs too. Guarded: a page served from an older cached index.html has no action bar.
 let action: AbortController | null = null;
+let installedNow = 0; // packages the running action has finished installing
 function showActionBar() {
   const bar = document.getElementById("action-bar");
   // Shown while an action runs only; its outcome stays in the status panel and the activity log.
@@ -450,7 +451,7 @@ async function refreshCard() {
 /** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on. */
 async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = false) {
   if (busy) return;
-  busy = true; action = onCard ? new AbortController() : null; updateAvailability(); result("");
+  busy = true; action = onCard ? new AbortController() : null; installedNow = 0; updateAvailability(); result("");
   if (onCard) void keepAwake(true);
   try { await work(action?.signal ?? new AbortController().signal); closePhase(); }
   catch (error) {
@@ -460,7 +461,7 @@ async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = 
       // installation that had begun to write offers Resume.
       closePhase();
       logActivity(t("action.cancelledLog", { phase: phase(error.phase) }));
-      result(t(error.written ? "action.cancelledResume" : "action.cancelledNothing"));
+      result(error.written ? t("action.cancelledResume") : installedNow ? t("action.cancelledPartly", { count: installedNow }) : t("action.cancelledNothing"));
       el<HTMLProgressElement>("progress").hidden = true;
       el("progress-label").textContent = t("status.stopped");
       if (session) {
@@ -515,12 +516,14 @@ async function installSelected(signal: AbortSignal) {
     selected.map((release) => release.packageId)))) return;
   const verified: string[] = [];
   for (const release of selected) {
+    if (signal.aborted) throw new Cancelled(t("status.downloadingAsset", { asset: release.asset }), false);
     progress({ phase: t("status.downloadingAsset", { asset: release.asset }), done: 0, total: 1 });
     const { bytes, verifiedBy } = await service.download(release, base);
     // A download is not interrupted; Cancel takes effect once it is done, before the card is touched.
     if (signal.aborted) throw new Cancelled(t("status.downloadingAsset", { asset: release.asset }), false);
     verified.push(release.asset + " (" + t(verifiedBy === "github" ? catalogueSource === "github" ? "verify.shortGithub" : "verify.shortBoth" : "verify.shortCatalogue") + ")");
     await service.install(release, bytes, progress, signal);
+    installedNow++;
     const choice = choices.get(release.packageId); if (choice) choice.checked = false;
     await refreshCard();
   }

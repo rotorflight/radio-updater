@@ -92,7 +92,8 @@ function guarded(listener: ProgressListener, options: ActionOptions) {
   const report: ProgressListener = (progress) => {
     run.phase = progress.phase;
     listener(progress);
-    if (options.signal?.aborted) throw new Cancelled(run.phase, run.written);
+    // Pressed as the last step ended: the installation is complete, there is nothing to stop.
+    if (options.signal?.aborted && run.phase !== "Installation complete") throw new Cancelled(run.phase, run.written);
   };
   return { run, report };
 }

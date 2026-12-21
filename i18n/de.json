@@ -257,6 +257,7 @@
  "action.cancelling": "Wird nach der aktuellen Datei abgebrochen…",
  "action.cancelledLog": "Vom Benutzer abgebrochen: {phase}",
  "action.cancelledNothing": "Abgebrochen. Auf die Karte wurde nichts geschrieben.",
+ "action.cancelledPartly": "Abgebrochen. {count} Paket(e) wurden vorher installiert; vom nächsten wurde nichts geschrieben.",
  "action.cancelledResume": "Nach der aktuellen Datei abgebrochen. Die Installation ist nicht fertig: Installation fortsetzen schließt sie ab.",
  "action.keepOpen": "Lass diese Seite offen und den Bildschirm an, bis es fertig ist.",
  "action.hidden": "Die Seite war ausgeblendet, während die Aktion lief. Auf einem Handy oder Tablet kann sie dadurch anhalten; dann die Karte erneut wählen und fortsetzen.",

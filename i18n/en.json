@@ -257,6 +257,7 @@
  "action.cancelling": "Cancelling after the current file…",
  "action.cancelledLog": "Cancelled by the user: {phase}",
  "action.cancelledNothing": "Cancelled. Nothing was written to the card.",
+ "action.cancelledPartly": "Cancelled. {count} package(s) were installed before; nothing of the next one was written.",
  "action.cancelledResume": "Cancelled after the current file. The installation is not finished: Resume installation finishes it.",
  "action.keepOpen": "Keep this page open and the screen on until it finishes.",
  "action.hidden": "The page was hidden while the action ran. On a phone or tablet this can stop it; if it did, choose the card again and resume.",

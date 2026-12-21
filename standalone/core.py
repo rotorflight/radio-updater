@@ -761,6 +761,25 @@ class CardStore:
             names[item.name.lower()] = (item.name, "directory" if stat.S_ISDIR(self.check_entry(item).st_mode) else "file")
         return list(names.values())
 
+    @_card_step(lambda path: f"list {path or 'card root'}")
+    def entries(self, path):
+        """The names in a folder and what each is, for recognition (CardView): unlike list(), a name
+        in other casing twice is kept (a lookup of it is refused only without an exact hit), and a
+        link, a mount or an unusable name is marked "other" rather than refused, as a lookup of
+        another name never looks at it."""
+        resolved = self.resolve(path)
+        if resolved is None:
+            return []
+        result = []
+        for item in resolved.iterdir():
+            try:
+                valid_path(item.name)
+                kind = "directory" if stat.S_ISDIR(self.check_entry(item).st_mode) else "file"
+            except ValueError:
+                kind = "other"
+            result.append((item.name, kind))
+        return result
+
     @_card_step(lambda path: f"size of {path}", missing=True)
     def size(self, path):
         """The size of a regular file without reading it; None when there is none."""
@@ -938,37 +957,140 @@ def ethos_version(main_lua):
     return _value(main_lua, r'config\.Version\s*=\s*"([^"]+)"')
 
 
-def recognise(store):
-    radio = read_text(store, "RADIO/radio.yml")
-    hints = sum(store.kind(name) == "directory" for name in
-                ("IMAGES", "LOGS", "MODELS", "RADIO", "SCREENSHOTS", "SOUNDS", "TEMPLATES", "THEMES", "WIDGETS"))
-    scripts = store.kind("SCRIPTS") == "directory"
-    marker = any(store.kind(name) == "file" for name in ("radio.bin", "radio.cpuid", "sdcard.cpuid", "flash.cpuid"))
-    ethos = marker and (scripts or (store.kind("radio.bin") == "file" and
-                                    any(store.kind(name) == "directory" for name in ("models", "bitmaps"))))
-    system = "EdgeTX" if radio is not None else "Ethos" if ethos else "EdgeTX" if scripts and hints >= 3 else "unknown"
+class Cancelled(Exception):
+    """An action stopped by the pilot (Cancel), after the current file or step (the web page's
+    Cancelled). `phase`: the step it stopped in; `written`: whether the installation had begun to
+    write to the card (then its journal stays, and Resume finishes it)."""
+    def __init__(self, phase, written):
+        super().__init__(f"Cancelled by the user: {phase}")
+        self.phase, self.written = phase, written
 
+
+def entry_in(entries, name):
+    """The entry a listing holds for a name: the exact name first, else the one entry that differs
+    only in casing (the web page's entryIn); two such entries without an exact one are refused."""
+    for entry in entries:
+        if entry[0] == name:
+            return entry
+    matches = [entry for entry in entries if entry[0].lower() == name.lower()]
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous casing: {name}")
+    return matches[0] if matches else None
+
+
+class CardView:
+    """What a recognition knows from the folders it listed (the web page's CardView): the card root
+    always, then SCRIPTS and SCRIPTS/TOOLS (or scripts on Ethos). A name in a listed folder is
+    answered from the listing; anything else is looked up on the card, and only when the answer is
+    not already known. Each call to a card over a radio's USB storage costs time."""
+    def __init__(self, store, stop=None):
+        self.store, self.stop, self.listed = store, stop, {}
+
+    def go(self):
+        if self.stop is not None and self.stop.is_set():
+            raise Cancelled("Checking the card", False)
+
+    def known(self, path):
+        """What the listings say a path is: "file", "directory", None (not there), or ... when no
+        listing covers it."""
+        parts = path.split("/")
+        for index, name in enumerate(parts):
+            listing = self.listed.get("/".join(parts[:index]).lower())
+            if listing is None:
+                return ...
+            entry = entry_in(listing, name)
+            if entry is None:
+                return None
+            if entry[1] == "other":
+                raise ValueError(f"Unsupported link or mount on card: {entry[0]}")
+            if index == len(parts) - 1:
+                return entry[1]
+            if entry[1] != "directory":
+                return None
+        return ...
+
+    def list(self, path):
+        if path.lower() in self.listed:
+            return self.listed[path.lower()]
+        known = self.known(path) if path else "directory"
+        if known is None or known == "file":
+            return []
+        self.go()
+        self.listed[path.lower()] = self.store.entries(path)
+        return self.listed[path.lower()]
+
+    def kind(self, path):
+        known = self.known(path)
+        if known is not ...:
+            return known
+        self.go()
+        return self.store.kind(path)
+
+    def text(self, path):
+        if self.known(path) is None:
+            return None
+        self.go()
+        return read_text(self.store, path)
+
+
+def identify(store, stop=None):
+    """Which radio's card this is, from the card root's listing and RADIO/radio.yml alone, without
+    the packages: what an installation checks before it writes (the web page's identify)."""
+    return _identify(CardView(store, stop))
+
+
+def _identify(card):
+    # Every question about the card root is answered from this one listing.
+    card.list("")
+    radio = card.text("RADIO/radio.yml")
+    hints = sum(card.kind(name) == "directory" for name in
+                ("IMAGES", "LOGS", "MODELS", "RADIO", "SCREENSHOTS", "SOUNDS", "TEMPLATES", "THEMES", "WIDGETS"))
+    scripts = card.kind("SCRIPTS") == "directory"
+    markers = {name: card.kind(name) == "file" for name in ("radio.bin", "radio.cpuid", "sdcard.cpuid", "flash.cpuid", "INFO_UF2.TXT")}
+    marker = any(markers[name] for name in ("radio.bin", "radio.cpuid", "sdcard.cpuid", "flash.cpuid"))
+    ethos = marker and (scripts or (markers["radio.bin"] and
+                                    any(card.kind(name) == "directory" for name in ("models", "bitmaps"))))
+    system = "EdgeTX" if radio is not None else "Ethos" if ethos else "EdgeTX" if scripts and hints >= 3 else "unknown"
+    storage = next((name for name in ("sdcard", "radio", "flash") if markers[name + ".cpuid"]), None)
+    return dict(system=system, storage=storage, firmwareDrive=radio is None and markers["INFO_UF2.TXT"], scripts=scripts,
+                board=_value(radio, r'^board:[ \t]*["\x27]?([\w-]+)'),
+                firmware=_value(radio, r'^semver:[ \t]*["\x27]?([0-9A-Za-z_.+-]+)'), packages={})
+
+
+def recognise(store, stop=None):
+    card = CardView(store, stop)
+    result = _identify(card)
+    system = result["system"]
     value = _value
-    packages = {}
+    packages = result["packages"]
+    candidates = []
     if system == "EdgeTX":
-        entry = read_text(store, "SCRIPTS/TOOLS/rfsuite.lua") or ""
-        candidates = []
+        # SCRIPTS and SCRIPTS/TOOLS are listed once: they say which of the layouts, the entry and the
+        # Lua Scripts are there at all, so none of them is looked up on its own.
+        card.list("SCRIPTS")
+        card.list("SCRIPTS/TOOLS")
+        entry = card.text("SCRIPTS/TOOLS/rfsuite.lua") or ""
         for layout in CORE_LAYOUTS:
-            info = read_text(store, layout + "/lib/version.lua")
+            # Older layouts are still read where they are there: the entry may start one of them.
+            if card.known(layout) in (None, "file"):
+                continue
+            info = card.text(layout + "/lib/version.lua")
             if info is not None:
                 candidates.append((layout, suite_version(info) or "unknown",
-                                   value(read_text(store, layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
+                                   value(card.text(layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
         if candidates:
             selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
             packages["edgetx-suite"] = selected[1:]
-        scripts_text = read_text(store, "SCRIPTS/RF2/rf2.lua")
-        legacy_text = read_text(store, "SCRIPTS/RF2/ui.lua")
+        rf2 = card.kind("SCRIPTS/RF2") == "directory"
+        scripts_text = card.text("SCRIPTS/RF2/rf2.lua") if rf2 else None
+        legacy_text = card.text("SCRIPTS/RF2/ui.lua") if rf2 else None
         if scripts_text is not None or legacy_text is not None:
             packages["lua-scripts"] = (scripts_version(scripts_text, legacy_text) or "unknown", "all")
-        elif store.kind("SCRIPTS/TOOLS/rf.lua") == "file":
+        elif card.kind("SCRIPTS/TOOLS/rf.lua") == "file":
             packages["lua-scripts"] = ("RF 1.x", "all")
     if system == "Ethos":
-        main = read_text(store, "scripts/rfsuite/main.lua")
+        card.list("scripts")
+        main = card.text("scripts/rfsuite/main.lua")
         if main is not None:
             languages = [name for name, kind in store.list("scripts/rfsuite/audio")
                          if kind == "directory" and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", name)]
@@ -984,7 +1106,9 @@ def recognise(store):
     for package, directories in roots.items():
         labels = []
         for directory in directories:
-            record = read_text(store, directory + "/rotorflight-build.json")
+            if card.known(directory) in (None, "file"):
+                continue
+            record = card.text(directory + "/rotorflight-build.json")
             if not record:
                 continue
             try:
@@ -994,15 +1118,28 @@ def recognise(store):
             labels.append(meta)
         if labels:
             packages[package] = (" / ".join(meta["version"] for meta in labels), labels[0]["language"])
-    storage = next((name for name in ("sdcard", "radio", "flash") if store.kind(name + ".cpuid") == "file"), None)
-    firmware_drive = radio is None and store.kind("INFO_UF2.TXT") == "file"
-    return dict(system=system, storage=storage, firmwareDrive=firmware_drive, scripts=scripts, board=value(radio, r'^board:\s*["\x27]?([\w-]+)'),
-                firmware=value(radio, r'^semver:[ \t]*["\x27]?([0-9A-Za-z_.+-]+)'), packages=packages)
+    return result
 
 
 class Installer:
-    def __init__(self, policies, store, progress=lambda *_: None):
-        self.policies, self.store, self.progress = policies, store, progress
+    def __init__(self, policies, store, progress=lambda *_: None, stop=None):
+        """`stop`: a threading.Event the Cancel button sets; the installation then stops after the
+        current file or step. Every file done and every new phase passes through progress(), as on
+        the web page, so that is where it stops. Before the journal is written nothing is left on the
+        card; after it, the journal stays and Resume finishes the installation."""
+        self.policies, self.store, self.stop = policies, store, stop
+        self.phase, self.written = "Checking the card", False
+
+        def report(phase, done, total, detail):
+            self.phase = phase
+            progress(phase, done, total, detail)
+            self.check_cancel()
+        self.progress = report
+
+    def check_cancel(self):
+        # Pressed as the last step ended: the installation is complete, there is nothing to stop.
+        if self.stop is not None and self.stop.is_set() and self.phase != "Installation complete":
+            raise Cancelled(self.phase, self.written)
 
     def validate_tx(self, tx):
         if (not isinstance(tx, dict) or tx.get("format") != 1 or tx.get("phase") not in PHASES or
@@ -1031,9 +1168,10 @@ class Installer:
         return tx
 
     def pending(self):
-        if self.store.kind(WORKSPACE) is None:
+        kind = self.store.kind(WORKSPACE)
+        if kind is None:
             return None
-        if self.store.kind(WORKSPACE) != "directory":
+        if kind != "directory":
             raise ValueError("The card already contains a file named RFUPDATE.")
         state = self.store.read(STATE)
         if state is None:
@@ -1051,6 +1189,7 @@ class Installer:
         return self.validate_tx(json.loads(state))
 
     def save(self, tx, phase):
+        self.written = True
         next_state = dict(tx, phase=phase)
         self.validate_tx(next_state)
         data = json.dumps(next_state, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -1063,9 +1202,18 @@ class Installer:
         debug(f"Journal: phase {phase} ({len(tx['files'])} files)")
 
     def policy(self, release):
+        """The card's system, checked once per action from the card root's listing and
+        RADIO/radio.yml (identify): the packages on the card are not needed to write one."""
         policy = policy_for_release(self.policies, release)
-        if traced("checking the card", lambda: recognise(self.store))["system"] != policy["system"]:
+        self.progress("Checking the card", 0, 1, "")
+        try:
+            card = traced("checking the card", lambda: identify(self.store, self.stop))
+        except Cancelled:
+            self.check_cancel()
+            raise
+        if card["system"] != policy["system"]:
             raise ValueError(f"Select the root of a {policy['system']} radio card.")
+        self.progress("Checking the card", 1, 1, "")
         return policy
 
     def matches(self, path, record):
@@ -1250,7 +1398,8 @@ class Installer:
         self.progress(phase, total, total, "")
 
     def apply(self, tx):
-        policy = self.policy(tx["release"])
+        """The card was checked at the start of this action."""
+        policy = policy_for_release(self.policies, tx["release"])
         if tx["phase"] == "complete":
             self.finish(tx)
             return
@@ -1335,6 +1484,7 @@ class Installer:
         tx = dict(format=1, phase="staging", release=release, files=records, protectedCount=count)
         if unchanged:
             tx["unchanged"] = unchanged
+        self.check_cancel()  # the last moment nothing is on the card yet
         self.save(tx, "staging")
         self.stage(tx, records, contents)
         self.apply(tx)
@@ -1346,6 +1496,7 @@ class Installer:
         tx = self.pending()
         if not tx:
             raise ValueError("There is no interrupted installation.")
+        self.written = True  # the journal is on the card: a stop leaves it there, as it was found
         debug(f"Resume: journal phase {tx['phase']}, {len(tx['files'])} files, {'with' if data is not None else 'without'} the ZIP")
         policy = self.policy(tx["release"])
         if tx["phase"] == "staging" and data is None and recover is not None:
@@ -1373,6 +1524,7 @@ class Installer:
         tx = self.pending()
         if not tx:
             raise ValueError("There is no interrupted installation.")
+        self.written = True
         self.policy(tx["release"])
         if tx["phase"] not in ("staging", "ready"):
             raise ValueError("The existing installation has been modified. Resume the update.")

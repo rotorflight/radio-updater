@@ -72,6 +72,13 @@ test("cancelled while applying: the journal says applying and Resume finishes wi
   assert.equal(await pendingTransaction(card), null);
 });
 
+test("Cancel pressed as the last step ends does not call a finished installation unfinished", async () => {
+  const card = await edgetxCard(MovingCard);
+  const controller = new AbortController();
+  await installPackage(card, release, suite, (progress) => { if (progress.phase === "Installation complete") controller.abort(); }, { signal: controller.signal });
+  assert.equal(await pendingTransaction(card), null);
+});
+
 test("a resume can be cancelled too and resumed again", async () => {
   const card = await edgetxCard(MovingCard);
   const first = cancelWhen((progress) => progress.phase === "Installing code and resources" && progress.done === 1);
