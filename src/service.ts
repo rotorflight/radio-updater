@@ -27,26 +27,30 @@ export class UpdaterService {
   readonly supported = !!this.native || typeof window.showDirectoryPicker === "function";
   readonly desktop = !!this.native;
 
-  async select(): Promise<CardSession | null> {
+  async select(signal?: AbortSignal): Promise<CardSession | null> {
     if (this.native) return this.native.select();
     note("Opening the folder picker");
     const root = await window.showDirectoryPicker({ mode: "readwrite", id: "rotorflight-card" });
     const permission = await root.queryPermission?.({ mode: "readwrite" }).catch((error: unknown) => String(error));
     note("Folder chosen: " + root.name + " | write permission: " + (permission ?? "not reported"));
     const candidate = new BrowserCardStore(root);
-    const session = await this.read(candidate);
+    const session = await this.read(candidate, signal);
     this.store = candidate;
     return session;
   }
 
   /** Reads what is on the card and whether an installation was left unfinished, naming each step. */
-  private async read(store: BrowserCardStore): Promise<CardSession> {
-    const start = performance.now();
-    const card = await traced("recognising the card", () => recognise(store));
-    note("Card read: " + card.system + (card.storage ? " (" + card.storage + ")" : "") + " in " + Math.round(performance.now() - start) + " ms");
-    const pending = card.system === "unknown" ? null : await traced("checking for an unfinished installation", () => pendingTransaction(store));
-    if (pending) note("Unfinished installation found: " + pending.phase);
-    return { label: store.label, card, pending };
+  private async read(store: BrowserCardStore, signal?: AbortSignal): Promise<CardSession> {
+    // One operation: the folders listed and opened to recognise the card serve the check for an
+    // unfinished installation too, and are dropped when it is over.
+    return store.operation(async () => {
+      const start = performance.now();
+      const card = await traced("recognising the card", () => recognise(store, signal));
+      note("Card read: " + card.system + (card.storage ? " (" + card.storage + ")" : "") + " in " + Math.round(performance.now() - start) + " ms");
+      const pending = card.system === "unknown" ? null : await traced("checking for an unfinished installation", () => pendingTransaction(store));
+      if (pending) note("Unfinished installation found: " + pending.phase);
+      return { label: store.label, card, pending };
+    });
   }
 
   async inspect(): Promise<CardSession> {
@@ -91,18 +95,18 @@ export class UpdaterService {
     try { await task(); } finally { unsubscribe(); }
   }
 
-  async install(release: Release, bytes: Uint8Array, listener: ProgressListener): Promise<void> {
+  async install(release: Release, bytes: Uint8Array, listener: ProgressListener, signal?: AbortSignal): Promise<void> {
     if (this.native) return this.nativeProgress(listener, () => this.native!.install(release, arrayBuffer(bytes)));
-    await this.locked(() => installPackage(this.requireStore(), release, bytes, listener));
+    await this.locked(() => installPackage(this.requireStore(), release, bytes, listener, { signal }));
   }
 
-  async resume(bytes: Uint8Array | undefined, listener: ProgressListener, recover?: () => Promise<Uint8Array | null>): Promise<void> {
+  async resume(bytes: Uint8Array | undefined, listener: ProgressListener, recover?: () => Promise<Uint8Array | null>, signal?: AbortSignal): Promise<void> {
     if (this.native) return this.nativeProgress(listener, () => this.native!.resume(bytes && arrayBuffer(bytes)));
-    await this.locked(() => resumeInstallation(this.requireStore(), bytes, listener, recover));
+    await this.locked(() => resumeInstallation(this.requireStore(), bytes, listener, recover, { signal }));
   }
 
-  async cancel(listener: ProgressListener = () => {}): Promise<void> {
+  async cancel(listener: ProgressListener = () => {}, signal?: AbortSignal): Promise<void> {
     if (this.native) return this.native.cancel();
-    await this.locked(() => cancelInstallation(this.requireStore(), listener));
+    await this.locked(() => cancelInstallation(this.requireStore(), listener, { signal }));
   }
 }

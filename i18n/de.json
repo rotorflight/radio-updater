@@ -251,5 +251,14 @@
  "tabs.label": "Funksystem",
  "tabs.switched": "Die Karte ist eine {system}-Karte: zum Reiter {system} gewechselt",
  "tabs.otherCard": "Die gewählte Karte ist eine {system}-Karte. Ihre Pakete stehen im Reiter {system}.",
- "tabs.manual": "Zum Reiter {system} gewechselt; die gewählte Karte ist eine {card}-Karte"
+ "tabs.manual": "Zum Reiter {system} gewechselt; die gewählte Karte ist eine {card}-Karte",
+ "phase.Checking the card": "Karte wird geprüft…",
+ "action.cancel": "Abbrechen",
+ "action.cancelling": "Wird nach der aktuellen Datei abgebrochen…",
+ "action.cancelledLog": "Vom Benutzer abgebrochen: {phase}",
+ "action.cancelledNothing": "Abgebrochen. Auf die Karte wurde nichts geschrieben.",
+ "action.cancelledResume": "Nach der aktuellen Datei abgebrochen. Die Installation ist nicht fertig: Installation fortsetzen schließt sie ab.",
+ "action.keepOpen": "Lass diese Seite offen und den Bildschirm an, bis es fertig ist.",
+ "action.hidden": "Die Seite war ausgeblendet, während die Aktion lief. Auf einem Handy oder Tablet kann sie dadurch anhalten; dann die Karte erneut wählen und fortsetzen.",
+ "action.visible": "Die Seite ist wieder sichtbar."
 }

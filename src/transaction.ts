@@ -450,6 +450,8 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
       format: 1, phase: "staging", release: prepared.release, protectedCount: prepared.protectedCount, files,
       ...(unchanged.length ? { unchanged } : {})
     };
+    // The last moment nothing is on the card yet.
+    if (options.signal?.aborted) throw new Cancelled(guard.run.phase, false);
     await saveState(store, tx, "staging", guard.run);
     await stage(store, tx, prepared, report);
     await apply(store, tx, report);

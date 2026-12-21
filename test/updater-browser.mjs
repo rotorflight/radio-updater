@@ -37,6 +37,11 @@ async function newContext(support = true) {
       addEventListener(type, listener) { (window.hidListeners ??= {})[type] = listener; }
     } });
     window.fireHid = (type) => window.hidListeners?.[type]?.({ device: { vendorId: 0x0483, productId: 0x5750 } });
+    // The Screen Wake Lock API, counted: headless Chrome need not grant it.
+    window.wakeLocks = { held: 0, released: 0 };
+    Object.defineProperty(navigator, "wakeLock", { configurable: true, value: {
+      async request(type) { if (type !== "screen") throw new TypeError(type); window.wakeLocks.held++; return { async release() { window.wakeLocks.released++; } }; }
+    } });
   }, support);
   await context.route("https://api.github.com/**", async (route) => {
     if (route.request().url().includes("/repos/rotorflight/radio-updater/releases")) {
@@ -346,7 +351,11 @@ try {
   const activity = await edge.page.locator("#activity-text").textContent();
   check(/Updater \S+ \| Mozilla/.test(activity) && /Supported: secure=yes, cardAccess=yes/.test(activity), "activity log starts with version, browser and support");
   check(activity.includes("Folder chosen: ") && /Card read: EdgeTX in \d+ ms/.test(activity), "card selection steps are logged");
-  check(/read RADIO\/radio\.yml \| \d+ ms/.test(activity) && /open file sdcard\.cpuid \| not there after \d+ ms/.test(activity), "debug log times each card access");
+  check(/read RADIO\/radio\.yml \| \d+ ms/.test(activity) && /list card root \| \d+ ms/.test(activity), "debug log times each card access");
+  check(!/open (file|directory) (radio\.bin|radio\.cpuid|sdcard\.cpuid|flash\.cpuid|INFO_UF2\.TXT) /.test(activity) &&
+    !/open file (IMAGES|LOGS|MODELS|RADIO|SCREENSHOTS|SOUNDS|TEMPLATES|THEMES|WIDGETS|SCRIPTS) /.test(activity) &&
+    activity.split("open directory SCRIPTS |").length - 1 === 1,
+    "the card root is read from one listing (no marker, no folder opened as a file) and SCRIPTS is opened once");
   check((await edge.page.locator("label:has(#debug-log)").textContent()).trim() === "Debug log: record every step in detail (for a problem report)",
     "the debug log switch says what it records");
   await edge.page.locator("#debug-log").uncheck();
@@ -369,16 +378,40 @@ try {
   await tab(edge.page, "EdgeTX").click();
   check(await edge.page.locator('[data-package="lua-scripts"] input[type=checkbox]').isChecked() &&
     await edge.page.locator("#install-selected").isEnabled(), "back on the EdgeTX tab the tick is still there");
-  // From the top of the page the status panel is out of view, so the fixed bar must appear.
+  // The status of an action sits right below the tab rows and stays at the top of the window while
+  // it runs, with Cancel beside it and the notice to keep the page open.
   await edge.page.evaluate(() => window.scrollTo(0, 0));
-  check(await edge.page.locator("#progress-label").evaluate((label) => label.getBoundingClientRect().top > window.innerHeight), "status panel starts out of view");
+  check(await edge.page.locator("#action-bar").isHidden(), "the status bar is not shown while nothing runs");
+  // Every text the status line shows during the installation, to see it never reads Ready while busy.
+  await edge.page.evaluate(() => {
+    window.statusTexts = [];
+    new MutationObserver(() => { if (document.querySelector("#action-bar").classList.contains("busy")) window.statusTexts.push(document.querySelector("#progress-label").textContent); })
+      .observe(document.querySelector("#progress-label"), { childList: true, characterData: true, subtree: true });
+  });
   await edge.page.locator("#install-selected").click();
-  await edge.page.waitForFunction(() => !document.querySelector("#status-bar").hidden && document.querySelector("#status-bar-label").textContent !== "", undefined, { polling: "raf", timeout: 60_000 });
-  check(true, "status bar shows the step while the status panel is out of view");
+  const sticky = await (await edge.page.waitForFunction(() => {
+    const bar = document.querySelector("#action-bar");
+    if (!bar.classList.contains("busy") || bar.hidden) return false;
+    window.scrollTo(0, 0);
+    const tabs = document.querySelector("#source-tabs").getBoundingClientRect(), panel = document.querySelector("#system-main").getBoundingClientRect();
+    const place = bar.getBoundingClientRect();
+    const under = place.top >= tabs.bottom && place.top - tabs.bottom < 40 && place.bottom <= panel.top;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return { under, top: bar.getBoundingClientRect().top, cancel: !document.querySelector("#cancel-action").hidden, keep: !document.querySelector("#keep-open").hidden,
+      keepText: document.querySelector("#keep-open").textContent };
+  }, undefined, { polling: "raf", timeout: 60_000 })).jsonValue();
+  check(sticky.under, "while an action runs its status and progress are right below the tab rows, above the panels");
+  check(Math.abs(sticky.top) < 2, "while the action runs the status stays at the top of the window when the page is scrolled");
+  check(sticky.cancel && sticky.keep && sticky.keepText === "Keep this page open and the screen on until it finishes.", "Cancel and the keep-open notice are shown while it runs");
   check(await tab(edge.page, "Ethos").isDisabled() && await tab(edge.page, "EdgeTX").isDisabled() &&
     await edge.page.locator("#tab-download").isDisabled() && await edge.page.locator("#tab-local").isDisabled(), "the tabs and the source tabs are disabled while an action runs");
   const installed = await waitOperation(edge.page);
-  check(await edge.page.locator("#status-bar").isHidden(), "status bar hidden once the action is over");
+  const texts = await edge.page.evaluate(() => window.statusTexts);
+  check(texts.includes("Checking the card…") && !texts.includes("Ready."), "the status says the card is being checked and never reads Ready while the action runs");
+  check(await edge.page.locator("#action-bar").isHidden() && await edge.page.locator("#cancel-action").isHidden() && await edge.page.locator("#keep-open").isHidden(),
+    "the status bar with Cancel and the notice goes once the action is over; the result stays in the status panel");
+  const locks = await edge.page.evaluate(() => window.wakeLocks);
+  check(locks.held >= 1 && locks.released === locks.held, "the screen is kept on while the action runs (Screen Wake Lock) and let go after");
   const installLog = await edge.page.locator("#activity-text").textContent();
   check(installLog.includes("Removing temporary files") && /Verifying installation took \d+\.\d s/.test(installLog) &&
     /files are already on the card unchanged/.test(installLog), "the log names each phase with the time it took, the unchanged files and the cleanup");
@@ -390,6 +423,47 @@ try {
     check(await read(edge.page, "SCRIPTS/RFSUITE/user/preferences.ini") === "pilot suite data", "suite user data preserved");
     check(await read(edge.page, "SCRIPTS/TOOLS/rfsuite.luac") === null, "stale suite entry bytecode removed");
   }
+
+  // Cancel through the page: each card read and write is slowed down, so the press lands while the
+  // installation runs. Before staging nothing is written; during staging the installation stops
+  // after the current file and Resume finishes it.
+  // Its test.lua differs from the next fixture's, so that one has it to move again.
+  const cancelZip = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.0.7"', "SCRIPTS/RF2/MSP/test.lua": "code of the cancelled run",
+    "SCRIPTS/RF2/MSP/more.lua": "more code ".repeat(50) });
+  const cancelAt = async (phaseName) => {
+    await edge.page.evaluate(() => {
+      const proto = FileSystemFileHandle.prototype, folders = FileSystemDirectoryHandle.prototype;
+      window.slowCard = { getFile: proto.getFile, createWritable: proto.createWritable, values: folders.values };
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const slow = (original) => async function (...args) { await wait(250); return original.apply(this, args); };
+      proto.getFile = slow(proto.getFile); proto.createWritable = slow(proto.createWritable);
+      folders.values = async function* () { await wait(250); yield* window.slowCard.values.call(this); };
+    });
+    edge.page.dialogs = [];
+    await edge.page.locator("#tab-local").click();
+    await edge.page.locator("#local-sha").fill("");
+    await edge.page.locator("#local-file").setInputFiles({ name: "cancel.zip", mimeType: "application/zip",
+      buffer: Buffer.from(cancelZip) });
+    await edge.page.locator("#install-local").click();
+    await edge.page.waitForFunction((name) => document.querySelector("#progress-label").textContent.startsWith(name), phaseName, { polling: "raf", timeout: 60_000 });
+    await edge.page.locator("#cancel-action").click();
+    await edge.page.waitForFunction(() => !document.querySelector("#choose-card").disabled, undefined, { timeout: 120_000 });
+    await edge.page.evaluate(() => { const proto = FileSystemFileHandle.prototype; proto.getFile = window.slowCard.getFile; proto.createWritable = window.slowCard.createWritable;
+      FileSystemDirectoryHandle.prototype.values = window.slowCard.values; });
+    const outcome = { message: await edge.page.locator("#result").textContent(), log: await edge.page.locator("#activity-text").textContent() };
+    await edge.page.locator("#local-file").setInputFiles([]); // what was found in it goes with it
+    await edge.page.locator("#tab-download").click();
+    return outcome;
+  };
+  let cancelled = await cancelAt("Comparing with the card");
+  check(cancelled.message === "Cancelled. Nothing was written to the card." && cancelled.log.includes("Cancelled by the user: Comparing with the card") &&
+    await edge.page.locator("#recovery").isHidden() && await read(edge.page, "RFUPDATE/transaction.json") === null, "Cancel before staging stops with nothing written, and the log says where");
+  cancelled = await cancelAt("Staging package");
+  check(cancelled.message.startsWith("Cancelled after the current file.") && cancelled.log.includes("Cancelled by the user: Staging package") &&
+    await edge.page.locator("#recovery").isVisible(), "Cancel during staging stops after the current file and offers to resume");
+  await edge.page.locator("#repair-file").setInputFiles({ name: "cancel.zip", mimeType: "application/zip",
+    buffer: Buffer.from(cancelZip) });
+  check((await waitOperation(edge.page)).includes("Recovery") && (await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.0.7"), "the cancelled installation is finished by Resume with the ZIP");
 
   const fixture = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.1.0"' });
   const fixtureRelease = localRelease("lua-scripts", fixture, "1.1.0");

@@ -7,7 +7,8 @@ import { edgetxAdvice, edgetxLevel, type EdgetxLevel, policies, policyFor } from
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
-import { debug, setTraceSink, setVerbose } from "./trace.js";
+import { debug, note, setTraceSink, setVerbose } from "./trace.js";
+import { Cancelled } from "./store.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
 import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
@@ -164,31 +165,46 @@ function progress(event: Progress) {
   }
   const bar = el<HTMLProgressElement>("progress");
   bar.hidden = false; bar.max = Math.max(1, event.total); bar.value = event.total ? event.done : 0;
-  el("progress-label").textContent = phase(event.phase) + (event.total && event.phase !== "Checking allocation" ? " | " + event.done + " / " + event.total : "");
+  el("progress-label").textContent = phase(event.phase) + (event.total && !uncounted.includes(event.phase) ? " | " + event.done + " / " + event.total : "");
   el("progress-file").textContent = event.detail ?? "";
-  syncStatusBar();
 }
+// Steps whose count says nothing; the same list as the desktop app's.
+const uncounted = ["Checking allocation", "Checking the card"];
 function finishProgress(message: string) {
   const bar = el<HTMLProgressElement>("progress"); bar.hidden = false; bar.max = 1; bar.value = 1;
   el("progress-label").textContent = message; el("progress-file").textContent = "";
-  syncStatusBar();
 }
 
-// While an action runs, the page above the status panel can push it out of view. A bar fixed to
-// the bottom of the window then repeats the step, the progress and the current file; it hides
-// again once the status itself is in view or the action is over. The desktop app keeps its
-// status panel fixed at the bottom for the same reason.
-let statusInView = false;
-function syncStatusBar() {
-  const bar = el("status-bar");
-  if (!bar) return;
-  bar.hidden = !busy || statusInView;
-  if (bar.hidden) return;
-  el("status-bar-label").textContent = el("progress-label").textContent;
-  el("status-bar-file").textContent = el("progress-file").textContent;
-  const source = el<HTMLProgressElement>("progress"), copy = el<HTMLProgressElement>("status-bar-progress");
-  copy.hidden = source.hidden; copy.max = source.max; copy.value = source.value;
+// The status of the running action sits right below the tabs, shown while an action runs and kept
+// at the top of the window then, with Cancel beside it for an action on the card; the desktop app has it
+// below its tabs too. Guarded: a page served from an older cached index.html has no action bar.
+let action: AbortController | null = null;
+function showActionBar() {
+  const bar = document.getElementById("action-bar");
+  // Shown while an action runs only; its outcome stays in the status panel and the activity log.
+  if (bar) { bar.hidden = !busy; bar.classList.toggle("busy", busy); }
+  const cancel = document.getElementById("cancel-action") as HTMLButtonElement | null;
+  if (cancel) { cancel.hidden = !busy || !action; cancel.disabled = !!action?.signal.aborted; }
+  const keepOpen = document.getElementById("keep-open");
+  if (keepOpen) keepOpen.hidden = !busy || !action;
 }
+
+// An action on the card keeps the screen on where the browser can (the Screen Wake Lock API):
+// on a phone or tablet a screen that turns off sends the page to the background, which stopped
+// an installation. The lock ends with the page's visibility, so it is asked for again on return.
+let wakeLock: { release(): Promise<void> } | null = null;
+async function keepAwake(on: boolean) {
+  const locks = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
+  if (!on) { const held = wakeLock; wakeLock = null; await held?.release().catch(() => {}); return; }
+  if (!locks || wakeLock || document.visibilityState !== "visible") return;
+  try { wakeLock = await locks.request("screen"); debug("Screen wake lock held"); }
+  catch (error) { debug("Screen wake lock refused: " + errorText(error)); }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!busy || !action) return;
+  if (document.visibilityState === "hidden") { logActivity(t("action.hidden")); wakeLock = null; }
+  else { logActivity(t("action.visible")); void keepAwake(true); }
+});
 const fileSize = (size: number) => (size / (1024 * 1024)).toFixed(1) + " MiB";
 
 function packageReleases(id: PackageId): Release[] {
@@ -253,7 +269,7 @@ function showCard() {
 }
 
 function updateAvailability() {
-  syncStatusBar();
+  showActionBar();
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
   input("include-test").disabled = busy;
@@ -431,13 +447,26 @@ async function refreshCard() {
   showCard(); renderPackages();
 }
 
-async function runAction(work: () => Promise<void>) {
+/** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on. */
+async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = false) {
   if (busy) return;
-  busy = true; updateAvailability(); result("");
-  try { await work(); closePhase(); }
+  busy = true; action = onCard ? new AbortController() : null; updateAvailability(); result("");
+  if (onCard) void keepAwake(true);
+  try { await work(action?.signal ?? new AbortController().signal); closePhase(); }
   catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") result(t("status.cancelled"));
-    else {
+    else if (error instanceof Cancelled) {
+      // Stopped after the current file or step; what is on the card is shown again, so an
+      // installation that had begun to write offers Resume.
+      closePhase();
+      logActivity(t("action.cancelledLog", { phase: phase(error.phase) }));
+      result(t(error.written ? "action.cancelledResume" : "action.cancelledNothing"));
+      el<HTMLProgressElement>("progress").hidden = true;
+      el("progress-label").textContent = t("status.stopped");
+      if (session) {
+        try { await refreshCard(); } catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); }
+      }
+    } else {
       closePhase();
       result(errorText(error), true);
       el<HTMLProgressElement>("progress").hidden = true;
@@ -447,7 +476,8 @@ async function runAction(work: () => Promise<void>) {
       }
     }
   } finally {
-    busy = false; updateAvailability();
+    if (onCard) void keepAwake(false);
+    busy = false; action = null; updateAvailability();
     if (developmentRender) { developmentRender = false; renderPackages(); }
   }
 }
@@ -478,7 +508,7 @@ async function loadCatalogue() {
   renderPackages();
 }
 
-async function installSelected() {
+async function installSelected(signal: AbortSignal) {
   const selected = [...choices].filter(([id, choice]) => compatible(id) && onTab(id) && choice.checked).map(([, choice]) => choice.release);
   if (!selected.length) throw new Error(t("error.selectPackage"));
   if (!window.confirm(withEdgetxWarning(t("confirm.installSelected", { list: selected.map((release) => policyFor(release.packageId).name + " " + release.version).join(", "), card: session!.label }),
@@ -487,8 +517,10 @@ async function installSelected() {
   for (const release of selected) {
     progress({ phase: t("status.downloadingAsset", { asset: release.asset }), done: 0, total: 1 });
     const { bytes, verifiedBy } = await service.download(release, base);
+    // A download is not interrupted; Cancel takes effect once it is done, before the card is touched.
+    if (signal.aborted) throw new Cancelled(t("status.downloadingAsset", { asset: release.asset }), false);
     verified.push(release.asset + " (" + t(verifiedBy === "github" ? catalogueSource === "github" ? "verify.shortGithub" : "verify.shortBoth" : "verify.shortCatalogue") + ")");
-    await service.install(release, bytes, progress);
+    await service.install(release, bytes, progress, signal);
     const choice = choices.get(release.packageId); if (choice) choice.checked = false;
     await refreshCard();
   }
@@ -517,7 +549,7 @@ function showLocalFound(found: LocalZip | null) {
   }
 }
 
-async function installLocal() {
+async function installLocal(signal: AbortSignal) {
   const file = input("local-file").files?.[0];
   showLocalFound(null);
   if (!file) throw new Error(t("error.chooseZip"));
@@ -539,11 +571,11 @@ async function installLocal() {
     result(t("local.cancelled"));
     return;
   }
-  await service.install(release, bytes, progress);
+  await service.install(release, bytes, progress, signal);
   await refreshCard(); finishProgress(t("status.complete")); result(t(check === "unverified" ? "local.doneUnverified" : "local.done"));
 }
 
-async function resume(file?: File) {
+async function resume(signal: AbortSignal, file?: File) {
   const tx = session?.pending;
   if (!tx) throw new Error(t("error.noInterrupted"));
   let bytes: Uint8Array | undefined;
@@ -563,18 +595,19 @@ async function resume(file?: File) {
     logActivity(t("recovery.downloading", { asset: original.asset }));
     return (await service.download(original, base)).bytes;
   };
-  await service.resume(bytes, progress, recover);
+  if (signal.aborted) throw new Cancelled(t("status.downloading"), true);
+  await service.resume(bytes, progress, recover, signal);
   await refreshCard(); finishProgress(t("status.recovered")); result(t("status.recoveredText"));
 }
 
 // What was found belongs to that file and checksum; a change to either clears it.
 input("local-file").addEventListener("change", () => showLocalFound(null));
 input("local-sha").addEventListener("input", () => showLocalFound(null));
-button("choose-card").addEventListener("click", () => void runAction(async () => {
+button("choose-card").addEventListener("click", () => void runAction(async (signal) => {
   // Shown while the picker is open and the card is read, which on Android can take a while.
   el("progress-label").textContent = t("card.reading");
   let chosen: CardSession | null;
-  try { chosen = await service.select(); }
+  try { chosen = await service.select(signal); }
   finally { el("progress-label").textContent = t("status.ready"); }
   if (chosen) {
     session = chosen; choices.clear();
@@ -583,20 +616,27 @@ button("choose-card").addEventListener("click", () => void runAction(async () =>
     if (chosen.card.system === "EdgeTX" || chosen.card.system === "Ethos") selectTab(chosen.card.system, true);
     showCard(); renderPackages(); checkDrive();
   }
-}));
+}, true));
 button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
 input("include-test").addEventListener("change", () => { if (input("include-test").checked) discoverDevelopment(); renderPackages(); });
-button("install-selected").addEventListener("click", () => void runAction(installSelected));
-el<HTMLFormElement>("local-form").addEventListener("submit", (event) => { event.preventDefault(); void runAction(installLocal); });
-button("resume").addEventListener("click", () => void runAction(() => resume()));
+button("install-selected").addEventListener("click", () => void runAction(installSelected, true));
+el<HTMLFormElement>("local-form").addEventListener("submit", (event) => { event.preventDefault(); void runAction(installLocal, true); });
+button("resume").addEventListener("click", () => void runAction((signal) => resume(signal), true));
 input("repair-file").addEventListener("change", () => {
-  const file = input("repair-file").files?.[0]; if (file) void runAction(() => resume(file));
+  const file = input("repair-file").files?.[0]; if (file) void runAction((signal) => resume(signal, file), true);
   input("repair-file").value = "";
 });
-button("cancel").addEventListener("click", () => void runAction(async () => {
+button("cancel").addEventListener("click", () => void runAction(async (signal) => {
   if (!window.confirm(t("confirm.discard"))) return;
-  await service.cancel(progress); await refreshCard(); finishProgress(t("status.prepCancelled"));
-}));
+  await service.cancel(progress, signal); await refreshCard(); finishProgress(t("status.prepCancelled"));
+}, true));
+// Cancel stops the running action after the current file or step (an older cached page has no button).
+document.getElementById("cancel-action")?.addEventListener("click", () => {
+  if (!action || action.signal.aborted) return;
+  note(t("action.cancelling"));
+  el("progress-label").textContent = t("action.cancelling");
+  action.abort(); showActionBar();
+});
 // Numbered steps where the page can switch an Ethos radio: 1. storage mode, 2. the drive.
 function showSteps() {
   // The Ethos storage-mode step belongs to the Ethos tab only.
@@ -715,11 +755,6 @@ watchEthos(showEthosState);
 el("progress-label").textContent = t("status.ready");
 showCard(); renderPackages();
 busy = false;
-// Text set anywhere on the status line reaches the bar; the progress value is synced where it is set.
-new MutationObserver(syncStatusBar).observe(el("progress-label"), { childList: true, characterData: true, subtree: true });
-if ("IntersectionObserver" in window) {
-  new IntersectionObserver((entries) => { statusInView = entries[entries.length - 1].isIntersecting; syncStatusBar(); }).observe(el("progress-label"));
-}
 // Diagnostics come after the page is usable: nothing here may leave the buttons disabled.
 setTraceSink(logActivity);
 try {

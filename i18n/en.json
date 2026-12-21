@@ -251,5 +251,14 @@
  "tabs.label": "Radio system",
  "tabs.switched": "The card is an {system} card: switched to the {system} tab",
  "tabs.otherCard": "The selected card is an {system} card. Its packages are on the {system} tab.",
- "tabs.manual": "Switched to the {system} tab; the selected card is an {card} card"
+ "tabs.manual": "Switched to the {system} tab; the selected card is an {card} card",
+ "phase.Checking the card": "Checking the card…",
+ "action.cancel": "Cancel",
+ "action.cancelling": "Cancelling after the current file…",
+ "action.cancelledLog": "Cancelled by the user: {phase}",
+ "action.cancelledNothing": "Cancelled. Nothing was written to the card.",
+ "action.cancelledResume": "Cancelled after the current file. The installation is not finished: Resume installation finishes it.",
+ "action.keepOpen": "Keep this page open and the screen on until it finishes.",
+ "action.hidden": "The page was hidden while the action ran. On a phone or tablet this can stop it; if it did, choose the card again and resume.",
+ "action.visible": "The page is in view again."
 }

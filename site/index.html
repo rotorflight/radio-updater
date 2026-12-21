@@ -22,6 +22,10 @@
     <div class="system-tabs" role="tablist" id="system-tabs"><button type="button" role="tab" id="tab-edgetx" data-system="EdgeTX" aria-selected="false" aria-controls="system-main">EdgeTX</button><button type="button" role="tab" id="tab-ethos" data-system="Ethos" aria-selected="false" aria-controls="system-main">Ethos</button></div>
     <!-- Where the package comes from, per system tab: a published release, or a ZIP the pilot has. -->
     <div class="system-tabs source-tabs" role="tablist" id="source-tabs"><button type="button" role="tab" id="tab-download" data-source="download" aria-selected="true" aria-controls="source-download" data-i18n="source.download">Download</button><button type="button" role="tab" id="tab-local" data-source="local" aria-selected="false" aria-controls="source-local" data-i18n="source.local">Local ZIP</button></div>
+    <!-- The status of the running action, right below the tabs: shown while an action runs, and kept at the top of the window then. -->
+    <div id="action-bar" class="action-bar" hidden><div class="action-line"><p id="progress-label" role="status" aria-live="polite">Ready.</p><button type="button" id="cancel-action" class="secondary" hidden data-i18n="action.cancel">Cancel</button></div>
+      <progress id="progress" value="0" max="1" hidden></progress><p id="progress-file" class="muted current-file"></p>
+      <p id="keep-open" class="keep-open" hidden data-i18n="action.keepOpen">Keep this page open and the screen on until it finishes.</p></div>
     <div class="layout" id="system-main" role="tabpanel">
       <section class="panel card-panel" aria-labelledby="radio-title">
         <h2 id="radio-title" data-i18n="card.title">Radio card</h2>
@@ -68,8 +72,7 @@
       <div id="desktop-builds" class="desktop-builds"></div>
     </section>
     <section class="panel progress-panel" aria-labelledby="progress-title">
-      <h2 id="progress-title" data-i18n="status.title">Installation status</h2><p id="progress-label" role="status" aria-live="polite">Ready.</p>
-      <progress id="progress" value="0" max="1" hidden></progress><p id="progress-file" class="muted current-file"></p>
+      <h2 id="progress-title" data-i18n="status.title">Installation status</h2>
       <div id="result" class="result" role="status" aria-live="polite" hidden></div>
       <details id="activity-log" open><summary data-i18n="status.log">Activity log</summary>
         <pre id="activity-text" aria-label="Updater activity"></pre>
@@ -79,8 +82,6 @@
     </section>
     <details class="help"><summary data-i18n="help.manualTitle">Manual ZIP installation</summary><p data-i18n="help.manualText">Use Download ZIP to verify and save a published package. For EdgeTX, back up your card and extract the software to its root, making sure the package's user/settings folders are preserved. For Ethos, use the Ethos Suite local-package installer or extract the app into scripts/rfsuite. Eject the card through the operating system when finished.</p></details>
   </main>
-  <!-- Repeats the status while an action runs and the status panel is out of view. The panel stays the announced status, so this copy is hidden from screen readers. -->
-  <div id="status-bar" class="status-bar" aria-hidden="true" hidden><span id="status-bar-label"></span><progress id="status-bar-progress" value="0" max="1"></progress><span id="status-bar-file" class="muted"></span></div>
   <footer>Rotorflight Updater <span id="updater-version">__UPDATER_VERSION__</span> &middot; <span data-i18n="footer.permission">Card access requires your permission.</span></footer>
 </body>
 </html>
