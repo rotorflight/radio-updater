@@ -5,13 +5,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { examineLocalZip, LocalZipError, packageVersion } from "../dist/app/local.js";
-import { UNKNOWN_VERSION, validateCatalog, validateRelease } from "../dist/app/catalog.js";
+import { UNKNOWN_VERSION, validateRelease } from "../dist/app/catalog.js";
 import { recognise } from "../dist/app/recognise.js";
 import { installPackage } from "../dist/app/transaction.js";
 import { edgetxCard, ethosFiles, luaFiles, suiteFiles, zipFiles } from "./fixtures.mjs";
 
 const dist = new URL("../dist/", import.meta.url);
-const catalogue = validateCatalog(JSON.parse(readFileSync(new URL("catalog.json", dist), "utf8")));
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 // A published release of the Lua Scripts as the catalogue would list it, with its ZIP, so these
 // checks need no downloaded package.
@@ -19,7 +18,8 @@ const publishedBytes = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersio
 const published = validateRelease({ packageId: "lua-scripts", tag: "release/9.8.7", version: "9.8.7", language: "all", channel: "release",
   asset: "rotorflight-lua-scripts-9.8.7.zip", file: "packages/lua-scripts/rotorflight-lua-scripts-9.8.7.zip",
   size: publishedBytes.length, sha256: digest(publishedBytes) });
-const releases = [...catalogue.releases, published];
+// The catalogue is not read: `test:central` runs before any catalogue sync.
+const releases = [published];
 // Named real releases, read when a catalogue sync has downloaded them (not before `test:central` in CI).
 const real = [
   { id: "edgetx-suite", file: "packages/edgetx-suite/rfsuite-radio-install-v0.3.0_en.zip", version: "0.3.0" },

@@ -417,6 +417,8 @@ try {
   local = await installLocal(noVersion, await sha256(noVersion));
   check(local.found.startsWith("Version: unknown") && edge.page.dialogs[0].includes("Rotorflight Lua Scripts unknown"),
     "a package that names no version is shown as unknown");
+  await edge.page.locator("#local-sha").fill("a");
+  check(await edge.page.locator("#local-found").isHidden(), "a changed checksum clears what was found for the earlier one");
   edge.page.answerDialog = undefined;
   check(edge.errors.length === 0, "EdgeTX UI no uncaught errors");
   await edge.context.close();

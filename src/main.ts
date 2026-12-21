@@ -467,7 +467,9 @@ async function resume(file?: File) {
 
 fillLocalPackages();
 select("local-package").addEventListener("change", () => { showLocalFound(null); updateAvailability(); });
+// What was found belongs to that file, package and checksum; a change to any of them clears it.
 input("local-file").addEventListener("change", () => showLocalFound(null));
+input("local-sha").addEventListener("input", () => showLocalFound(null));
 button("choose-card").addEventListener("click", () => void runAction(async () => {
   // Shown while the picker is open and the card is read, which on Android can take a while.
   el("progress-label").textContent = t("card.reading");

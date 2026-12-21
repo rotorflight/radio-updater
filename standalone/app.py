@@ -832,7 +832,10 @@ class App:
         self.local_package["values"] = shown
         # Never a package of the other tab: the value is one of the choices shown.
         if self.local_package.get() not in shown:
+            # set() sends no <<ComboboxSelected>>: what was found for the other package goes here,
+            # as the web page's fillLocalPackages does.
             self.local_package.set(shown[0])
+            self.show_local_found()
         self.availability()
 
     def availability(self):

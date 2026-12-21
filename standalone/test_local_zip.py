@@ -241,6 +241,12 @@ class LocalZipWindow(unittest.TestCase):
         self.install("lua-scripts", archive(LUA), None)
         self.assertEqual((self.questions, self.errors, self.app.local_found.get()), ([], [], ""))
 
+    def test_a_tab_switch_that_changes_the_local_package_clears_what_was_found(self):
+        self.app.local_found.set("Version: 1.2.0")
+        self.app.choose_tab("Ethos")
+        self.assertEqual(self.app.local_package.get(), "ethos-suite")
+        self.assertEqual(self.app.local_found.get(), "", "the findings belonged to the other package")
+
     def test_an_unreadable_version_shows_unknown(self):
         data = archive(dict(LUA, **{"SCRIPTS/RF2/rf2.lua": "no version"}))
         self.answer = False
