@@ -11,7 +11,7 @@
 See CONTRIBUTING.md for each rule.
 
 - [ ] A release note is added under `release-notes/`, or a line below says why not.
-- [ ] The web page and the desktop app still offer the same steps, or the description says where they differ and why.
+- [ ] The web page and the desktop app still behave the same (steps, checks, messages, activity and debug log), or the description says where they differ and why.
 - [ ] Every text a pilot reads goes through `i18n/`, with the key in every language file.
 
 <!--

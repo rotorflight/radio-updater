@@ -5,7 +5,7 @@
 - `master` is the development branch. Every change reaches it through a pull request; nobody pushes to `master` directly.
 - A pull request says what it changes for the pilot and how it was tested, and names the issue it closes where there is one.
 - Code, comments, commit messages and documentation are written in English. Text the pilot reads goes through the translation files in `i18n/` (English `en.json` is the base; the web page and the desktop app share them), never as a literal in the code. A new text adds its key to every language file; a new language adds `i18n/<code>.json` and a line in `i18n/languages.json`. `npm run test:central` fails when a language misses a key or a placeholder.
-- The web page and the desktop app offer the same steps with the same labels and defaults. The desktop app may offer more (Master / Branches); anything else that differs is named in the pull request.
+- The web page and the desktop app behave the same wherever it is technically possible: the same steps, labels and defaults, the same checks and the same messages, and the same activity and debug log. The desktop app may offer more where the browser cannot (Master / Branches, built in the background). Any other difference is named in the pull request, with the reason.
 - The checks in `.github/workflows/` must pass before a merge.
 - Nothing private goes into the repository: no tokens, no host names or paths of your own machine, no personal data.
 
