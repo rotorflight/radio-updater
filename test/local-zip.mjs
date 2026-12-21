@@ -94,6 +94,15 @@ test("an entered SHA-256 must match exactly", async () => {
   assert.equal(found.release.version, "1.0.0");
 });
 
+test("a SHA-256 copied from GitHub with its sha256: prefix is read as the bare checksum", async () => {
+  const bytes = zipFiles(luaFiles);
+  for (const entered of ["sha256:" + digest(bytes), " SHA256: " + digest(bytes).toUpperCase(), "sha256:" + digest(bytes).slice(0, 32) + " " + digest(bytes).slice(32)]) {
+    assert.equal((await examineLocalZip("lua-scripts", "mine.zip", bytes, entered, releases)).check, "checksum", entered);
+  }
+  await assert.rejects(examineLocalZip("lua-scripts", "mine.zip", bytes, "sha256:" + "0".repeat(64), releases), refusal("error.hashMismatch"));
+  await assert.rejects(examineLocalZip("lua-scripts", "mine.zip", bytes, "sha256:" + digest(bytes).slice(0, 57), releases), refusal("error.hashFormat"));
+});
+
 test("an unreadable version is recorded as unknown", async () => {
   const found = await examineLocalZip("ethos-suite", "mine.zip", zipFiles({ ...ethosFiles, "main.lua": "return {}" }), "", releases);
   assert.equal(found.release.version, UNKNOWN_VERSION);

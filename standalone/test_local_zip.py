@@ -108,6 +108,18 @@ class Examine(unittest.TestCase):
         self.assertNotIn("unverified", found)
         self.assertEqual(found["version"], "1.0.0")
 
+    def test_a_hash_copied_from_github_with_its_prefix_is_read_as_the_bare_checksum(self):
+        data = archive(LUA)
+        digest = sha(data)
+        for entered in ("sha256:" + digest, " SHA256: " + digest.upper(), "sha256:" + digest[:32] + " " + digest[32:]):
+            with self.subTest(entered=entered):
+                _, check = examine_local_zip(self.policies, "lua-scripts", "mine.zip", data, entered, self.releases)
+                self.assertEqual(check, "checksum")
+        for entered, key in (("sha256:" + "0" * 64, "error.hashMismatch"), ("sha256:" + digest[:57], "error.hashFormat")):
+            with self.subTest(entered=entered), self.assertRaises(LocalZipError) as refused:
+                examine_local_zip(self.policies, "lua-scripts", "mine.zip", data, entered, self.releases)
+            self.assertEqual(refused.exception.key, key)
+
     def test_an_unreadable_version_is_recorded_as_unknown(self):
         data = archive(dict(ETHOS, **{"main.lua": "return {}"}))
         found, _ = examine_local_zip(self.policies, "ethos-suite", "mine.zip", data, "", self.releases)

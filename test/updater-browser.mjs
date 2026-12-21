@@ -400,6 +400,10 @@ try {
     "the local ZIP form has no Version or Language field");
   check(!(await edge.page.locator("#local-sha").evaluate((field) => field.required)) &&
     (await edge.page.locator("#local-sha-hint").textContent()) === en["local.shaHint"], "the SHA-256 field is optional and says so");
+  check(await edge.page.locator("#local-sha").evaluate((field) => { field.value = ""; field.focus(); return true; }) &&
+    (await (async () => { const v = "sha256:" + "a".repeat(64); await edge.page.locator("#local-sha").fill(v);
+      const got = await edge.page.locator("#local-sha").inputValue(); await edge.page.locator("#local-sha").fill(""); return got === v; })()),
+    "a SHA-256 pasted with GitHub's sha256: prefix is not cut off by the field");
   await edge.page.locator("#local-package").selectOption("lua-scripts");
   const localBytes = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.2.0"' });
   await edge.page.locator("#debug-log").check();

@@ -1,6 +1,6 @@
 import type { PackageId, Release } from "./model.js";
 import { UNKNOWN_VERSION, validateRelease } from "./catalog.js";
-import { decoder, isHash, sha256 } from "./hash.js";
+import { decoder, isHash, sha256, normaliseHash } from "./hash.js";
 import { key } from "./paths.js";
 import { ethosRoot } from "./prepare.js";
 import { coreLayouts, ethosVersion, scriptsVersion, suiteVersion } from "./recognise.js";
@@ -55,7 +55,7 @@ export async function packageVersion(id: PackageId, bytes: Uint8Array): Promise<
 export async function examineLocalZip(id: PackageId, name: string, bytes: Uint8Array, expected: string,
   releases: readonly Release[]): Promise<LocalZip> {
   if (bytes.length > MAX_ARCHIVE_BYTES) throw new LocalZipError("error.zipSize");
-  const wanted = expected.trim().toLowerCase();
+  const wanted = normaliseHash(expected);
   if (wanted && !isHash(wanted)) throw new LocalZipError("error.hashFormat");
   const digest = await sha256(bytes);
   debug("Local ZIP " + name + ": " + bytes.length + " bytes, SHA-256 " + digest);

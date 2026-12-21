@@ -50,7 +50,7 @@
           <p data-i18n="local.text">Choose a release ZIP. The updater checks it against the published releases, or against the SHA-256 you enter, and reads its version from the package. The whole package is installed as it is.</p>
           <form id="local-form">
             <label><span data-i18n="local.package">Package</span><select id="local-package" required></select></label>
-            <label><span data-i18n="local.sha">Expected SHA-256 (optional)</span><input id="local-sha" spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters" data-i18n-placeholder="local.shaPlaceholder" aria-describedby="local-sha-hint"><small id="local-sha-hint" data-i18n="local.shaHint">Optional. Recommended when you have the checksum: the ZIP must then match it exactly.</small></label>
+            <label><span data-i18n="local.sha">Expected SHA-256 (optional)</span><input id="local-sha" spellcheck="false" maxlength="200" placeholder="64 hexadecimal characters" data-i18n-placeholder="local.shaPlaceholder" aria-describedby="local-sha-hint"><small id="local-sha-hint" data-i18n="local.shaHint">Optional. Recommended when you have the checksum: the ZIP must then match it exactly.</small></label>
             <label><span data-i18n="local.file">ZIP file</span><input id="local-file" required type="file" accept=".zip,application/zip"></label>
             <div id="local-found" class="local-found" role="status" aria-live="polite" hidden></div>
             <button type="submit" class="primary" id="install-local" data-i18n="local.install">Install local ZIP</button>

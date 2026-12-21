@@ -493,10 +493,19 @@ class LocalZipError(ValueError):
         self.key = key
 
 
+def normalise_hash(value):
+    """A checksum as GitHub shows it ("sha256:<hex>", its copy button keeps the prefix), any case,
+    with stray spaces, reads as the bare lower-case hex (the same rule as the web page)."""
+    value = value.strip()
+    if value[:7].lower() == "sha256:":
+        value = value[7:]
+    return "".join(value.split()).lower()
+
+
 def verify_expected_sha256(data, expected):
     """Check a local ZIP against the SHA-256 the pilot entered. The field is optional: True when
     one was entered and matches, False when it was left empty; anything else is refused."""
-    expected = expected.strip().lower() if isinstance(expected, str) else ""
+    expected = normalise_hash(expected) if isinstance(expected, str) else ""
     if not expected:
         return False
     if not HASH.fullmatch(expected):
