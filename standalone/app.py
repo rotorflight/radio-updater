@@ -44,6 +44,7 @@ def version_label(path=None):
 
 
 SYSTEMS = ("EdgeTX", "Ethos")  # the tabs, in alphabetical order
+SOURCES = ("download", "local")  # below them, where the package comes from; Download first
 
 # One-off steps whose duration says nothing.
 UNTIMED = ("Unchanged files", "Installation complete")
@@ -375,24 +376,18 @@ class App:
         # same rule as the web page.
         stored = i18n.setting("systemTab")
         self.system_tab = tk.StringVar(value=getattr(self, "kept_tab", None) or (stored if stored in SYSTEMS else SYSTEMS[0]))
-        tabs = ttk.Frame(page)
-        tabs.pack(fill="x", pady=(0, 10))
-        tabs.columnconfigure(0, weight=1, uniform="tabs")
-        tabs.columnconfigure(1, weight=1, uniform="tabs")
         self.shown_tab = self.system_tab.get()
-        self.tab_buttons = {}
-        for column, system in enumerate(SYSTEMS):
-            self.tab_buttons[system] = ttk.Radiobutton(tabs, text=system, value=system, variable=self.system_tab,
-                                                       command=lambda: self.choose_tab(self.system_tab.get()), style="Tab.Toolbutton")
-            self.tab_buttons[system].grid(row=0, column=column, sticky="ew", padx=(0, 6) if column == 0 else (6, 0))
-            # Keyboard as on the web page (the WAI-ARIA tabs pattern): Tab reaches the tabs, the
-            # arrows and Home/End move between them, Enter or Space opens the focused one.
-            button = self.tab_buttons[system]
-            button.configure(takefocus=True)
-            for key in ("<Return>", "<KP_Enter>", "<space>"):
-                button.bind(key, lambda _event, button=button: (button.invoke(), "break")[1])
-            for key, step in (("<Right>", 1), ("<Left>", -1), ("<Home>", "first"), ("<End>", "last")):
-                button.bind(key, lambda _event, here=column, step=step: (self.focus_tab(here, step), "break")[1])
+        self.tab_buttons = self.tab_row(page, {system: system for system in SYSTEMS}, self.system_tab,
+                                        lambda: self.choose_tab(self.system_tab.get()))
+        # Below them, where the package comes from: the published releases or a ZIP the pilot has.
+        # Download first; the choice is kept per system tab. The same rule as the web page.
+        stored = i18n.setting("sourceTabs")
+        stored = stored if isinstance(stored, dict) else {}
+        self.source_tabs = getattr(self, "kept_sources", None) or {
+            system: "local" if stored.get(system) == "local" else "download" for system in SYSTEMS}
+        self.source_tab = tk.StringVar(value=self.source_tabs[self.system_tab.get()])
+        self.source_buttons = self.tab_row(page, {"download": t("source.download"), "local": t("source.local")},
+                                           self.source_tab, lambda: self.choose_source(self.source_tab.get()))
         layout = ttk.Frame(page)
         layout.pack(fill="x")
         self.page_layout = layout
@@ -456,32 +451,31 @@ class App:
         self.source = tk.StringVar(value=self.source_text())
         ttk.Label(head, textvariable=self.source, style="Muted.TLabel").pack(side="right")
         theme.divider(packages)
-        self.include_test = tk.BooleanVar(value=False)
-        self.test_toggle = ttk.Checkbutton(packages, text=t("packages.includeTest"),
-                                           variable=self.include_test, command=self.toggle_test)
-        self.test_toggle.pack(anchor="w", pady=(8, 2))
         # A card of the other system while this tab is open: say where its packages are.
         self.other_card = tk.StringVar()
         self.other_card_label = ttk.Label(packages, textvariable=self.other_card, style="Muted.TLabel", wraplength=560)
-        group = ttk.Frame(packages, style="Panel.TFrame")
+        # The two source panels, one shown at a time (the web page's #source-download, #source-local).
+        self.source_body = ttk.Frame(packages, style="Panel.TFrame")
+        self.source_body.pack(fill="x")
+        self.download = ttk.Frame(self.source_body, style="Panel.TFrame")
+        self.include_test = tk.BooleanVar(value=False)
+        self.test_toggle = ttk.Checkbutton(self.download, text=t("packages.includeTest"),
+                                           variable=self.include_test, command=self.toggle_test)
+        self.test_toggle.pack(anchor="w", pady=(8, 2))
+        group = ttk.Frame(self.download, style="Panel.TFrame")
         group.pack(fill="x")
         self.package_group = group
         group.columnconfigure(0, weight=1)
         self.rows = []
         for i, policy in enumerate(catalog.policies.values()):
             self.rows.append(PackageRow(self, group, i, policy, self.availability))
-        actions = ttk.Frame(packages, style="Panel.TFrame")
+        actions = ttk.Frame(self.download, style="Panel.TFrame")
         actions.pack(fill="x", pady=(8, 0))
         self.install_button = ttk.Button(actions, text=t("packages.install"), command=self.install, style="Primary.TButton")
         self.install_button.pack(side="right")
-        # Install from a local ZIP, folded like the web page's details element.
-        tk.Frame(packages, background=theme.LINE, height=1).pack(fill="x", pady=(12, 6))
-        self.local_open = tk.BooleanVar(value=False)
-        self.local_toggle = ttk.Button(packages, text="▸ " + t("local.title"), style="Link.TButton",
-                                       command=self.toggle_local)
-        self.local_toggle.pack(anchor="w")
-        self.local = ttk.Frame(packages, style="Panel.TFrame")
-        ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel").pack(anchor="w")
+        # Install from a local ZIP.
+        self.local = ttk.Frame(self.source_body, style="Panel.TFrame")
+        ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(8, 0))
         local_row = ttk.Frame(self.local, style="Panel.TFrame")
         local_row.pack(fill="x", pady=(6, 0))
         self.local_button = ttk.Button(local_row, text=t("local.install"), command=self.install_local, style="Primary.TButton")
@@ -491,6 +485,7 @@ class App:
         self.local_found_label = ttk.Label(self.local, textvariable=self.local_found, style="Muted.TLabel", wraplength=560, justify="left")
         self.local_found_label.pack(anchor="w", pady=(6, 0))
         self.local_notes = NotesView(self, self.local, style="Panel.TFrame")  # a published release's notes
+        self.show_source()
         # Installation status panel.
         status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
         ttk.Label(status, text=t("status.title"), style="Title.TLabel").pack(anchor="w")
@@ -520,10 +515,43 @@ class App:
         elif getattr(self, "newer", None):
             self.show_update(self.newer)
 
-    def focus_tab(self, here, step):
-        buttons = list(self.tab_buttons.values())
+    def tab_row(self, parent, labels, variable, command):
+        """One row of tabs alike, for the radio systems and for the package source: the web page's
+        markRow and wireRow. Returns the buttons by value."""
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=(0, 10))
+        buttons = {}
+        for column, (value, label) in enumerate(labels.items()):
+            row.columnconfigure(column, weight=1, uniform="tabs")
+            button = ttk.Radiobutton(row, text=label, value=value, variable=variable, command=command, style="Tab.Toolbutton")
+            button.grid(row=0, column=column, sticky="ew", padx=(0, 6) if column == 0 else (6, 0))
+            # Keyboard as on the web page (the WAI-ARIA tabs pattern): Tab reaches the tabs, the
+            # arrows and Home/End move between them, Enter or Space opens the focused one.
+            button.configure(takefocus=True)
+            for key in ("<Return>", "<KP_Enter>", "<space>"):
+                button.bind(key, lambda _event, button=button: (button.invoke(), "break")[1])
+            for key, step in (("<Right>", 1), ("<Left>", -1), ("<Home>", "first"), ("<End>", "last")):
+                button.bind(key, lambda _event, here=column, step=step, buttons=buttons: (self.focus_tab(here, step, buttons), "break")[1])
+            buttons[value] = button
+        return buttons
+
+    def focus_tab(self, here, step, buttons=None):
+        buttons = list((self.tab_buttons if buttons is None else buttons).values())
         target = 0 if step == "first" else len(buttons) - 1 if step == "last" else (here + step) % len(buttons)
         buttons[target].focus_set()
+
+    def choose_source(self, source):
+        """Show the published releases or the local-ZIP form on the open system tab, and remember it."""
+        self.source_tabs[self.system_tab.get()] = source
+        i18n.store_setting("sourceTabs", dict(self.source_tabs))
+        self.show_source()
+
+    def show_source(self):
+        source = self.source_tabs[self.system_tab.get()]
+        self.source_tab.set(source)
+        shown, hidden = (self.local, self.download) if source == "local" else (self.download, self.local)
+        hidden.pack_forget()
+        shown.pack(fill="x")
 
     def show_steps(self):
         """The Ethos storage-mode step belongs to the Ethos tab only."""
@@ -548,6 +576,8 @@ class App:
         self.show_steps()
         if changed and hasattr(self, "local_found"):
             self.show_local_found()  # what was found in a local ZIP was checked against the other tab
+        if hasattr(self, "download"):
+            self.show_source()
         self.render()
 
     def toggle_test(self):
@@ -616,6 +646,7 @@ class App:
             self.development_dialog.close()
         kept = (self.store, self.info, self.pending, self.include_test.get(), self.log.get("1.0", "end-1c"))
         self.kept_tab = self.system_tab.get()
+        self.kept_sources = dict(self.source_tabs)
         rows = {row.policy["id"]: (row.selected()["file"] if row.selected() else row.previous_file, row.checked.get(), row.touched,
                                    row.selected_branch() or row.previous_development, row.development_language)
                 for row in self.rows}
@@ -645,15 +676,6 @@ class App:
                 "Bundled packages": "catalogue.bundled", "Offline catalogue": "catalogue.offline"}
         name = t(keys[self.catalog.source]) if self.catalog.source in keys else self.catalog.source
         return name if count is None else name + " | " + t("catalogue.packages", count=count)
-
-    def toggle_local(self):
-        self.local_open.set(not self.local_open.get())
-        if self.local_open.get():
-            self.local.pack(fill="x", pady=(4, 0))
-            self.local_toggle.configure(text="▾ " + t("local.title"))
-        else:
-            self.local.pack_forget()
-            self.local_toggle.configure(text="▸ " + t("local.title"))
 
     def toggle_debug(self):
         diagnostics.set_verbose(self.debug_log.get())
@@ -930,7 +952,7 @@ class App:
         other = self.info is not None and self.info["system"] in SYSTEMS and self.info["system"] != tab
         self.other_card.set(t("tabs.otherCard", system=self.info["system"]) if other else "")
         if other:
-            self.other_card_label.pack(anchor="w", pady=(4, 0), before=self.package_group)
+            self.other_card_label.pack(anchor="w", pady=(4, 0), before=self.source_body)
         else:
             self.other_card_label.pack_forget()
         self.availability()
@@ -953,7 +975,7 @@ class App:
         state(self.refresh_button, enabled)
         state(self.development_button, enabled)
         state(self.test_toggle, enabled)
-        for tab in self.tab_buttons.values():
+        for tab in (*self.tab_buttons.values(), *self.source_buttons.values()):
             state(tab, enabled)
         state(self.install_button, ready and any(
             row.checked.get() and self.compatible(row.policy["id"]) and row.on_tab() and (

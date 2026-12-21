@@ -156,6 +156,37 @@ try {
   await fallback.page.keyboard.press("ArrowLeft");
   await fallback.page.keyboard.press(" ");
   check(await selected(fallback.page) === "Ethos", "Space opens the focused tab");
+  // Below them, Download | Local ZIP: the same tab pattern, Download first, kept per system tab.
+  const source = (page) => page.locator("#source-tabs [aria-selected=true]").evaluate((item) => item.dataset.source);
+  const panels = (page) => page.evaluate(() => [document.querySelector("#source-download").hidden, document.querySelector("#source-local").hidden].join());
+  check(JSON.stringify(await fallback.page.locator("#source-tabs [role=tab]").allTextContents()) === '["Download","Local ZIP"]' &&
+    await source(fallback.page) === "download" && await panels(fallback.page) === "false,true" &&
+    await fallback.page.locator("#local-panel").count() === 0, "Download | Local ZIP below the system tabs, Download open first, the local ZIP no longer folded");
+  await fallback.page.locator("#tab-local").click();
+  check(await source(fallback.page) === "local" && await panels(fallback.page) === "true,false" &&
+    await fallback.page.locator("#local-form").isVisible() && await fallback.page.locator("#install-selected").isHidden(),
+    "Local ZIP shows the local-ZIP form only");
+  await tab(fallback.page, "EdgeTX").click();
+  check(await source(fallback.page) === "download", "the other system tab keeps its own choice");
+  await tab(fallback.page, "Ethos").click();
+  check(await source(fallback.page) === "local", "and the first one its own");
+  await fallback.page.reload();
+  await fallback.page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("Loading"));
+  check(await selected(fallback.page) === "Ethos" && await source(fallback.page) === "local" && await panels(fallback.page) === "true,false",
+    "the chosen source tab is remembered");
+  await fallback.page.locator("#tab-local").focus();
+  await fallback.page.keyboard.press("ArrowLeft");
+  check(await focused() === "Download" && await source(fallback.page) === "local", "the arrow keys move the focus between the source tabs without opening one");
+  await fallback.page.keyboard.press("Enter");
+  check(await source(fallback.page) === "download" && await selected(fallback.page) === "Ethos", "Enter opens the focused source tab, the system tab stays");
+  await fallback.page.keyboard.press("End");
+  const sourceEnd = await focused();
+  await fallback.page.keyboard.press("Home");
+  check(sourceEnd === "Local ZIP" && await focused() === "Download", "End and Home move to the last and the first source tab");
+  await fallback.page.keyboard.press("ArrowRight");
+  await fallback.page.keyboard.press(" ");
+  check(await source(fallback.page) === "local", "Space opens the focused source tab");
+  await fallback.page.locator("#tab-download").click();
   // Taken from the catalogue: the check holds whether or not a package has a release yet.
   for (const id of ["edgetx-suite", "lua-scripts", "ethos-suite"]) {
     await tab(fallback.page, id === "ethos-suite" ? "Ethos" : "EdgeTX").click();
@@ -344,7 +375,8 @@ try {
   await edge.page.locator("#install-selected").click();
   await edge.page.waitForFunction(() => !document.querySelector("#status-bar").hidden && document.querySelector("#status-bar-label").textContent !== "", undefined, { polling: "raf", timeout: 60_000 });
   check(true, "status bar shows the step while the status panel is out of view");
-  check(await tab(edge.page, "Ethos").isDisabled() && await tab(edge.page, "EdgeTX").isDisabled(), "the tabs are disabled while an action runs");
+  check(await tab(edge.page, "Ethos").isDisabled() && await tab(edge.page, "EdgeTX").isDisabled() &&
+    await edge.page.locator("#tab-download").isDisabled() && await edge.page.locator("#tab-local").isDisabled(), "the tabs and the source tabs are disabled while an action runs");
   const installed = await waitOperation(edge.page);
   check(await edge.page.locator("#status-bar").isHidden(), "status bar hidden once the action is over");
   const installLog = await edge.page.locator("#activity-text").textContent();
@@ -395,7 +427,21 @@ try {
       warning: await edge.page.locator("#local-found").evaluate((box) => box.classList.contains("warning")),
       error: await edge.page.locator("#result").evaluate((box) => box.classList.contains("error")) };
   };
-  await edge.page.locator("#local-panel summary").click();
+  // On a 1366x768 laptop screen both install buttons are in view from the top of the page, with
+  // the releases listed (test versions off, the default).
+  const size = edge.page.viewportSize();
+  const testShown = await edge.page.locator("#include-test").isChecked();
+  await edge.page.locator("#include-test").setChecked(false);
+  await edge.page.setViewportSize({ width: 1366, height: 768 });
+  await edge.page.evaluate(() => window.scrollTo(0, 0));
+  const inView = (id) => edge.page.locator("#" + id).evaluate((item) => { const box = item.getBoundingClientRect(); return box.bottom > box.top && box.bottom <= window.innerHeight; });
+  const downloadInView = await inView("install-selected");
+  await edge.page.locator("#tab-local").click();
+  check(downloadInView && await inView("install-local"), "at 1366x768 the install button of each source tab is in view");
+  await edge.page.setViewportSize(size);
+  await edge.page.locator("#tab-download").click();
+  await edge.page.locator("#include-test").setChecked(testShown);
+  await edge.page.locator("#tab-local").click();
   check(await edge.page.locator("#local-version").count() === 0 && await edge.page.locator("#local-language").count() === 0,
     "the local ZIP form has no Version or Language field");
   check(!(await edge.page.locator("#local-sha").evaluate((field) => field.required)) &&

@@ -36,15 +36,58 @@ let systemTab: SystemTab = (() => {
   try { const stored = localStorage.getItem(TAB_KEY); return stored === "Ethos" || stored === "EdgeTX" ? stored : "EdgeTX"; }
   catch { return "EdgeTX"; }
 })();
-// The WAI-ARIA tabs pattern: the open tab is in the Tab order, Left/Right/Home/End move the focus
-// between the tabs, Enter or Space (a button's own click) opens the focused one.
-const tabButtons = () => [...document.querySelectorAll<HTMLButtonElement>("#system-tabs [role=tab]")];
-function showTabs() {
-  for (const tab of tabButtons()) {
-    tab.setAttribute("aria-selected", String(tab.dataset.system === systemTab));
-    tab.tabIndex = tab.dataset.system === systemTab ? 0 : -1;
+// Below them, where the package comes from: "download" (the published releases) or "local" (a ZIP
+// the pilot has). Download first; the choice is kept per system tab. The same rule as the desktop app.
+type SourceTab = "download" | "local";
+const SOURCE_KEY = "updater.sourceTab";
+const sourceTabs: Record<SystemTab, SourceTab> = (() => {
+  const kept: Record<SystemTab, SourceTab> = { EdgeTX: "download", Ethos: "download" };
+  try {
+    const stored = JSON.parse(localStorage.getItem(SOURCE_KEY) ?? "{}");
+    for (const system of ["EdgeTX", "Ethos"] as const) if (stored?.[system] === "local") kept[system] = "local";
+  } catch { /* the default */ }
+  return kept;
+})();
+// The WAI-ARIA tabs pattern, the same for both tab rows: the open tab is in the Tab order,
+// Left/Right/Home/End move the focus between the tabs, Enter or Space (a button's own click) opens
+// the focused one.
+const rowButtons = (row: string) => [...document.querySelectorAll<HTMLButtonElement>("#" + row + " [role=tab]")];
+const tabButtons = () => rowButtons("system-tabs");
+function markRow(row: string, label: string, open: (tab: HTMLButtonElement) => boolean) {
+  for (const tab of rowButtons(row)) {
+    tab.setAttribute("aria-selected", String(open(tab)));
+    tab.tabIndex = open(tab) ? 0 : -1;
   }
-  document.getElementById("system-tabs")?.setAttribute("aria-label", t("tabs.label"));
+  document.getElementById(row)?.setAttribute("aria-label", t(label));
+}
+function wireRow(row: string, choose: (tab: HTMLButtonElement) => void) {
+  for (const tab of rowButtons(row)) {
+    tab.addEventListener("click", () => choose(tab));
+    tab.addEventListener("keydown", (event) => {
+      const tabs = rowButtons(row), here = tabs.indexOf(tab);
+      const next = { ArrowRight: here + 1, ArrowLeft: here - 1 + tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      const target = tabs[next % tabs.length];
+      for (const other of tabs) other.tabIndex = other === target ? 0 : -1;
+      target.focus();
+    });
+  }
+}
+function showTabs() {
+  markRow("system-tabs", "tabs.label", (tab) => tab.dataset.system === systemTab);
+  markRow("source-tabs", "source.label", (tab) => tab.dataset.source === sourceTabs[systemTab]);
+  // Guarded: a page served from an older cached index.html has no source panels.
+  const download = document.getElementById("source-download"), local = document.getElementById("source-local");
+  if (download) download.hidden = sourceTabs[systemTab] !== "download";
+  if (local) local.hidden = sourceTabs[systemTab] !== "local";
+}
+/** Show the published releases or the local-ZIP form on the open system tab, and remember it. */
+function selectSource(source: SourceTab) {
+  if (source === sourceTabs[systemTab]) return;
+  sourceTabs[systemTab] = source;
+  try { localStorage.setItem(SOURCE_KEY, JSON.stringify(sourceTabs)); } catch { /* not remembered */ }
+  showTabs();
 }
 /** Show one system's steps and packages; `byCard` when a recognised card chose it. */
 function selectTab(system: SystemTab, byCard = false) {
@@ -198,7 +241,7 @@ function updateAvailability() {
   select("ui-language").disabled = busy;
   button("switch-ethos").disabled = busy;
   // A card chosen during an action still opens its own tab (selectTab is not a click).
-  for (const tab of tabButtons()) tab.disabled = busy;
+  for (const tab of [...tabButtons(), ...rowButtons("source-tabs")]) tab.disabled = busy;
   button("install-selected").disabled = busy || catalogueSource === "bundled-metadata" || !!session?.pending ||
     ![...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id));
   const pending = session?.pending;
@@ -614,18 +657,8 @@ function checkDrive() {
   else notice("");
 }
 
-for (const tab of tabButtons()) {
-  tab.addEventListener("click", () => selectTab(tab.dataset.system as SystemTab));
-  tab.addEventListener("keydown", (event) => {
-    const tabs = tabButtons(), here = tabs.indexOf(tab);
-    const next = { ArrowRight: here + 1, ArrowLeft: here - 1 + tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    const target = tabs[next % tabs.length];
-    for (const other of tabs) other.tabIndex = other === target ? 0 : -1;
-    target.focus();
-  });
-}
+wireRow("system-tabs", (tab) => selectTab(tab.dataset.system as SystemTab));
+wireRow("source-tabs", (tab) => selectSource(tab.dataset.source as SourceTab));
 button("switch-ethos").addEventListener("click", () => void runAction(async () => {
   if (await switchEthosToStorage()) {
     result(t("status.ethosSent"));
