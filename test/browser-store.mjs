@@ -208,6 +208,18 @@ test("a write whose close is refused is written again; after three retries a new
   assert.equal(await store.kind("SCRIPTS/b.lua"), null);
 });
 
+test("a move whose staged file the card refuses to look up is tried again", async () => {
+  quick();
+  const { root, state } = card();
+  const store = new BrowserCardStore(root);
+  state.unsettledOn = "getFileHandle"; state.unsettled = 2;
+  await store.write("RFUPDATE/staging/SCRIPTS/a.lua", bytes("new"));
+  await store.move("RFUPDATE/staging/SCRIPTS/a.lua", "SCRIPTS/a.lua");
+  assert.equal(state.failures, 2, "the move's lookup and the check before the retry");
+  assert.equal(retries().length, 1);
+  assert.equal(await text(store, "SCRIPTS/a.lua"), "new");
+});
+
 test("a move that took effect before it was refused is not repeated", async () => {
   quick();
   const { root, state } = card();

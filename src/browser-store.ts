@@ -162,11 +162,15 @@ export class BrowserCardStore implements CardStore {
     return typeof FileSystemFileHandle !== "undefined" && typeof (FileSystemFileHandle.prototype as { move?: unknown }).move === "function";
   }
 
-  /** Tried again only while the staged file is still where it was: a move that took effect is never repeated. */
+  /** Tried again only while the staged file is still where it was (or the card refuses that lookup the
+   * same way, when the next attempt looks again): a move that took effect is never repeated. */
   async move(from: string, to: string): Promise<void> {
     validPath(from); validPath(to);
-    return settle("move", from + " to " + to, () => this.moveOnce(from, to),
-      async () => (await this.handle(from).catch(() => null))?.kind === "file");
+    const staged = async () => {
+      try { return (await this.handle(from))?.kind === "file"; }
+      catch (error) { return isInvalidState(error); }
+    };
+    return settle("move", from + " to " + to, () => this.moveOnce(from, to), staged);
   }
 
   private async moveOnce(from: string, to: string): Promise<void> {

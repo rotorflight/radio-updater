@@ -234,9 +234,12 @@ function showCard() {
   if (session?.card.firmware) add(t("card.firmware"), session.card.firmware);
   for (const installed of session?.card.packages ?? []) add(policyFor(installed.id).name, (installed.version ?? t("card.versionUnknown")) + (installed.language ? " | " + installed.language : ""));
   if (session?.card.leftovers.length) add(t("card.previous"), session.card.leftovers.join(", "));
-  const level = edgetxAdviceLevel(), advice = el("card-advice");
-  advice.hidden = !level; advice.classList.toggle("warning", level === "unsupported");
-  advice.textContent = level ? edgetxAdviceText(level) : "";
+  // Guarded: a page served from an older cached index.html has no such paragraph.
+  const level = edgetxAdviceLevel(), advice = document.getElementById("card-advice");
+  if (advice) {
+    advice.hidden = !level; advice.classList.toggle("warning", level === "unsupported");
+    advice.textContent = level ? edgetxAdviceText(level) : "";
+  }
   const pending = session?.pending;
   el("recovery").hidden = !pending;
   if (pending) {
