@@ -143,7 +143,7 @@ const quick = () => { notes.length = 0; setRetryPauses([0, 0, 0]); setTraceSink(
 const retries = () => notes.filter((line) => line.startsWith("Retrying "));
 test.afterEach(() => { setRetryPauses([100, 300, 1000]); setTraceSink(null); setVerbose(false); });
 
-for (const [count, outcome] of [[1, "read"], [3, "read"], [4, "fails"]]) {
+for (const [count, outcome] of [ [1, "read"], [3, "read"], [4, "fails"] ]) {
   test("a file refused " + count + " time(s) after it was written: " + (outcome === "read" ? "read on a retry" : "the error stands after three retries"), async () => {
     quick();
     const { root, state } = card();

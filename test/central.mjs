@@ -201,8 +201,8 @@ if (process.env.REAL_PACKAGES === "1") {
 }
 
 // The advice on the EdgeTX the radio runs (issue #14), read from RADIO/radio.yml as the card summary does.
-const edgetxFixtures = [["2.10.5", "unsupported"], ["2.11.0", "older"], ["2.12.5", "older"], ["2.12.6", null], ["3.0.0", null],
-  ["2.12.6-nightly", null], ["custom", null]];
+const edgetxFixtures = [ ["2.10.5", "unsupported"], ["2.11.0", "older"], ["2.12.5", "older"], ["2.12.6", null], ["3.0.0", null],
+  ["2.12.6-nightly", null], ["custom", null] ];
 test("the EdgeTX on the card: below 2.11 a warning, below 2.12.6 a hint, from 2.12.6 on and unparsable nothing", async () => {
   for (const [semver, level] of edgetxFixtures) {
     const card = new MemoryCard();

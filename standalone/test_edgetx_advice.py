@@ -124,9 +124,12 @@ class AdviceWindow(unittest.TestCase):
                     self.assertEqual(self.app.card_advice.get(), "")
 
     def test_the_german_strings(self):
+        english = i18n.t("card.edgetxOlder", found="2.12.5", recommended="2.12.6")
         i18n.load("de")
         self.card_runs("2.12.5")
-        self.assertEqual(self.app.card_advice.get(), "EdgeTX 2.12.5 gefunden. EdgeTX 2.12.6 wird empfohlen.")
+        german = i18n.t("card.edgetxOlder", found="2.12.5", recommended="2.12.6")
+        self.assertNotEqual(german, english)
+        self.assertEqual(self.app.card_advice.get(), german)
 
     def test_without_a_card_no_advice(self):
         self.card_runs("2.10.5")

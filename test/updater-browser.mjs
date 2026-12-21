@@ -445,7 +445,7 @@ try {
     return { failure, refused, resumed };
     }, { release: localRelease("lua-scripts", settleZip(count, error), "1.1.9"), data: Array.from(settleZip(count, error)), count, error });
     const log = (await edge.page.locator("#activity-text").textContent()).slice(before).split("\n");
-    return { ...outcome, retries: log.map((line) => line.replace(/^\[[^\]]+\] /, "")).filter((line) => line.startsWith("Retrying ")) };
+    return { ...outcome, retries: log.map((line) => line.replace(/^\[.*?\] /, "")).filter((line) => line.startsWith("Retrying ")) };
   };
   // Each run brings other bytes for the file, so it is written (and refused) again.
   const settleZip = (count, error) => zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.1.9"', "SCRIPTS/RF2/MSP/test.lua": "settled code " + count + error });
@@ -576,7 +576,7 @@ try {
     const box = edge.page.locator("#card-advice");
     return { hidden: await box.isHidden(), text: await box.textContent(), warning: await box.evaluate((b) => b.classList.contains("warning")) };
   };
-  for (const [semver, expected] of [["2.10.5", "unsupported"], ["2.11.0", "older"], ["2.12.5", "older"], ["2.12.6", null], ["3.0.0", null], ["2.12.6-nightly", null]]) {
+  for (const [semver, expected] of [ ["2.10.5", "unsupported"], ["2.11.0", "older"], ["2.12.5", "older"], ["2.12.6", null], ["3.0.0", null], ["2.12.6-nightly", null] ]) {
     const shown = await advice(semver);
     check(expected === "unsupported" ? !shown.hidden && shown.warning && shown.text === unsupported(semver) :
       expected === "older" ? !shown.hidden && !shown.warning && shown.text === fill("card.edgetxOlder", { found: semver, recommended: "2.12.6" }) :
