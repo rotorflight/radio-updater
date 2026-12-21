@@ -40,3 +40,12 @@ test("a final release still uploading its files is skipped for one that has them
   const odd = { ...releases[1], html_url: "javascript:alert(1)" };
   assert.equal(pickRelease([odd]).url, "https://github.com/rotorflight/radio-updater/releases");
 });
+
+test("the names from 0.1.4 on, with the version (and a snapshot's commit) in them, are found too", () => {
+  const snapshot = { tag_name: "snapshot/0.1.4", prerelease: true, draft: false, html_url: "https://github.com/x/s",
+    assets: ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"].map((t) => asset("rotorflight-updater-0.1.4-snapshot-6a8ee29-" + t + ".zip"))
+      .concat([asset("rotorflight-updater-0.1.4-snapshot-6a8ee29-linux-x64.sha256")]) };
+  const builds = pickRelease([snapshot]).builds;
+  assert.deepEqual(builds.map((build) => build.system + "-" + build.arch), ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"]);
+  assert.equal(bestBuild(builds, { system: "windows", arch: "x64" }).name, "rotorflight-updater-0.1.4-snapshot-6a8ee29-windows-x64.zip");
+});

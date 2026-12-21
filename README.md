@@ -34,9 +34,11 @@ Open http://localhost:8125/ in a Chromium-based browser. On this computer, `http
 
 The desktop app uses Python 3.14 and Tkinter, plus three packages from `standalone/requirements.txt`: `truststore` (HTTPS is checked against the operating system's certificate store, so certificates the computer trusts work and nothing bundled goes stale), `hidapi` and `pyserial` (switching an Ethos radio into USB storage mode). Each portable build bundles its Python interpreter, GUI toolkit and these packages through PyInstaller:
 
-- **Windows** (x64): unzip and run `rotorflight-updater.exe`.
-- **macOS** (Apple silicon and Intel builds): unzip and open `rotorflight-updater.app`. The app is not signed with a Developer ID or notarized yet, so macOS refuses it the first time; allow it under System Settings > Privacy & Security > Open Anyway.
-- **Linux** (x64, built on Ubuntu 22.04, so it needs glibc 2.35 or newer): unzip and run `./rotorflight-updater`.
+- **Windows** (x64): unzip and run `rotorflight-updater-<version>.exe`.
+- **macOS** (Apple silicon and Intel builds): unzip and open `rotorflight-updater-<version>.app`. The app is not signed with a Developer ID or notarized yet, so macOS refuses it the first time; allow it under System Settings > Privacy & Security > Open Anyway.
+- **Linux** (x64, built on Ubuntu 22.04, so it needs glibc 2.35 or newer): unzip and run `./rotorflight-updater-<version>`.
+
+`<version>` is the release's version; a snapshot's also names its commit, so `rotorflight-updater-0.1.4-snapshot-6a8ee29-windows-x64.zip` holds `rotorflight-updater-0.1.4-snapshot-6a8ee29.exe`.
 
 The app's title bar shows its version, as the web page's footer does.
 

@@ -6,7 +6,9 @@
 //
 // The label is the plain version on a release tag build, `version-snapshot` on a snapshot
 // (test) tag build and `version+commit` on every other build, so a report always names
-// exactly what was used.
+// exactly what was used. The desktop files (archive and program) are named after `fileLabel`:
+// the label, with the short commit added on a snapshot (`version-snapshot-commit`), since two
+// snapshots of one version are different builds.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -56,7 +58,8 @@ export function versionInfo(tag = "") {
   const release = Boolean(match && match[2] === version);
   // A build that is not a release always carries a suffix, so it never passes for one.
   const label = !release ? `${version}+${sha || "unknown"}` : match[1] === "snapshot" ? `${version}-snapshot` : version;
-  return { version, commit: sha, release, label };
+  const fileLabel = release && match[1] === "snapshot" ? `${label}-${sha || "unknown"}` : label;
+  return { version, commit: sha, release, label, fileLabel };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

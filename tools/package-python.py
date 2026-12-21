@@ -29,6 +29,7 @@ def main():
         # The commit too: two commits under one release tag share a label.
         raise SystemExit(f"dist/version.json is {built}, the source is {current}; run npm run build again.")
     label = built["label"]
+    file_label = built["fileLabel"]
     platform_name = {"Windows": "win32", "Darwin": "darwin", "Linux": "linux"}[platform.system()]
     # Archive names as the EdgeTX suite updater's: windows, macos, linux.
     system_name = {"win32": "windows", "darwin": "macos", "linux": "linux"}[platform_name]
@@ -37,8 +38,10 @@ def main():
             "x86": "x86", "i386": "x86", "i686": "x86"}.get(machine, machine)
     (root / "artifacts").mkdir(exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="python-desktop-", dir=root / "artifacts"))
-    base = f"rotorflight-updater-{label}-{system_name}-{arch}"
-    name = "rotorflight-updater"
+    # The archive and the program in it both carry the version (a snapshot's also its commit):
+    # rotorflight-updater-0.1.4-snapshot-6a8ee29-windows-x64.zip holds rotorflight-updater-0.1.4-snapshot-6a8ee29.exe.
+    name = f"rotorflight-updater-{file_label}"
+    base = f"{name}-{system_name}-{arch}"
     args = [sys.executable, "-m", "PyInstaller", "--onefile", "--noupx", "--clean",
             "--name", name, "--distpath", str(output), "--workpath", str(output / "build"),
             "--specpath", str(output), "--add-data", f"{metadata}:dist", "--add-data", f"{version_file}:dist",

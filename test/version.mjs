@@ -25,6 +25,14 @@ test("the label is the version on a release, version-snapshot on a snapshot and 
   assert.match(versionInfo().label, new RegExp("^" + version.replaceAll(".", "\\.") + "\\+([0-9a-f]{7}|unknown)$"));
 });
 
+test("the desktop files carry the version, a snapshot's also its commit", () => {
+  const release = versionInfo("release/" + version), snapshot = versionInfo("snapshot/" + version), other = versionInfo();
+  assert.equal(release.fileLabel, version);
+  assert.match(snapshot.fileLabel, new RegExp("^" + version.replaceAll(".", "\\.") + "-snapshot-([0-9a-f]{7}|unknown)$"));
+  assert.equal(snapshot.fileLabel, snapshot.label + "-" + (snapshot.commit || "unknown"), "the footer label stays version-snapshot");
+  assert.equal(other.fileLabel, other.label);
+});
+
 test("the built page and the desktop app carry the label", async () => {
   const built = JSON.parse(await readFile(new URL("../dist/version.json", import.meta.url), "utf8"));
   assert.equal(built.version, version);
