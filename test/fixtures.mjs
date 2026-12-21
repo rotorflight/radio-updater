@@ -244,21 +244,22 @@ export async function countingCard(files) {
 /** A File System Access folder tree, case-insensitive like a FAT card, that counts the calls Chrome
  * would answer through Android's storage access: getDirectoryHandle, getFileHandle and listings
  * (each with the kind asked for: a TypeMismatchError is counted as such). Files can move(). */
-export function countingRoot(files) {
+export function countingRoot(files, { sensitive = false, onRead = () => {} } = {}) {
+  const id = (name) => sensitive ? name : name.toLowerCase();
   const counts = { getDirectoryHandle: 0, getFileHandle: 0, values: 0, mismatch: 0 };
   const dir = (name) => ({ kind: "directory", name, entries: new Map() });
   const tree = dir("card");
   const fileHandle = (parentDir, entry) => ({
     kind: "file", get name() { return entry.name; },
-    async getFile() { return { size: entry.data.length, arrayBuffer: async () => entry.data.slice().buffer }; },
+    async getFile() { onRead(entry.name); return { size: entry.data.length, arrayBuffer: async () => entry.data.slice().buffer }; },
     async createWritable() {
       let data = new Uint8Array(0);
       return { async write(buffer) { data = new Uint8Array(buffer); }, async close() { entry.data = data; }, async abort() {} };
     },
     async move(target, name) {
-      if (parentDir.entries.get(entry.name.toLowerCase()) !== entry) throw new DOMException("gone", "NotFoundError");
-      parentDir.entries.delete(entry.name.toLowerCase());
-      entry.name = name; target.raw.entries.set(name.toLowerCase(), entry); parentDir = target.raw;
+      if (parentDir.entries.get(id(entry.name)) !== entry) throw new DOMException("gone", "NotFoundError");
+      parentDir.entries.delete(id(entry.name));
+      entry.name = name; target.raw.entries.set(id(name), entry); parentDir = target.raw;
     }
   });
   // A handle of a folder that was removed answers NotFoundError to everything, as Chrome's does.
@@ -266,26 +267,26 @@ export function countingRoot(files) {
     kind: "directory", name: raw.name, raw,
     async getFileHandle(name, options = {}) {
       counts.getFileHandle++; gone();
-      let entry = raw.entries.get(name.toLowerCase());
-      if (!entry && options.create) raw.entries.set(name.toLowerCase(), entry = { kind: "file", name, data: new Uint8Array(0) });
+      let entry = raw.entries.get(id(name));
+      if (!entry && options.create) raw.entries.set(id(name), entry = { kind: "file", name, data: new Uint8Array(0) });
       if (!entry) throw new DOMException("missing", "NotFoundError");
       if (entry.kind !== "file") { counts.mismatch++; throw new DOMException("mismatch", "TypeMismatchError"); }
       return fileHandle(raw, entry);
     },
     async getDirectoryHandle(name, options = {}) {
       counts.getDirectoryHandle++; gone();
-      let entry = raw.entries.get(name.toLowerCase());
-      if (!entry && options.create) raw.entries.set(name.toLowerCase(), entry = dir(name));
+      let entry = raw.entries.get(id(name));
+      if (!entry && options.create) raw.entries.set(id(name), entry = dir(name));
       if (!entry) throw new DOMException("missing", "NotFoundError");
       if (entry.kind !== "directory") { counts.mismatch++; throw new DOMException("mismatch", "TypeMismatchError"); }
       return handle(entry);
     },
     async removeEntry(name) {
       gone();
-      const entry = raw.entries.get(name.toLowerCase());
+      const entry = raw.entries.get(id(name));
       if (!entry) throw new DOMException("missing", "NotFoundError");
       if (entry.kind === "directory" && entry.entries.size) throw new DOMException("not empty", "InvalidModificationError");
-      raw.entries.delete(name.toLowerCase());
+      raw.entries.delete(id(name));
       if (entry.kind === "directory") entry.removed = true;
     },
     async *values() { gone(); counts.values++; for (const entry of [...raw.entries.values()]) yield entry.kind === "file" ? fileHandle(raw, entry) : handle(entry); }
@@ -294,20 +295,20 @@ export function countingRoot(files) {
     const parts = path.split("/");
     let current = tree;
     for (const part of parts.slice(0, -1)) {
-      let next = current.entries.get(part.toLowerCase());
-      if (!next) current.entries.set(part.toLowerCase(), next = dir(part));
+      let next = current.entries.get(id(part));
+      if (!next) current.entries.set(id(part), next = dir(part));
       current = next;
     }
-    current.entries.set(parts.at(-1).toLowerCase(), { kind: "file", name: parts.at(-1), data: encoder.encode(content) });
+    current.entries.set(id(parts.at(-1)), { kind: "file", name: parts.at(-1), data: encoder.encode(content) });
   }
   const reset = () => { for (const name of Object.keys(counts)) counts[name] = 0; };
   /** Removes a folder behind the updater's back, as another program or a card swap would. */
   const removeBehind = (path) => {
     const parts = path.split("/");
     let current = tree;
-    for (const part of parts.slice(0, -1)) current = current.entries.get(part.toLowerCase());
-    const entry = current.entries.get(parts.at(-1).toLowerCase());
-    current.entries.delete(parts.at(-1).toLowerCase());
+    for (const part of parts.slice(0, -1)) current = current.entries.get(id(part));
+    const entry = current.entries.get(id(parts.at(-1)));
+    current.entries.delete(id(parts.at(-1)));
     entry.removed = true;
   };
   return { root: handle(tree), counts, reset, removeBehind };

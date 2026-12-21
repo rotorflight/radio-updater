@@ -75,7 +75,8 @@ async function lookup(dir: FileSystemDirectoryHandle, name: string, where: strin
 
 
 /** What one operation (a recognition, an installation, a resume, a cancel) has learned about the
- * card: the folder handles it opened and the folders it listed, by path in lower case. Promises are
+ * card: the folder handles it opened and the folders it listed, by the path as it was asked for (on a
+ * case-sensitive card SCRIPTS and scripts are two folders; what is dropped is dropped in any casing). Promises are
  * kept, so parallel workers that need the same folder wait for one walk. Cleared at the start and
  * the end of each operation; our own changes drop what they make stale (see forget()). */
 interface Known {
@@ -110,11 +111,13 @@ export class BrowserCardStore implements CardStore {
     for (const map of [this.known.folders, this.known.listings]) {
       for (const cached of [...map.keys()]) if (within(cached, path)) map.delete(cached);
     }
-    this.known.listings.delete(key(parent(path)));
+    this.changed(path);
   }
   /** An entry was added at `path` or removed from it: the listing of the folder that holds it changed. */
   private changed(path: string) {
-    this.known?.listings.delete(key(parent(path)));
+    if (!this.known) return;
+    const folder = key(parent(path));
+    for (const listed of [...this.known.listings.keys()]) if (key(listed) === folder) this.known.listings.delete(listed);
   }
   /** A retry after InvalidStateError walks from the card root again, as before the cache. */
   private readonly fresh = () => this.forget("");
@@ -123,7 +126,7 @@ export class BrowserCardStore implements CardStore {
   private async again<T>(path: string, work: () => Promise<T>): Promise<T> {
     try { return await work(); }
     catch (error) {
-      if (!this.known || !isMissing(error) || !this.known.folders.has(key(path))) throw error;
+      if (!this.known || !isMissing(error) || !this.known.folders.has(path)) throw error;
       debug("folder handle for " + path + " is out of date; walking it again from the card root");
       this.forget(path);
       return work();
@@ -152,7 +155,7 @@ export class BrowserCardStore implements CardStore {
     let walked = "";
     for (const part of path.split("/")) {
       walked = walked ? walked + "/" + part : part;
-      const cached = this.known?.folders.get(key(walked));
+      const cached = this.known?.folders.get(walked);
       if (cached) {
         const handle = await cached;
         if (handle) { current = handle; continue; }
@@ -170,10 +173,10 @@ export class BrowserCardStore implements CardStore {
         return made;
       })();
       if (this.known) {
-        this.known.folders.set(key(walked), next);
+        this.known.folders.set(walked, next);
         // A folder that is not there, or a failed walk, is not kept: it is looked up again.
-        next.then((handle) => { if (!handle) this.known?.folders.delete(key(here)); },
-          () => { this.known?.folders.delete(key(here)); });
+        next.then((handle) => { if (!handle) this.known?.folders.delete(here); },
+          () => { this.known?.folders.delete(here); });
       }
       const handle = await next;
       if (!handle) return null;
@@ -185,7 +188,7 @@ export class BrowserCardStore implements CardStore {
   /** A name in a folder: from the folder's listing when this operation has one, else opened as the
    * kind the caller expects first. */
   private async lookupIn(dir: FileSystemDirectoryHandle, folder: string, name: string, where: string, preferred: Kind): Promise<FileSystemHandle | null> {
-    const listing = this.known?.listings.get(key(folder));
+    const listing = this.known?.listings.get(folder);
     if (listing) {
       const entry = entryIn(await listing, name);
       if (!entry) return null;
@@ -213,7 +216,7 @@ export class BrowserCardStore implements CardStore {
     if (path === "") return "directory";
     validPath(path);
     return settle("lookup", path, async () => {
-      if (this.known && (!parent(path) || this.known.listings.has(key(parent(path))))) {
+      if (this.known && (!parent(path) || this.known.listings.has(parent(path)))) {
         return entryIn(await this.listOnce(parent(path)), basename(path))?.kind ?? null;
       }
       return (await this.handle(path, expected))?.kind ?? null;
@@ -225,7 +228,7 @@ export class BrowserCardStore implements CardStore {
   }
 
   private async listOnce(path: string): Promise<Entry[]> {
-    const cached = this.known?.listings.get(key(path));
+    const cached = this.known?.listings.get(path);
     if (cached) return [...await cached];
     const listing = this.again(path, async () => {
       const dir = await this.directory(path);
@@ -238,8 +241,8 @@ export class BrowserCardStore implements CardStore {
       });
     });
     if (this.known) {
-      this.known.listings.set(key(path), listing);
-      listing.catch(() => { this.known?.listings.delete(key(path)); });
+      this.known.listings.set(path, listing);
+      listing.catch(() => { this.known?.listings.delete(path); });
     }
     return [...await listing];
   }

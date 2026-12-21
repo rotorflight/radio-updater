@@ -141,6 +141,34 @@ test("our own removal of a folder drops its handles: writing there again creates
   });
 });
 
+test("on a case-sensitive card two folders that differ in casing are never taken for each other", async () => {
+  const { root } = countingRoot({ "SCRIPTS/x.lua": "upper", "scripts/x.lua": "lower", "scripts/y.lua": "only lower" }, { sensitive: true });
+  const store = new BrowserCardStore(root);
+  const text = async (path) => new TextDecoder().decode(await store.read(path));
+  await store.operation(async () => {
+    assert.equal(await text("SCRIPTS/x.lua"), "upper");
+    assert.equal(await text("scripts/x.lua"), "lower");
+    assert.equal((await store.list("SCRIPTS")).length, 1);
+    assert.equal((await store.list("scripts")).length, 2);
+    assert.equal(await store.kind("SCRIPTS/y.lua"), null);
+    await store.remove("scripts/x.lua");
+    assert.equal(await text("SCRIPTS/x.lua"), "upper");
+    assert.equal(await store.kind("scripts/x.lua"), null);
+  });
+});
+
+test("a change through one casing drops the listing kept under another", async () => {
+  const { root } = countingRoot({ "SCRIPTS/x.lua": "x" });
+  const store = new BrowserCardStore(root);
+  await store.operation(async () => {
+    assert.equal((await store.list("scripts")).length, 1);
+    await store.write("SCRIPTS/new.lua", new TextEncoder().encode("n"));
+    assert.equal((await store.list("scripts")).length, 2);
+    await store.remove("SCRIPTS/new.lua");
+    assert.equal((await store.list("scripts")).length, 1);
+  });
+});
+
 test("a kept folder handle the card no longer knows is walked again once from the card root", async () => {
   const { root, removeBehind } = countingRoot(fieldCardFiles);
   const store = new BrowserCardStore(root);
