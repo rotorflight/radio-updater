@@ -3,12 +3,29 @@ import { key } from "./paths.js";
 import { readText } from "./store.js";
 
 const edgetxFolders = ["IMAGES", "LOGS", "MODELS", "RADIO", "SCREENSHOTS", "SOUNDS", "TEMPLATES", "THEMES", "WIDGETS"];
-const coreLayouts = ["SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite"];
+/** Where an EdgeTX suite keeps its core, newest layout first; each has lib/version.lua. */
+export const coreLayouts = ["SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite"];
 const pick = (text: string | null, pattern: RegExp): string | null => text?.match(pattern)?.[1] ?? null;
-function version(text: string, patterns: RegExp[]): string | null {
+function version(text: string | null, patterns: RegExp[]): string | null {
   const parts = patterns.map((pattern) => pick(text, pattern));
   return parts.every((part) => part !== null) ? parts.join(".") : null;
 }
+
+// The version a package names in its own files, read the same way from a card and from a ZIP.
+/** RFSuite for EdgeTX: `<layout>/lib/version.lua` (M.MAJOR, M.MINOR, M.PATCH). */
+export const suiteVersion = (versionLua: string | null) =>
+  version(versionLua, [/M\.MAJOR\s*=\s*(\d+)/, /M\.MINOR\s*=\s*(\d+)/, /M\.PATCH\s*=\s*(\d+)/]);
+/** RFSuite for Ethos: scripts/rfsuite/main.lua (major, minor, revision and an optional suffix).
+ * The published releases write the whole version into the suffix (suffix = "2.3.1-20260908"
+ * beside revision = 0); a suffix that is a version of its own is the version. */
+export function ethosVersion(mainLua: string | null): { version: string | null; suffix: string | null } {
+  const plain = version(mainLua, [/\bmajor\s*=\s*(\d+)/, /\bminor\s*=\s*(\d+)/, /\brevision\s*=\s*(\d+)/]);
+  const suffix = pick(mainLua, /\bsuffix\s*=\s*"([^"]*)"/);
+  if (plain && suffix && /^\d+\.\d+/.test(suffix)) return { version: suffix, suffix };
+  return { version: plain ? plain + (suffix ? (suffix.startsWith("-") ? suffix : "-" + suffix) : "") : null, suffix };
+}
+/** Rotorflight Lua Scripts: SCRIPTS/RF2/rf2.lua (luaVersion). */
+export const scriptsVersion = (rf2Lua: string | null) => pick(rf2Lua, /luaVersion\s*=\s*"([^"]+)"/);
 async function has(store: CardStore, path: string, kind: "file" | "directory"): Promise<boolean> {
   return await store.kind(path) === kind;
 }
@@ -44,7 +61,7 @@ export async function recognise(store: CardStore): Promise<CardInfo> {
         continue;
       }
       layouts.push({ id: "edgetx-suite", layout,
-        version: version(info, [/M\.MAJOR\s*=\s*(\d+)/, /M\.MINOR\s*=\s*(\d+)/, /M\.PATCH\s*=\s*(\d+)/]),
+        version: suiteVersion(info),
         language: pick(await readText(store, layout + "/lib/system_locale.lua"), /local BAKED\s*=\s*"([\w-]+)"/),
         build: (await readText(store, layout + "/build.txt"))?.trim() || null });
     }
@@ -54,17 +71,16 @@ export async function recognise(store: CardStore): Promise<CardInfo> {
       for (const inactive of layouts) if (inactive !== active) result.leftovers.push(inactive.layout!);
     }
     const rf2 = await readText(store, "SCRIPTS/RF2/rf2.lua");
-    if (rf2 !== null) result.packages.push({ id: "lua-scripts", version: pick(rf2, /luaVersion\s*=\s*"([^"]+)"/), language: "all", build: null });
+    if (rf2 !== null) result.packages.push({ id: "lua-scripts", version: scriptsVersion(rf2), language: "all", build: null });
     else if (await has(store, "SCRIPTS/RF2", "directory")) result.leftovers.push("SCRIPTS/RF2");
   } else if (result.system === "Ethos") {
     const layout = "scripts/rfsuite";
     const main = await readText(store, layout + "/main.lua");
     if (main !== null) {
-      const installedVersion = version(main, [/\bmajor\s*=\s*(\d+)/, /\bminor\s*=\s*(\d+)/, /\brevision\s*=\s*(\d+)/]);
-      const suffix = pick(main, /\bsuffix\s*=\s*"([^"]*)"/);
+      const { version: installedVersion, suffix } = ethosVersion(main);
       const locales = (await store.list(layout + "/audio")).filter((entry) => entry.kind === "directory" &&
         /^[a-z]{2}(?:-[a-z]{2})?$/.test(entry.name));
-      result.packages.push({ id: "ethos-suite", layout, version: installedVersion ? installedVersion + (suffix ? (suffix.startsWith("-") ? suffix : "-" + suffix) : "") : null,
+      result.packages.push({ id: "ethos-suite", layout, version: installedVersion,
         language: locales.length === 1 ? locales[0].name : null, build: suffix || null });
     } else if (await has(store, layout, "directory")) result.leftovers.push(layout);
   }

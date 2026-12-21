@@ -31,6 +31,7 @@ TAG = re.compile(r"(release|snapshot)/([0-9][0-9A-Za-z.-]{0,80})")
 HASH = re.compile(r"[0-9a-f]{64}")
 LANGUAGE = re.compile(r"(?:all|[a-z]{2}(?:-[a-z]{2})?)")
 POLICY_KEYS = ("edgetx-suite", "lua-scripts", "ethos-suite")
+CORE_LAYOUTS = ("SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite")
 
 
 def sha(data):
@@ -440,6 +441,14 @@ def local_release(package, filename, data):
         channel="local", asset=Path(filename).name, file="", size=len(data), sha256=sha(data)))
 
 
+def ethos_root(names):
+    """The one folder of an Ethos ZIP that holds main.lua (names lower case): "", rfsuite/ or scripts/rfsuite/."""
+    roots = [root for root in ("", "rfsuite/", "scripts/rfsuite/") if root + "main.lua" in names]
+    if len(roots) != 1:
+        raise ValueError("Ethos ZIP must contain a single recognised package root.")
+    return roots[0]
+
+
 def prepare(policy, release, data):
     release_metadata(release)
     assert_archive(release, data)
@@ -466,11 +475,7 @@ def prepare(policy, release, data):
             raise ValueError("ZIP file/directory collision.")
         prefix = ""
         if policy["id"] == "ethos-suite":
-            names = {name.lower() for name, _ in files}
-            roots = [root for root in ("", "rfsuite/", "scripts/rfsuite/") if root + "main.lua" in names]
-            if len(roots) != 1:
-                raise ValueError("Ethos ZIP must contain a single recognised package root.")
-            prefix = roots[0]
+            prefix = ethos_root({name.lower() for name, _ in files})
             for name, item in files:
                 if not name.lower().startswith(prefix):
                     raise ValueError("Files outside the Ethos package root.")
@@ -723,6 +728,36 @@ def read_text(store, path):
     return None if data is None else data.decode("utf-8", errors="replace")
 
 
+def _value(text, pattern):
+    match = re.search(pattern, text or "", re.M)
+    return match[1] if match else None
+
+
+# The version a package names in its own files, read the same way from a card and from a ZIP.
+def suite_version(version_lua):
+    """RFSuite for EdgeTX: <layout>/lib/version.lua (M.MAJOR, M.MINOR, M.PATCH)."""
+    parts = [_value(version_lua, rf"M\.{k}\s*=\s*(\d+)") for k in ("MAJOR", "MINOR", "PATCH")]
+    return ".".join(parts) if all(parts) else None
+
+
+def scripts_version(rf2_lua, ui_lua=None):
+    """Rotorflight Lua Scripts: SCRIPTS/RF2/rf2.lua (luaVersion), older ones SCRIPTS/RF2/ui.lua (LUA_VERSION)."""
+    return _value(rf2_lua, r'luaVersion\s*=\s*"([^"]+)"') or _value(ui_lua, r'LUA_VERSION\s*=\s*"([^"]+)"')
+
+
+def ethos_version(main_lua):
+    """RFSuite for Ethos: scripts/rfsuite/main.lua (major, minor, revision and a suffix; else config.Version).
+    The published releases write the whole version into the suffix (suffix = "2.3.1-20260908" beside
+    revision = 0); a suffix that is a version of its own is the version."""
+    parts = [_value(main_lua, rf"\b{k}\s*=\s*(\d+)") for k in ("major", "minor", "revision")]
+    suffix = _value(main_lua, r'\bsuffix\s*=\s*"([^"]*)"') or ""
+    if all(parts) and re.match(r"\d+\.\d+", suffix):
+        return suffix
+    if all(parts):
+        return ".".join(parts) + ("-" + suffix.lstrip("-") if suffix else "")
+    return _value(main_lua, r'config\.Version\s*=\s*"([^"]+)"')
+
+
 def recognise(store):
     radio = read_text(store, "RADIO/radio.yml")
     hints = sum(store.kind(name) == "directory" for name in
@@ -733,19 +768,15 @@ def recognise(store):
                                     any(store.kind(name) == "directory" for name in ("models", "bitmaps"))))
     system = "EdgeTX" if radio is not None else "Ethos" if ethos else "EdgeTX" if scripts and hints >= 3 else "unknown"
 
-    def value(text, pattern):
-        match = re.search(pattern, text or "", re.M)
-        return match[1] if match else None
-
+    value = _value
     packages = {}
     if system == "EdgeTX":
         entry = read_text(store, "SCRIPTS/TOOLS/rfsuite.lua") or ""
         candidates = []
-        for layout in ("SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite"):
+        for layout in CORE_LAYOUTS:
             info = read_text(store, layout + "/lib/version.lua")
             if info is not None:
-                parts = [value(info, rf"M\.{k}\s*=\s*(\d+)") for k in ("MAJOR", "MINOR", "PATCH")]
-                candidates.append((layout, ".".join(parts) if all(parts) else "unknown",
+                candidates.append((layout, suite_version(info) or "unknown",
                                    value(read_text(store, layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
         if candidates:
             selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
@@ -753,18 +784,15 @@ def recognise(store):
         scripts_text = read_text(store, "SCRIPTS/RF2/rf2.lua")
         legacy_text = read_text(store, "SCRIPTS/RF2/ui.lua")
         if scripts_text is not None or legacy_text is not None:
-            version = value(scripts_text, r'luaVersion\s*=\s*"([^"]+)"') or value(legacy_text, r'LUA_VERSION\s*=\s*"([^"]+)"')
-            packages["lua-scripts"] = (version or "unknown", "all")
+            packages["lua-scripts"] = (scripts_version(scripts_text, legacy_text) or "unknown", "all")
         elif store.kind("SCRIPTS/TOOLS/rf.lua") == "file":
             packages["lua-scripts"] = ("RF 1.x", "all")
     if system == "Ethos":
         main = read_text(store, "scripts/rfsuite/main.lua")
         if main is not None:
-            parts = [value(main, rf"\b{k}\s*=\s*(\d+)") for k in ("major", "minor", "revision")]
-            suffix = value(main, r'\bsuffix\s*=\s*"([^"]*)"') or ""
             languages = [name for name, kind in store.list("scripts/rfsuite/audio")
                          if kind == "directory" and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", name)]
-            packages["ethos-suite"] = ((".".join(parts) + ("-" + suffix.lstrip("-") if suffix else "")) if all(parts) else (value(main, r'config\.Version\s*=\s*"([^"]+)"') or "unknown"),
+            packages["ethos-suite"] = (ethos_version(main) or "unknown",
                                        languages[0] if len(languages) == 1 else None)
     # Development provenance is written inside the package's owned directory.
     # Only recognised build records may override the displayed installed label.

@@ -5,6 +5,13 @@ import { checkUniquePaths, key, validPath } from "./paths.js";
 import { policyFor, protectedPath, validatePackagePaths } from "./policies.js";
 import { readZip } from "./zip.js";
 
+/** The one folder of an Ethos ZIP that holds main.lua: the ZIP root, rfsuite/ or scripts/rfsuite/. */
+export function ethosRoot(names: ReadonlySet<string>): string {
+  const roots = ["", "rfsuite/", "scripts/rfsuite/"].filter((dir) => names.has(dir + "main.lua"));
+  if (roots.length !== 1) throw new Error("Ethos ZIP must contain a single recognised package root.");
+  return roots[0];
+}
+
 export async function preparePackage(selection: Release, bytes: Uint8Array): Promise<PreparedPackage> {
   const release = validateRelease(selection);
   const policy = policyFor(release.packageId);
@@ -12,10 +19,7 @@ export async function preparePackage(selection: Release, bytes: Uint8Array): Pro
   const entries = readZip(bytes);
   let prefix = "";
   if (policy.id === "ethos-suite") {
-    const names = new Set(entries.map((entry) => key(entry.name)));
-    const roots = ["", "rfsuite/", "scripts/rfsuite/"].filter((dir) => names.has(dir + "main.lua"));
-    if (roots.length !== 1) throw new Error("Ethos ZIP must contain a single recognised package root.");
-    prefix = roots[0];
+    prefix = ethosRoot(new Set(entries.map((entry) => key(entry.name))));
     const manifest = entries.find((entry) => key(entry.name) === prefix + "ethos_lua_manifest.json");
     if (manifest) {
       const metadata = JSON.parse(decoder.decode(await manifest.data()));
