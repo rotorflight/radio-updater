@@ -80,7 +80,7 @@ test("a file read refused with InvalidStateError is read again, with a fresh han
   try { assert.deepEqual([...await new BrowserCardStore(folder).read("radio.yml")], [1, 2, 3]); }
   finally { setRetryPauses([100, 300, 1000]); }
   assert.equal(folder.reads, 2);
-  assert.ok(lines.includes("Retrying read radio.yml: the card changed the file after it was opened (attempt 1 of 3)"), lines.join("\n"));
+  assert.ok(lines.includes("Retrying read radio.yml: Chrome refused it with InvalidStateError (attempt 1 of 3)"), lines.join("\n"));
 });
 
 test("other read errors are not retried", async () => {

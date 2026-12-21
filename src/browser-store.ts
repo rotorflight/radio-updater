@@ -29,7 +29,7 @@ async function settle<T>(operation: string, path: string, work: () => Promise<T>
     catch (error) {
       if (!isInvalidState(error) || attempt > retryPauses.length || !await again()) throw error;
       const wait = retryPauses[attempt - 1];
-      note("Retrying " + operation + " " + path + ": the card changed the file after it was opened (attempt " + attempt + " of " + retryPauses.length + ")");
+      note("Retrying " + operation + " " + path + ": Chrome refused it with InvalidStateError (attempt " + attempt + " of " + retryPauses.length + ")");
       debug("retry " + operation + " " + path + ": InvalidStateError after " + Math.round(performance.now() - start) + " ms, next attempt in " + wait + " ms");
       await pause(wait);
     }

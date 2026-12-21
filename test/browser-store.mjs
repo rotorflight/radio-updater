@@ -154,7 +154,7 @@ for (const [count, outcome] of [ [1, "read"], [3, "read"], [4, "fails"] ]) {
     else await assert.rejects(store.read("SCRIPTS/a.lua"), { name: "InvalidStateError", message: /state cached in an interface object/ });
     assert.equal(state.failures, Math.min(count, 4));
     assert.deepEqual(retries(), Array.from({ length: Math.min(count, 3) }, (_, i) =>
-      "Retrying read SCRIPTS/a.lua: the card changed the file after it was opened (attempt " + (i + 1) + " of 3)"));
+      "Retrying read SCRIPTS/a.lua: Chrome refused it with InvalidStateError (attempt " + (i + 1) + " of 3)"));
   });
 }
 

@@ -451,7 +451,7 @@ try {
   const settleZip = (count, error) => zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.1.9"', "SCRIPTS/RF2/MSP/test.lua": "settled code " + count + error });
   let settled = await settling(1);
   check(!settled.failure && settled.refused > 0 && settled.retries.length === settled.refused &&
-    settled.retries.includes("Retrying read RFUPDATE/staging/SCRIPTS/RF2/MSP/test.lua: the card changed the file after it was opened (attempt 1 of 3)") &&
+    settled.retries.includes("Retrying read RFUPDATE/staging/SCRIPTS/RF2/MSP/test.lua: Chrome refused it with InvalidStateError (attempt 1 of 3)") &&
     await read(edge.page, "SCRIPTS/RF2/MSP/test.lua") === "settled code 1InvalidStateError", "a file Chrome refuses once after each write is read on a retry, logged");
   settled = await settling(3);
   check(!settled.failure && settled.retries.some((line) => line.endsWith("(attempt 3 of 3)")), "refused three times after a write, the file is still installed");
