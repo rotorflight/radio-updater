@@ -75,19 +75,24 @@ export interface Entry {
 // Only paths relative to the selected card root may reach a store.
 export interface CardStore {
   readonly label: string;
-  kind(path: string): Promise<Entry["kind"] | null>;
+  /** `expected`: the kind the caller looks for, where it knows it; a store may open that kind first. */
+  kind(path: string, expected?: Entry["kind"]): Promise<Entry["kind"] | null>;
   list(path: string): Promise<Entry[]>;
   read(path: string): Promise<Uint8Array | null>;
   /** The size of a file without reading it; a store without it is read instead. */
   size?(path: string): Promise<number | null>;
   write(path: string, bytes: Uint8Array): Promise<void>;
-  remove(path: string, recursive?: boolean): Promise<void>;
+  /** `expected`: a file or a folder, where the caller knows which it removes. */
+  remove(path: string, recursive?: boolean, expected?: Entry["kind"]): Promise<void>;
   /** Rename a file to another place on the same card, replacing a file there; a store without it copies. */
   move?(from: string, to: string): Promise<void>;
   /** Whether move() can work here at all; asked once before files are moved. */
   canMove?(): boolean;
   /** Remove one of the updater's own folders (RFUPDATE/staging, RFUPDATE/native-writes) in one walk, calling removed() per file. */
   removeTree?(path: string, removed: () => void): Promise<void>;
+  /** Runs one operation (a recognition, an installation, a resume, a cancel) with what the store
+   * learns about the card kept for its duration only; nested calls share it. */
+  operation?<T>(work: () => Promise<T>): Promise<T>;
 }
 
 export interface FileRecord {

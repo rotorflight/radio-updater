@@ -4,8 +4,8 @@ import { decoder, encoder, isHash, sha256 } from "./hash.js";
 import { basename, checkUniquePaths, key, parent, validPath, within } from "./paths.js";
 import { isEntry, isAllowed, policyFor, protectedPath, validatePackagePaths } from "./policies.js";
 import { preparePackage } from "./prepare.js";
-import { recognise } from "./recognise.js";
-import { listFiles, matchesFile, requireFile, writeVerified } from "./store.js";
+import { identify } from "./recognise.js";
+import { Cancelled, inOperation, listFiles, matchesFile, requireFile, writeVerified } from "./store.js";
 import { debug, note, traced } from "./trace.js";
 
 export const WORKSPACE = "RFUPDATE";
@@ -49,7 +49,7 @@ function validateTransaction(value: unknown): Transaction {
 }
 
 export async function pendingTransaction(store: CardStore): Promise<Transaction | null> {
-  const kind = await store.kind(WORKSPACE);
+  const kind = await store.kind(WORKSPACE, "directory");
   if (!kind) return null;
   if (kind !== "directory") throw new Error("The card already contains a file named " + WORKSPACE + ".");
   const state = await store.read(STATE);
@@ -67,7 +67,8 @@ export async function pendingTransaction(store: CardStore): Promise<Transaction 
   catch (error) { throw new Error("Cannot read the existing updater transaction: " + String(error)); }
 }
 
-async function saveState(store: CardStore, tx: Transaction, phase: Phase): Promise<void> {
+async function saveState(store: CardStore, tx: Transaction, phase: Phase, run?: Run["run"]): Promise<void> {
+  if (run) run.written = true;
   const next = { ...tx, phase };
   validateTransaction(next);
   const bytes = encoder.encode(JSON.stringify(next));
@@ -77,9 +78,36 @@ async function saveState(store: CardStore, tx: Transaction, phase: Phase): Promi
   debug("Journal: phase " + phase + " (" + tx.files.length + " files)");
 }
 
-async function verifyCard(store: CardStore, policy: PackagePolicy): Promise<void> {
-  const card = await traced("checking the card", () => recognise(store));
+export interface ActionOptions {
+  /** The Cancel button: the action stops after the current file or step. */
+  signal?: AbortSignal;
+}
+
+/** The progress listener of one action, which also stops it when the pilot cancelled: every file
+ * done and every new phase passes through it, so the action stops after the current file. A stop
+ * before the journal is written leaves nothing on the card; after it, the journal stays and
+ * Resume finishes the installation, as after any interruption. */
+function guarded(listener: ProgressListener, options: ActionOptions) {
+  const run = { phase: "Checking the card", written: false };
+  const report: ProgressListener = (progress) => {
+    run.phase = progress.phase;
+    listener(progress);
+    if (options.signal?.aborted) throw new Cancelled(run.phase, run.written);
+  };
+  return { run, report };
+}
+type Run = ReturnType<typeof guarded>;
+
+/** The card's system, checked once per action from the card root's listing and RADIO/radio.yml: the
+ * packages on the card are not needed to write one, so the selection's full recognition is not run
+ * again (it took minutes through Android's storage access). */
+async function verifyCard(store: CardStore, policy: PackagePolicy, { report }: Run, options: ActionOptions): Promise<void> {
+  report({ phase: "Checking the card", done: 0, total: 1 });
+  let card;
+  try { card = await traced("checking the card", () => identify(store, options.signal)); }
+  catch (error) { if (error instanceof Cancelled) report({ phase: "Checking the card", done: 0, total: 1 }); throw error; }
   if (card.system !== policy.system) throw new Error("Select the root of a " + policy.system + " radio card.");
+  report({ phase: "Checking the card", done: 1, total: 1 });
 }
 
 function stagePath(path: string): string {
@@ -233,11 +261,11 @@ async function removeEntryFiles(store: CardStore, policy: PackagePolicy) {
 }
 
 async function pruneEmpty(store: CardStore, tree: string, policy: PackagePolicy): Promise<void> {
-  if (protectedPath(policy, tree) || await store.kind(tree) !== "directory") return;
+  if (protectedPath(policy, tree) || await store.kind(tree, "directory") !== "directory") return;
   for (const entry of await store.list(tree)) {
     if (entry.kind === "directory") await pruneEmpty(store, tree + "/" + entry.name, policy);
   }
-  if ((await store.list(tree)).length === 0) await store.remove(tree);
+  if ((await store.list(tree)).length === 0) await store.remove(tree, false, "directory");
 }
 
 async function planPrune(store: CardStore, policy: PackagePolicy, tx: Transaction): Promise<string[]> {
@@ -259,7 +287,7 @@ async function checkDestinations(store: CardStore, policy: PackagePolicy, tx: Tr
     let clear = true;
     for (const directory of ancestors) {
       if (checked.has(key(directory))) continue;
-      const kind = await store.kind(directory);
+      const kind = await store.kind(directory, "directory");
       if (kind === "file") {
         if (removed.has(key(directory))) { clear = false; break; }
         throw new Error("A file blocks a directory: " + directory);
@@ -366,7 +394,7 @@ async function cleanup(store: CardStore, listener: ProgressListener): Promise<vo
   }
   await store.remove(STATE + ".crswap");
   await store.remove(STATE);
-  if ((await store.list(WORKSPACE)).length === 0) await store.remove(WORKSPACE);
+  if ((await store.list(WORKSPACE)).length === 0) await store.remove(WORKSPACE, false, "directory");
 }
 
 async function finish(store: CardStore, tx: Transaction, listener: ProgressListener) {
@@ -376,9 +404,9 @@ async function finish(store: CardStore, tx: Transaction, listener: ProgressListe
   listener({ phase: "Installation complete", done: 1, total: 1 });
 }
 
+/** The card was checked at the start of this action. */
 async function apply(store: CardStore, tx: Transaction, listener: ProgressListener) {
   const policy = policyFor(tx.release.packageId);
-  await verifyCard(store, policy);
   if (tx.phase === "complete") { await finish(store, tx, listener); return; }
   if (tx.phase !== "ready" && tx.phase !== "applying") throw new Error("The package has not been fully staged.");
   const where = await locateAll(store, tx, listener);
@@ -405,58 +433,71 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   await finish(store, tx, listener);
 }
 
-export async function installPackage(store: CardStore, release: Release, bytes: Uint8Array, listener: ProgressListener = () => {}): Promise<void> {
-  debug("Install " + release.packageId + " " + release.version + " (" + release.asset + ", " + bytes.length + " bytes)");
-  await verifyCard(store, policyFor(release.packageId));
-  if (await pendingTransaction(store)) throw new Error("Finish or cancel the existing updater transaction first.");
-  listener({ phase: "Checking archive", done: 0, total: 1 });
-  const prepared = await traced("reading the archive", () => preparePackage(release, bytes));
-  debug("Archive: " + prepared.files.length + " files, " + prepared.protectedCount + " protected left out; SHA-256 and size match");
-  listener({ phase: "Checking archive", done: 1, total: 1 });
-  const files = prepared.files.map(({ path, size, sha256 }) => ({ path, size, sha256 }));
-  const unchanged = await findUnchanged(store, policyFor(release.packageId), files, listener);
-  const tx: Transaction = {
-    format: 1, phase: "staging", release: prepared.release, protectedCount: prepared.protectedCount, files,
-    ...(unchanged.length ? { unchanged } : {})
-  };
-  await saveState(store, tx, "staging");
-  await stage(store, tx, prepared, listener);
-  await apply(store, tx, listener);
+export async function installPackage(store: CardStore, release: Release, bytes: Uint8Array, listener: ProgressListener = () => {},
+    options: ActionOptions = {}): Promise<void> {
+  const guard = guarded(listener, options), report = guard.report;
+  return inOperation(store, async () => {
+    debug("Install " + release.packageId + " " + release.version + " (" + release.asset + ", " + bytes.length + " bytes)");
+    await verifyCard(store, policyFor(release.packageId), guard, options);
+    if (await pendingTransaction(store)) throw new Error("Finish or cancel the existing updater transaction first.");
+    report({ phase: "Checking archive", done: 0, total: 1 });
+    const prepared = await traced("reading the archive", () => preparePackage(release, bytes));
+    debug("Archive: " + prepared.files.length + " files, " + prepared.protectedCount + " protected left out; SHA-256 and size match");
+    report({ phase: "Checking archive", done: 1, total: 1 });
+    const files = prepared.files.map(({ path, size, sha256 }) => ({ path, size, sha256 }));
+    const unchanged = await findUnchanged(store, policyFor(release.packageId), files, report);
+    const tx: Transaction = {
+      format: 1, phase: "staging", release: prepared.release, protectedCount: prepared.protectedCount, files,
+      ...(unchanged.length ? { unchanged } : {})
+    };
+    await saveState(store, tx, "staging", guard.run);
+    await stage(store, tx, prepared, report);
+    await apply(store, tx, report);
+  });
 }
 
 /** `recover`, if given, fetches the original ZIP again (by its digest); it is asked for only when a
  * file is neither staged nor in place, and its bytes must match the journal like any ZIP. */
 export async function resumeInstallation(store: CardStore, bytes?: Uint8Array, listener: ProgressListener = () => {},
-    recover?: () => Promise<Uint8Array | null>): Promise<void> {
-  const tx = await pendingTransaction(store);
-  if (!tx) throw new Error("There is no interrupted installation.");
-  debug("Resume: journal phase " + tx.phase + ", " + tx.files.length + " files, " + (bytes ? "with" : "without") + " the ZIP");
-  await verifyCard(store, policyFor(tx.release.packageId));
-  if (tx.phase === "staging" && !bytes) throw new Error("Provide the original ZIP to complete staging.");
-  const restage = async (original: Uint8Array) => {
-    // The original archive can repair missing or damaged staging even after the
-    // destructive boundary. Never downgrade an applying transaction to ready.
-    const prepared = await preparePackage(tx.release, original);
-    await stage(store, tx, prepared, listener);
-  };
-  if (bytes && tx.phase !== "complete") await restage(bytes);
-  try { await apply(store, tx, listener); }
-  catch (error) {
-    // Raised while the files are located, before any change.
-    if (!(error instanceof SourceMissing) || bytes || !recover) throw error;
-    debug("Resume: a file is neither staged nor in place; fetching the original ZIP again");
-    const original = await recover();
-    if (!original) throw error;
-    await restage(original);
-    await apply(store, tx, listener);
-  }
+    recover?: () => Promise<Uint8Array | null>, options: ActionOptions = {}): Promise<void> {
+  const guard = guarded(listener, options), report = guard.report;
+  return inOperation(store, async () => {
+    const tx = await pendingTransaction(store);
+    if (!tx) throw new Error("There is no interrupted installation.");
+    // The journal is on the card: a stop leaves it there, as it was found.
+    guard.run.written = true;
+    debug("Resume: journal phase " + tx.phase + ", " + tx.files.length + " files, " + (bytes ? "with" : "without") + " the ZIP");
+    await verifyCard(store, policyFor(tx.release.packageId), guard, options);
+    if (tx.phase === "staging" && !bytes) throw new Error("Provide the original ZIP to complete staging.");
+    const restage = async (original: Uint8Array) => {
+      // The original archive can repair missing or damaged staging even after the
+      // destructive boundary. Never downgrade an applying transaction to ready.
+      const prepared = await preparePackage(tx.release, original);
+      await stage(store, tx, prepared, report);
+    };
+    if (bytes && tx.phase !== "complete") await restage(bytes);
+    try { await apply(store, tx, report); }
+    catch (error) {
+      // Raised while the files are located, before any change.
+      if (!(error instanceof SourceMissing) || bytes || !recover) throw error;
+      debug("Resume: a file is neither staged nor in place; fetching the original ZIP again");
+      const original = await recover();
+      if (!original) throw error;
+      await restage(original);
+      await apply(store, tx, report);
+    }
+  });
 }
 
-export async function cancelInstallation(store: CardStore, listener: ProgressListener = () => {}): Promise<void> {
-  const tx = await pendingTransaction(store);
-  if (!tx) throw new Error("There is no interrupted installation.");
-  await verifyCard(store, policyFor(tx.release.packageId));
-  if (tx.phase !== "staging" && tx.phase !== "ready") throw new Error("The existing installation has been modified. Resume the update to finish it.");
-  debug("Cancel: journal phase " + tx.phase);
-  await cleanup(store, listener);
+export async function cancelInstallation(store: CardStore, listener: ProgressListener = () => {}, options: ActionOptions = {}): Promise<void> {
+  const guard = guarded(listener, options);
+  return inOperation(store, async () => {
+    const tx = await pendingTransaction(store);
+    if (!tx) throw new Error("There is no interrupted installation.");
+    guard.run.written = true;
+    await verifyCard(store, policyFor(tx.release.packageId), guard, options);
+    if (tx.phase !== "staging" && tx.phase !== "ready") throw new Error("The existing installation has been modified. Resume the update to finish it.");
+    debug("Cancel: journal phase " + tx.phase);
+    await cleanup(store, guard.report);
+  });
 }

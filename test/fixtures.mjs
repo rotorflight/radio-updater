@@ -178,3 +178,137 @@ export async function ethosCard() {
   card.operations = [];
   return card;
 }
+
+// The tree of a tester's EdgeTX card (a TX15 with RFSuite for EdgeTX in its current layout and the
+// Lua Scripts): 17 entries at the root, 8 in SCRIPTS/TOOLS, and sound folders several levels deep.
+export const fieldCardFiles = {
+  "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n",
+  "MODELS/model00.yml": "pilot model",
+  "IMAGES/logo.png": "image", "LOGS/log.csv": "log", "SCREENSHOTS/shot.png": "shot",
+  "THEMES/EdgeTX/theme.yml": "theme", "CROSSFIRE/crsf.bin": "crsf", "EEPROM/eeprom.bin": "eeprom",
+  "FIRMWARE/fw.bin": "fw", "BACKUP/backup.bin": "backup", "DOCS/readme.txt": "docs",
+  "edgetx.sdcard.version": "v2.12", "fonts.txt": "fonts",
+  "SCRIPTS/TOOLS/rfsuite.lua": 'chunk = loadScript("/SCRIPTS/RFSUITE/core/main.lua")',
+  "SCRIPTS/TOOLS/rf2.lua": "rf2 tool",
+  "SCRIPTS/TOOLS/other1.lua": "tool", "SCRIPTS/TOOLS/other2.lua": "tool", "SCRIPTS/TOOLS/other3.lua": "tool",
+  "SCRIPTS/TOOLS/other4.lua": "tool", "SCRIPTS/TOOLS/other5.lua": "tool", "SCRIPTS/TOOLS/other6.lua": "tool",
+  "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 1\n",
+  "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "en"',
+  "SCRIPTS/RFSUITE/core/build.txt": "059fe7cd\n",
+  "SCRIPTS/RFSUITE/core/main.lua": "main",
+  "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.3.0"',
+  "SCRIPTS/FUNCTIONS/rfsbg.lua": "bg", "SCRIPTS/MIXES/mix.lua": "mix", "SCRIPTS/TELEMETRY/telem.lua": "telem",
+  "SCRIPTS/WIZARD/wizard.lua": "wizard",
+  "WIDGETS/rfsuite/app.lua": "widget", "WIDGETS/rfsuitesvc/app.lua": "service",
+  "TEMPLATES/5.Rotorflight/Rotorflight.yml": "template", "TEMPLATES/5.Rotorflight/Rotorflight.txt": "template",
+  "TEMPLATES/5.Rotorflight/Rotorflight.lua": "template", "TEMPLATES/5.Rotorflight/about.txt": "about",
+  "SOUNDS/rf/multibeep.wav": "beep", "SOUNDS/rf/warn.wav": "warn", "SOUNDS/rf/beep.wav": "beep",
+  "SOUNDS/rf/en/stat/alerts/telemetrylost.wav": "alert", "SOUNDS/rf/en/stat/alerts/current.wav": "alert",
+  "SOUNDS/rf/en/stat/alerts/notfull.wav": "alert", "SOUNDS/rf/en/stat/alerts/esc.wav": "alert",
+  "SOUNDS/en/system/hello.wav": "hello"
+};
+export const fieldEthosFiles = {
+  "sdcard.cpuid": "marker", "radio.bin": "radio",
+  "scripts/rfsuite/main.lua": 'local version = {major = 2, minor = 3, revision = 0, suffix = ""}',
+  "scripts/rfsuite/audio/en/beep.wav": "beep", "scripts/rfsuite/lib/code.lua": "code",
+  "scripts/other/main.lua": "other", "models/model.bin": "model", "bitmaps/logo.bmp": "logo", "audio/en/beep.wav": "beep"
+};
+
+/** A card that counts the calls an updater makes to it (kind, list, read, size), not the calls the
+ * fake card makes to itself; it writes, removes and moves as a MovingCard does. */
+export class CountingCard {
+  card = new MovingCard();
+  label = "Test card";
+  calls = { kind: 0, list: 0, read: 0, size: 0 };
+  get operations() { return this.card.operations; }
+  set operations(value) { this.card.operations = value; }
+  async kind(path) { this.calls.kind++; return this.card.kind(path); }
+  async list(path) { this.calls.list++; return this.card.list(path); }
+  async read(path) { this.calls.read++; return this.card.read(path); }
+  async size(path) { this.calls.size++; return (await this.card.read(path))?.length ?? null; }
+  async write(path, bytes) { return this.card.write(path, bytes); }
+  async remove(path, recursive) { return this.card.remove(path, recursive); }
+  async move(from, to) { return this.card.move(from, to); }
+  async put(path, content) { return this.card.put(path, content); }
+  async text(path) { return this.card.text(path); }
+  total() { return Object.values(this.calls).reduce((sum, count) => sum + count, 0); }
+  reset() { for (const name of Object.keys(this.calls)) this.calls[name] = 0; }
+}
+export async function countingCard(files) {
+  const card = new CountingCard();
+  for (const [path, content] of Object.entries(files)) await card.put(path, content);
+  card.operations = []; card.reset();
+  return card;
+}
+
+/** A File System Access folder tree, case-insensitive like a FAT card, that counts the calls Chrome
+ * would answer through Android's storage access: getDirectoryHandle, getFileHandle and listings
+ * (each with the kind asked for: a TypeMismatchError is counted as such). Files can move(). */
+export function countingRoot(files) {
+  const counts = { getDirectoryHandle: 0, getFileHandle: 0, values: 0, mismatch: 0 };
+  const dir = (name) => ({ kind: "directory", name, entries: new Map() });
+  const tree = dir("card");
+  const fileHandle = (parentDir, entry) => ({
+    kind: "file", get name() { return entry.name; },
+    async getFile() { return { size: entry.data.length, arrayBuffer: async () => entry.data.slice().buffer }; },
+    async createWritable() {
+      let data = new Uint8Array(0);
+      return { async write(buffer) { data = new Uint8Array(buffer); }, async close() { entry.data = data; }, async abort() {} };
+    },
+    async move(target, name) {
+      if (parentDir.entries.get(entry.name.toLowerCase()) !== entry) throw new DOMException("gone", "NotFoundError");
+      parentDir.entries.delete(entry.name.toLowerCase());
+      entry.name = name; target.raw.entries.set(name.toLowerCase(), entry); parentDir = target.raw;
+    }
+  });
+  // A handle of a folder that was removed answers NotFoundError to everything, as Chrome's does.
+  const handle = (raw, gone = () => { if (raw.removed) throw new DOMException("folder gone", "NotFoundError"); }) => ({
+    kind: "directory", name: raw.name, raw,
+    async getFileHandle(name, options = {}) {
+      counts.getFileHandle++; gone();
+      let entry = raw.entries.get(name.toLowerCase());
+      if (!entry && options.create) raw.entries.set(name.toLowerCase(), entry = { kind: "file", name, data: new Uint8Array(0) });
+      if (!entry) throw new DOMException("missing", "NotFoundError");
+      if (entry.kind !== "file") { counts.mismatch++; throw new DOMException("mismatch", "TypeMismatchError"); }
+      return fileHandle(raw, entry);
+    },
+    async getDirectoryHandle(name, options = {}) {
+      counts.getDirectoryHandle++; gone();
+      let entry = raw.entries.get(name.toLowerCase());
+      if (!entry && options.create) raw.entries.set(name.toLowerCase(), entry = dir(name));
+      if (!entry) throw new DOMException("missing", "NotFoundError");
+      if (entry.kind !== "directory") { counts.mismatch++; throw new DOMException("mismatch", "TypeMismatchError"); }
+      return handle(entry);
+    },
+    async removeEntry(name) {
+      gone();
+      const entry = raw.entries.get(name.toLowerCase());
+      if (!entry) throw new DOMException("missing", "NotFoundError");
+      if (entry.kind === "directory" && entry.entries.size) throw new DOMException("not empty", "InvalidModificationError");
+      raw.entries.delete(name.toLowerCase());
+      if (entry.kind === "directory") entry.removed = true;
+    },
+    async *values() { gone(); counts.values++; for (const entry of [...raw.entries.values()]) yield entry.kind === "file" ? fileHandle(raw, entry) : handle(entry); }
+  });
+  for (const [path, content] of Object.entries(files)) {
+    const parts = path.split("/");
+    let current = tree;
+    for (const part of parts.slice(0, -1)) {
+      let next = current.entries.get(part.toLowerCase());
+      if (!next) current.entries.set(part.toLowerCase(), next = dir(part));
+      current = next;
+    }
+    current.entries.set(parts.at(-1).toLowerCase(), { kind: "file", name: parts.at(-1), data: encoder.encode(content) });
+  }
+  const reset = () => { for (const name of Object.keys(counts)) counts[name] = 0; };
+  /** Removes a folder behind the updater's back, as another program or a card swap would. */
+  const removeBehind = (path) => {
+    const parts = path.split("/");
+    let current = tree;
+    for (const part of parts.slice(0, -1)) current = current.entries.get(part.toLowerCase());
+    const entry = current.entries.get(parts.at(-1).toLowerCase());
+    current.entries.delete(parts.at(-1).toLowerCase());
+    entry.removed = true;
+  };
+  return { root: handle(tree), counts, reset, removeBehind };
+}

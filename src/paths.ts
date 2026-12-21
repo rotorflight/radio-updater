@@ -1,3 +1,5 @@
+import type { Entry } from "./model.js";
+
 // SD cards normally use case-insensitive FAT names. Treat names the same way
 // even on a case-sensitive development filesystem.
 export function validPath(path: string, allowRoot = false): string {
@@ -40,4 +42,14 @@ export function checkUniquePaths(paths: readonly string[]): void {
       if (files.has(key(directory))) throw new Error("File/directory collision: " + directory);
     }
   }
+}
+
+/** The entry a listing holds for a name: the exact name first, else the one entry that differs only in
+ * casing; two such entries without an exact one are refused, as a lookup refuses them. */
+export function entryIn(entries: readonly Entry[], name: string): Entry | null {
+  const exact = entries.find((entry) => entry.name === name);
+  if (exact) return exact;
+  const matches = entries.filter((entry) => key(entry.name) === key(name));
+  if (matches.length > 1) throw new Error("Ambiguous casing: " + name);
+  return matches[0] ?? null;
 }

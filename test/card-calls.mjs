@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BrowserCardStore, setRetryPauses } from "../dist/app/browser-store.js";
+import { recognise } from "../dist/app/recognise.js";
+import { installPackage } from "../dist/app/transaction.js";
+import { countingCard, countingRoot, fieldCardFiles, fieldEthosFiles, localRelease, zipFiles } from "./fixtures.mjs";
+
+// How many calls a recognition and an installation make to the card. On a radio's USB storage, and
+// through Android's storage access above all, each call costs (a tester's run on an Android tablet:
+// opening SCRIPTS took 11 s each time, a lookup of SCRIPTS as a file 100 s before it failed with
+// TypeMismatchError, a listing of the card root 14 ms). The numbers before are those of 0.1.5 on the
+// same cards, measured with these fixtures; the tests hold the new numbers, never a timing.
+
+const fieldSuite = Object.fromEntries(Object.entries(fieldCardFiles).filter(([path]) =>
+  /^(WIDGETS\/rfsuite|SOUNDS\/rf\/|TEMPLATES\/5\.Rotorflight\/|SCRIPTS\/RFSUITE\/core\/|SCRIPTS\/TOOLS\/rfsuite\.lua$|SCRIPTS\/FUNCTIONS\/rfsbg\.lua$)/.test(path)));
+
+test("an EdgeTX card is recognised from three listings and six reads (0.1.5: 27 calls), with no Ethos marker probed", async () => {
+  const card = await countingCard(fieldCardFiles);
+  const info = await recognise(card);
+  assert.equal(info.system, "EdgeTX");
+  assert.equal(info.board, "tx15");
+  assert.equal(info.firmware, "2.12.6");
+  assert.deepEqual(info.packages, [
+    { id: "edgetx-suite", layout: "SCRIPTS/RFSUITE/core", version: "0.3.1", language: "en", build: "059fe7cd" },
+    { id: "lua-scripts", version: "2.3.0", language: "all", build: null }]);
+  assert.deepEqual(info.leftovers, []);
+  assert.equal(info.storage, null);
+  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 6, size: 0 });
+});
+
+test("an Ethos card is recognised from three listings and one read (0.1.5: 19 calls)", async () => {
+  const card = await countingCard(fieldEthosFiles);
+  const info = await recognise(card);
+  assert.equal(info.system, "Ethos");
+  assert.equal(info.storage, "sdcard");
+  assert.deepEqual(info.packages, [{ id: "ethos-suite", layout: "scripts/rfsuite", version: "2.3.0", language: "en", build: null }]);
+  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 1, size: 0 });
+});
+
+test("the older layouts are still read where the listing shows them, so the entry decides the active one", async () => {
+  const card = await countingCard({
+    ...fieldCardFiles,
+    "SCRIPTS/TOOLS/rfsuite.lua": 'loadScript("/SCRIPTS/TOOLS/rfsuite-core/main.lua")',
+    "SCRIPTS/TOOLS/rfsuite-core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n",
+    "SCRIPTS/TOOLS/rfsuite/readme.txt": "an old folder without a version"
+  });
+  const info = await recognise(card);
+  assert.equal(info.packages[0].layout, "SCRIPTS/TOOLS/rfsuite-core");
+  assert.equal(info.packages[0].version, "0.2.1");
+  assert.deepEqual(info.leftovers.sort(), ["SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite"]);
+});
+
+test("through the browser, recognition opens 7 folders on EdgeTX, 3 on Ethos, and never a folder as a file (0.1.5: 36 and 8, and 10 wrong-kind lookups)", async () => {
+  for (const [files, opened, before] of [ [fieldCardFiles, 7, 36], [fieldEthosFiles, 3, 8] ]) {
+    const { root, counts } = countingRoot(files);
+    await recognise(new BrowserCardStore(root));
+    assert.equal(counts.getDirectoryHandle, opened, "folders opened (0.1.5: " + before + ")");
+    assert.equal(counts.mismatch, 0);
+  }
+});
+
+test("an installation opens each folder once per walk it needs, 33 in all with 14 to compare (0.1.5: 1016 and 137), and nothing as the wrong kind", async () => {
+  const zip = zipFiles(fieldSuite), release = localRelease("edgetx-suite", zip, "0.3.1");
+  const { root, counts } = countingRoot(fieldCardFiles);
+  let phase = "", compared = 0, before = 0;
+  await installPackage(new BrowserCardStore(root), release, zip, (progress) => {
+    if (progress.phase === phase) return;
+    if (phase === "Comparing with the card") compared = counts.getDirectoryHandle - before;
+    phase = progress.phase; before = counts.getDirectoryHandle;
+  });
+  assert.equal(compared, 14);
+  assert.equal(counts.getDirectoryHandle, 33);
+  assert.equal(counts.mismatch, 0);
+});
+
+test("parallel workers that need the same folder wait for one walk", async () => {
+  const { root, counts } = countingRoot(fieldCardFiles);
+  const store = new BrowserCardStore(root);
+  await store.operation(async () => {
+    const files = ["multibeep.wav", "warn.wav", "beep.wav"].map((name) => "SOUNDS/rf/" + name);
+    await Promise.all(files.map((path) => store.read(path)));
+    await Promise.all(files.map((path) => store.size(path)));
+  });
+  assert.equal(counts.getDirectoryHandle, 2); // SOUNDS, SOUNDS/rf
+});
+
+test("outside an operation nothing is kept: each call walks from the card root, as before", async () => {
+  const { root, counts } = countingRoot(fieldCardFiles);
+  const store = new BrowserCardStore(root);
+  await store.read("SOUNDS/rf/warn.wav"); await store.read("SOUNDS/rf/beep.wav");
+  assert.equal(counts.getDirectoryHandle, 4);
+});
+
+test("within an operation a name at the card root is answered from one listing of it", async () => {
+  const { root, counts } = countingRoot(fieldCardFiles);
+  const store = new BrowserCardStore(root);
+  await store.operation(async () => {
+    assert.equal(await store.kind("SCRIPTS"), "directory");
+    assert.equal(await store.kind("RFUPDATE", "directory"), null);
+    assert.equal(await store.kind("fonts.txt"), "file");
+  });
+  assert.deepEqual({ ...counts }, { getDirectoryHandle: 0, getFileHandle: 0, values: 1, mismatch: 0 });
+});
+
+test("a folder the caller expects is opened as a folder first", async () => {
+  const { root, counts } = countingRoot(fieldCardFiles);
+  assert.equal(await new BrowserCardStore(root).kind("SCRIPTS/TOOLS", "directory"), "directory");
+  assert.equal(counts.mismatch, 0);
+  assert.equal(await new BrowserCardStore(root).kind("SCRIPTS/TOOLS"), "directory");
+  assert.equal(counts.mismatch, 1); // without the hint a name is tried as a file first, as before
+});
+
+test("our own removal of a folder drops its handles: writing there again creates it afresh", async () => {
+  const { root } = countingRoot(fieldCardFiles);
+  const store = new BrowserCardStore(root);
+  const bytes = new TextEncoder().encode("x");
+  await store.operation(async () => {
+    await store.write("RFUPDATE/staging/SCRIPTS/a.lua", bytes);
+    assert.equal(await store.kind("RFUPDATE/staging/SCRIPTS", "directory"), "directory");
+    let removed = 0;
+    await store.removeTree("RFUPDATE/staging", () => removed++);
+    assert.equal(removed, 1);
+    assert.equal(await store.kind("RFUPDATE/staging", "directory"), null);
+    assert.deepEqual(await store.list("RFUPDATE"), []);
+    await store.write("RFUPDATE/staging/SCRIPTS/a.lua", bytes);
+    assert.equal(await store.kind("RFUPDATE/staging/SCRIPTS/a.lua"), "file");
+    await store.remove("RFUPDATE/staging/SCRIPTS/a.lua");
+    assert.deepEqual(await store.list("RFUPDATE/staging/SCRIPTS"), []);
+  });
+});
+
+test("a kept folder handle the card no longer knows is walked again once from the card root", async () => {
+  const { root, removeBehind } = countingRoot(fieldCardFiles);
+  const store = new BrowserCardStore(root);
+  await store.operation(async () => {
+    assert.equal((await store.list("SOUNDS/rf")).length, 4);
+    removeBehind("SOUNDS/rf");
+    // Listing it again uses the kept listing; writing into it walks again and creates the folder.
+    await store.write("SOUNDS/rf/new.wav", new TextEncoder().encode("new"));
+    assert.equal(await store.kind("SOUNDS/rf/new.wav"), "file");
+    assert.deepEqual((await store.list("SOUNDS/rf")).map((entry) => entry.name), ["new.wav"]);
+  });
+});
+
+test("a retry after InvalidStateError walks from the card root again", async () => {
+  setRetryPauses([0]);
+  try {
+    const { root, counts } = countingRoot(fieldCardFiles);
+    // The first file lookup in SOUNDS/rf is refused once, as Chrome refuses a call on a FAT card.
+    let refused = false;
+    const refusing = (handle, path) => ({ ...handle,
+      async getDirectoryHandle(name, options) { return refusing(await handle.getDirectoryHandle(name, options), path ? path + "/" + name : name); },
+      async getFileHandle(name, options) {
+        if (path === "SOUNDS/rf" && !refused) { refused = true; throw new DOMException("changed", "InvalidStateError"); }
+        return handle.getFileHandle(name, options);
+      } });
+    const store = new BrowserCardStore(refusing(root, ""));
+    await store.operation(async () => {
+      assert.equal(new TextDecoder().decode(await store.read("SOUNDS/rf/warn.wav")), "warn");
+    });
+    assert(refused);
+    assert.equal(counts.getDirectoryHandle, 4, "SOUNDS and SOUNDS/rf opened by the first attempt and again by the retry");
+  } finally { setRetryPauses([100, 300, 1000]); }
+});

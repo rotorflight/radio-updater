@@ -1,6 +1,6 @@
-import type { CardInfo, CardStore, InstalledPackage } from "./model.js";
-import { key } from "./paths.js";
-import { readText } from "./store.js";
+import type { CardInfo, CardStore, Entry, InstalledPackage } from "./model.js";
+import { entryIn, key } from "./paths.js";
+import { Cancelled, inOperation, readText } from "./store.js";
 
 const edgetxFolders = ["IMAGES", "LOGS", "MODELS", "RADIO", "SCREENSHOTS", "SOUNDS", "TEMPLATES", "THEMES", "WIDGETS"];
 /** Where an EdgeTX suite keeps its core, newest layout first; each has lib/version.lua. */
@@ -26,63 +26,137 @@ export function ethosVersion(mainLua: string | null): { version: string | null; 
 }
 /** Rotorflight Lua Scripts: SCRIPTS/RF2/rf2.lua (luaVersion). */
 export const scriptsVersion = (rf2Lua: string | null) => pick(rf2Lua, /luaVersion\s*=\s*"([^"]+)"/);
-async function has(store: CardStore, path: string, kind: "file" | "directory"): Promise<boolean> {
-  return await store.kind(path) === kind;
-}
-export async function recognise(store: CardStore): Promise<CardInfo> {
-  const radioYml = await readText(store, "RADIO/radio.yml");
-  let hints = 0;
-  for (const folder of edgetxFolders) if (await has(store, folder, "directory")) hints++;
-  const scripts = await has(store, "SCRIPTS", "directory");
-  let marker = false;
-  for (const name of ["radio.bin", "radio.cpuid", "sdcard.cpuid", "flash.cpuid"]) {
-    if (await has(store, name, "file")) marker = true;
+/** What a recognition knows from the folders it listed: the card root always, then SCRIPTS and
+ * SCRIPTS/TOOLS (or scripts on Ethos), each a handful of entries. A name in a listed folder is
+ * answered from the listing; anything else is looked up on the card, as the kind expected, and
+ * only when the answer is not already known. Through Android's storage access a lookup of a folder
+ * as a file took up to 100 s, a listing of the card root 14 ms. */
+class CardView {
+  private readonly listed = new Map<string, Entry[]>();
+  constructor(private readonly store: CardStore, private readonly signal?: AbortSignal) {}
+  /** Stopped by the pilot: before the next card call, never during one. */
+  private go() { if (this.signal?.aborted) throw new Cancelled("Checking the card", false); }
+
+  /** What the listings say a path is; undefined when no listing covers it. */
+  known(path: string): Entry["kind"] | null | undefined {
+    const parts = path.split("/");
+    for (let i = 0; i < parts.length; i++) {
+      const listing = this.listed.get(key(parts.slice(0, i).join("/")));
+      if (!listing) return undefined;
+      const entry = entryIn(listing, parts[i]);
+      if (!entry) return null;
+      if (i === parts.length - 1) return entry.kind;
+      if (entry.kind !== "directory") return null;
+    }
+    return undefined;
   }
-  const ethos = marker && (scripts || (await has(store, "radio.bin", "file") &&
-    (await has(store, "models", "directory") || await has(store, "bitmaps", "directory"))));
+  /** Lists a folder once and keeps it; a folder that is not there lists nothing. */
+  async list(path: string): Promise<Entry[]> {
+    const kept = this.listed.get(key(path));
+    if (kept) return kept;
+    // A folder a listing says is not there lists nothing; one no listing covers is listed directly.
+    const known = path ? this.known(path) : "directory";
+    if (known === null || known === "file") return [];
+    this.go();
+    const entries = await this.store.list(path);
+    this.listed.set(key(path), entries);
+    return entries;
+  }
+  async kind(path: string, expected: Entry["kind"]): Promise<Entry["kind"] | null> {
+    const known = this.known(path);
+    if (known !== undefined) return known;
+    this.go();
+    return this.store.kind(path, expected);
+  }
+  async has(path: string, kind: Entry["kind"]): Promise<boolean> {
+    return await this.kind(path, kind) === kind;
+  }
+  /** A file's text; not read when a listing already says it is not there. */
+  async text(path: string): Promise<string | null> {
+    if (this.known(path) === null) return null;
+    this.go();
+    return readText(this.store, path);
+  }
+}
+
+export async function recognise(store: CardStore, signal?: AbortSignal): Promise<CardInfo> {
+  return inOperation(store, () => recogniseCard(new CardView(store, signal)));
+}
+
+/** Which radio's card this is, from the card root's listing and RADIO/radio.yml alone, without the
+ * packages: what an installation checks before it writes. */
+export async function identify(store: CardStore, signal?: AbortSignal): Promise<CardInfo> {
+  return inOperation(store, () => identifyCard(new CardView(store, signal)));
+}
+
+async function identifyCard(card: CardView): Promise<CardInfo> {
+  // Every question about the card root is answered from this one listing.
+  await card.list("");
+  const radioYml = await card.text("RADIO/radio.yml");
+  let hints = 0;
+  for (const folder of edgetxFolders) if (await card.has(folder, "directory")) hints++;
+  const scripts = await card.has("SCRIPTS", "directory");
+  const markers = new Map<string, boolean>();
+  for (const name of ["radio.bin", "radio.cpuid", "sdcard.cpuid", "flash.cpuid", "INFO_UF2.TXT"]) markers.set(name, await card.has(name, "file"));
+  const marker = ["radio.bin", "radio.cpuid", "sdcard.cpuid", "flash.cpuid"].some((name) => markers.get(name));
+  const ethos = marker && (scripts || (markers.get("radio.bin")! &&
+    (await card.has("models", "directory") || await card.has("bitmaps", "directory"))));
   const result: CardInfo = {
     system: radioYml !== null ? "EdgeTX" : ethos ? "Ethos" : scripts && hints >= 3 ? "EdgeTX" : "unknown",
     board: pick(radioYml, /^board:\s*["']?([\w-]+)/m),
     firmware: pick(radioYml, /^semver:[ \t]*["']?([0-9A-Za-z_.+-]+)/m),
     packages: [], leftovers: [],
-    storage: await has(store, "sdcard.cpuid", "file") ? "sdcard" : await has(store, "radio.cpuid", "file") ? "radio" :
-      await has(store, "flash.cpuid", "file") ? "flash" : null,
-    firmwareDrive: radioYml === null && await has(store, "INFO_UF2.TXT", "file"),
+    storage: markers.get("sdcard.cpuid") ? "sdcard" : markers.get("radio.cpuid") ? "radio" : markers.get("flash.cpuid") ? "flash" : null,
+    firmwareDrive: radioYml === null && markers.get("INFO_UF2.TXT")!,
     scripts
   };
+  return result;
+}
 
+async function recogniseCard(card: CardView): Promise<CardInfo> {
+  const result = await identifyCard(card);
   if (result.system === "EdgeTX") {
-    const entry = await readText(store, "SCRIPTS/TOOLS/rfsuite.lua");
+    // SCRIPTS and SCRIPTS/TOOLS are listed once: they say which of the layouts, the entry and the
+    // Lua Scripts are there at all, so none of them is looked up as a file and as a folder.
+    await card.list("SCRIPTS");
+    await card.list("SCRIPTS/TOOLS");
+    const entry = await card.text("SCRIPTS/TOOLS/rfsuite.lua");
     const layouts: InstalledPackage[] = [];
     for (const layout of coreLayouts) {
-      const info = await readText(store, layout + "/lib/version.lua");
+      // Older layouts are still read where they are there: the entry may start one of them, and
+      // the others are named as previous code. SCRIPTS/RFSUITE/core is not covered by a listing:
+      // its version file is read directly, and the folder looked up only when that is missing.
+      const here = card.known(layout);
+      if (here === null || here === "file") continue;
+      const info = await card.text(layout + "/lib/version.lua");
       if (info === null) {
-        if (await has(store, layout, "directory")) result.leftovers.push(layout);
+        if (here === "directory" || await card.has(layout, "directory")) result.leftovers.push(layout);
         continue;
       }
       layouts.push({ id: "edgetx-suite", layout,
         version: suiteVersion(info),
-        language: pick(await readText(store, layout + "/lib/system_locale.lua"), /local BAKED\s*=\s*"([\w-]+)"/),
-        build: (await readText(store, layout + "/build.txt"))?.trim() || null });
+        language: pick(await card.text(layout + "/lib/system_locale.lua"), /local BAKED\s*=\s*"([\w-]+)"/),
+        build: (await card.text(layout + "/build.txt"))?.trim() || null });
     }
     const active = layouts.find((installed) => entry?.toLowerCase().includes(key(installed.layout!))) ?? layouts[0];
     if (active) {
       result.packages.push(active);
       for (const inactive of layouts) if (inactive !== active) result.leftovers.push(inactive.layout!);
     }
-    const rf2 = await readText(store, "SCRIPTS/RF2/rf2.lua");
+    const rf2 = await card.has("SCRIPTS/RF2", "directory") ? await card.text("SCRIPTS/RF2/rf2.lua") : null;
     if (rf2 !== null) result.packages.push({ id: "lua-scripts", version: scriptsVersion(rf2), language: "all", build: null });
-    else if (await has(store, "SCRIPTS/RF2", "directory")) result.leftovers.push("SCRIPTS/RF2");
+    else if (await card.has("SCRIPTS/RF2", "directory")) result.leftovers.push("SCRIPTS/RF2");
   } else if (result.system === "Ethos") {
     const layout = "scripts/rfsuite";
-    const main = await readText(store, layout + "/main.lua");
+    await card.list("scripts");
+    const main = await card.text(layout + "/main.lua");
     if (main !== null) {
       const { version: installedVersion, suffix } = ethosVersion(main);
-      const locales = (await store.list(layout + "/audio")).filter((entry) => entry.kind === "directory" &&
+      const locales = (await card.list(layout + "/audio")).filter((entry) => entry.kind === "directory" &&
         /^[a-z]{2}(?:-[a-z]{2})?$/.test(entry.name));
       result.packages.push({ id: "ethos-suite", layout, version: installedVersion,
         language: locales.length === 1 ? locales[0].name : null, build: suffix || null });
-    } else if (await has(store, layout, "directory")) result.leftovers.push(layout);
+    } else if (await card.has(layout, "directory")) result.leftovers.push(layout);
   }
   return result;
 }

@@ -1,6 +1,6 @@
 import type { CardStore, Entry } from "./model.js";
 import { arrayBuffer } from "./hash.js";
-import { basename, key, parent, validPath } from "./paths.js";
+import { basename, entryIn, key, parent, validPath, within } from "./paths.js";
 import { debug, note, traced } from "./trace.js";
 
 const isMissing = (error: unknown) => error instanceof DOMException && error.name === "NotFoundError";
@@ -22,7 +22,8 @@ export function setRetryPauses(pauses: readonly number[]) { retryPauses = pauses
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Runs one card operation, again after an InvalidStateError while `again()` (asked before each retry) allows it. */
-async function settle<T>(operation: string, path: string, work: () => Promise<T>, again: () => Promise<boolean> = async () => true): Promise<T> {
+async function settle<T>(operation: string, path: string, work: () => Promise<T>, again: () => Promise<boolean> = async () => true,
+    fresh: () => void = () => {}): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     const start = performance.now();
     try { return await work(); }
@@ -32,12 +33,19 @@ async function settle<T>(operation: string, path: string, work: () => Promise<T>
       note("Retrying " + operation + " " + path + ": Chrome refused it with InvalidStateError (attempt " + attempt + " of " + retryPauses.length + ")");
       debug("retry " + operation + " " + path + ": InvalidStateError after " + Math.round(performance.now() - start) + " ms, next attempt in " + wait + " ms");
       await pause(wait);
+      fresh();
     }
   }
 }
 
-async function lookup(dir: FileSystemDirectoryHandle, name: string, where: string, preferred: "file" | "directory" = "file"): Promise<FileSystemHandle | null> {
-  const direct = (kind: "file" | "directory") => traced<FileSystemHandle>("open " + kind + " " + where,
+type Kind = Entry["kind"];
+
+/** Opens `name` as the kind the caller expects first. Asking a folder for a file handle when the
+ * name is a folder (or the reverse) is answered with TypeMismatchError; through Android's storage
+ * access that answer took up to 100 s for a folder with many entries, where opening it as a folder
+ * took a fraction of that. */
+async function lookup(dir: FileSystemDirectoryHandle, name: string, where: string, preferred: Kind = "file", casing = true): Promise<FileSystemHandle | null> {
+  const direct = (kind: Kind) => traced<FileSystemHandle>("open " + kind + " " + where,
     () => kind === "file" ? dir.getFileHandle(name) : dir.getDirectoryHandle(name));
   let exact: FileSystemHandle | null = null;
   try { exact = await direct(preferred); }
@@ -49,7 +57,7 @@ async function lookup(dir: FileSystemDirectoryHandle, name: string, where: strin
   // entry in other casing made each file a folder scan, which on Android's storage access
   // costs seconds per file, and on a case-insensitive card the hit carries the asked-for name
   // anyway. Two case-equivalent names are still refused when there is no exact hit.
-  if (exact) return exact;
+  if (exact || !casing) return exact;
   return traced("casing check for " + where, async () => {
     let match: FileSystemHandle | null = null;
     let count = 0;
@@ -65,49 +73,175 @@ async function lookup(dir: FileSystemDirectoryHandle, name: string, where: strin
   });
 }
 
+
+/** What one operation (a recognition, an installation, a resume, a cancel) has learned about the
+ * card: the folder handles it opened and the folders it listed, by path in lower case. Promises are
+ * kept, so parallel workers that need the same folder wait for one walk. Cleared at the start and
+ * the end of each operation; our own changes drop what they make stale (see forget()). */
+interface Known {
+  depth: number;
+  folders: Map<string, Promise<FileSystemDirectoryHandle | null>>;
+  listings: Map<string, Promise<Entry[]>>;
+}
+
 export class BrowserCardStore implements CardStore {
   readonly label: string;
   constructor(private readonly root: FileSystemDirectoryHandle) { this.label = root.name; }
 
+  private known: Known | null = null;
+  /** For tests: the folder handles opened from the card (getDirectoryHandle), walks and listings. */
+  readonly counts = { walks: 0, listings: 0 };
+
+  /** Runs one operation with its own cache of folder handles and listings; nested calls share it. */
+  async operation<T>(work: () => Promise<T>): Promise<T> {
+    if (this.known) {
+      this.known.depth++;
+      try { return await work(); } finally { this.known.depth--; }
+    }
+    this.known = { depth: 1, folders: new Map(), listings: new Map() };
+    try { return await work(); } finally { this.known = null; }
+  }
+
+  /** Drops what is known about a path and everything below it, and the listing of the folder that
+   * holds it: after our own removal of a folder, or when its handle turned out to be out of date. */
+  private forget(path: string) {
+    if (!this.known) return;
+    if (!path) { this.known.folders.clear(); this.known.listings.clear(); return; }
+    for (const map of [this.known.folders, this.known.listings]) {
+      for (const cached of [...map.keys()]) if (within(cached, path)) map.delete(cached);
+    }
+    this.known.listings.delete(key(parent(path)));
+  }
+  /** An entry was added at `path` or removed from it: the listing of the folder that holds it changed. */
+  private changed(path: string) {
+    this.known?.listings.delete(key(parent(path)));
+  }
+  /** A retry after InvalidStateError walks from the card root again, as before the cache. */
+  private readonly fresh = () => this.forget("");
+  /** Runs `work` once more after a NotFoundError that a folder handle kept by this operation may
+   * have caused (listing it, or creating in it): the folder is walked again from the card root. */
+  private async again<T>(path: string, work: () => Promise<T>): Promise<T> {
+    try { return await work(); }
+    catch (error) {
+      if (!this.known || !isMissing(error) || !this.known.folders.has(key(path))) throw error;
+      debug("folder handle for " + path + " is out of date; walking it again from the card root");
+      this.forget(path);
+      return work();
+    }
+  }
+
   private async directory(path: string, create = false): Promise<FileSystemDirectoryHandle | null> {
     validPath(path, true);
+    if (!path) return this.root;
+    // Only creating answers NotFoundError here (a lookup answers "not there"): a folder on the way,
+    // kept from earlier in this operation, that the card no longer knows. Our own removals drop
+    // what they remove, so this is a card that changed under us; it is walked once more.
+    if (!create || !this.known) return this.walk(path, create);
+    try { return await this.walk(path, create); }
+    catch (error) {
+      if (!isMissing(error)) throw error;
+      debug("folder handle for " + path + " is out of date; walking it again from the card root");
+      this.forget("");
+      return this.walk(path, create);
+    }
+  }
+
+  private async walk(path: string, create: boolean): Promise<FileSystemDirectoryHandle | null> {
+    this.counts.walks++;
     let current = this.root;
-    if (!path) return current;
     let walked = "";
     for (const part of path.split("/")) {
       walked = walked ? walked + "/" + part : part;
-      const found = await lookup(current, part, walked, "directory");
-      if (!found && !create) return null;
-      if (found && found.kind !== "directory") throw new Error("A file blocks a directory: " + path);
-      current = found as FileSystemDirectoryHandle ??
-        await traced("create folder " + walked, () => current.getDirectoryHandle(part, { create: true }));
+      const cached = this.known?.folders.get(key(walked));
+      if (cached) {
+        const handle = await cached;
+        if (handle) { current = handle; continue; }
+      }
+      const outer: FileSystemDirectoryHandle = current, here = walked;
+      const next = (async () => {
+        const found = await this.lookupIn(outer, parent(here), part, here, "directory");
+        if (found && found.kind !== "directory") throw new Error("A file blocks a directory: " + path);
+        if (found) return found as FileSystemDirectoryHandle;
+        if (!create) return null;
+        // getDirectoryHandle({ create }) on a folder that is gone answers NotFoundError: the
+        // caller walks again from the card root.
+        const made = await traced("create folder " + here, () => outer.getDirectoryHandle(part, { create: true }));
+        this.changed(here);
+        return made;
+      })();
+      if (this.known) {
+        this.known.folders.set(key(walked), next);
+        // A folder that is not there, or a failed walk, is not kept: it is looked up again.
+        next.then((handle) => { if (!handle) this.known?.folders.delete(key(here)); },
+          () => { this.known?.folders.delete(key(here)); });
+      }
+      const handle = await next;
+      if (!handle) return null;
+      current = handle;
     }
     return current;
   }
 
-  private async handle(path: string): Promise<FileSystemHandle | null> {
-    validPath(path);
-    const dir = await this.directory(parent(path));
-    return dir ? lookup(dir, basename(path), path) : null;
+  /** A name in a folder: from the folder's listing when this operation has one, else opened as the
+   * kind the caller expects first. */
+  private async lookupIn(dir: FileSystemDirectoryHandle, folder: string, name: string, where: string, preferred: Kind): Promise<FileSystemHandle | null> {
+    const listing = this.known?.listings.get(key(folder));
+    if (listing) {
+      const entry = entryIn(await listing, name);
+      if (!entry) return null;
+      return lookup(dir, entry.name, where, entry.kind);
+    }
+    if (!this.known) return lookup(dir, name, where, preferred);
+    // Within an operation the casing check uses the folder's listing and keeps it, so the next
+    // name that is not there in this folder is answered without opening anything.
+    const exact = await lookup(dir, name, where, preferred, false);
+    if (exact) return exact;
+    const entry = entryIn(await this.listOnce(folder), name);
+    debug("casing check for " + where + ": " + (entry ? "found as " + entry.name : "not there"));
+    return entry ? lookup(dir, entry.name, where, entry.kind, false) : null;
   }
 
-  async kind(path: string): Promise<Entry["kind"] | null> {
+  private async handle(path: string, preferred: Kind = "file"): Promise<FileSystemHandle | null> {
+    validPath(path);
+    const dir = await this.directory(parent(path));
+    return dir ? this.lookupIn(dir, parent(path), basename(path), path, preferred) : null;
+  }
+
+  /** `expected`: the kind the caller looks for, opened first. Within an operation a name at the card
+   * root, or in a folder this operation listed, is answered from the listing without opening it. */
+  async kind(path: string, expected: Kind = "file"): Promise<Kind | null> {
     if (path === "") return "directory";
-    return settle("lookup", path, async () => (await this.handle(path))?.kind ?? null);
+    validPath(path);
+    return settle("lookup", path, async () => {
+      if (this.known && (!parent(path) || this.known.listings.has(key(parent(path))))) {
+        return entryIn(await this.listOnce(parent(path)), basename(path))?.kind ?? null;
+      }
+      return (await this.handle(path, expected))?.kind ?? null;
+    }, undefined, this.fresh);
   }
 
   async list(path: string): Promise<Entry[]> {
-    return settle("list", path || "card root", () => this.listOnce(path));
+    return settle("list", path || "card root", () => this.listOnce(path), undefined, this.fresh);
   }
 
   private async listOnce(path: string): Promise<Entry[]> {
-    const dir = await this.directory(path);
-    if (!dir) return [];
-    return traced("list " + (path || "card root"), async () => {
-      const result: Entry[] = [];
-      for await (const entry of dir.values()) result.push({ name: entry.name, kind: entry.kind });
-      return result;
+    const cached = this.known?.listings.get(key(path));
+    if (cached) return [...await cached];
+    const listing = this.again(path, async () => {
+      const dir = await this.directory(path);
+      if (!dir) return [];
+      return traced("list " + (path || "card root"), async () => {
+        this.counts.listings++;
+        const result: Entry[] = [];
+        for await (const entry of dir.values()) result.push({ name: entry.name, kind: entry.kind });
+        return result;
+      });
     });
+    if (this.known) {
+      this.known.listings.set(key(path), listing);
+      listing.catch(() => { this.known?.listings.delete(key(path)); });
+    }
+    return [...await listing];
   }
 
   /** The handle, the File and its bytes all come from the one attempt: a File is never read twice. */
@@ -121,7 +255,7 @@ export class BrowserCardStore implements CardStore {
         if (file.size > 256 * 1024 * 1024) throw new Error("Unsupported file read: " + path);
         return new Uint8Array(await file.arrayBuffer());
       });
-    });
+    }, undefined, this.fresh);
   }
 
   async size(path: string): Promise<number | null> {
@@ -129,21 +263,22 @@ export class BrowserCardStore implements CardStore {
       const handle = await this.handle(path);
       if (!handle || handle.kind !== "file") return null;
       return traced("size of " + path, async () => (await (handle as FileSystemFileHandle).getFile()).size);
-    });
+    }, undefined, this.fresh);
   }
 
   /** Each attempt writes the whole file from a fresh lookup and removes a file it created itself when it fails. */
   async write(path: string, bytes: Uint8Array): Promise<void> {
     validPath(path);
-    return settle("write", path, () => this.writeOnce(path, bytes));
+    return settle("write", path, () => this.again(parent(path), () => this.writeOnce(path, bytes)), undefined, this.fresh);
   }
 
   private async writeOnce(path: string, bytes: Uint8Array): Promise<void> {
     const dir = (await this.directory(parent(path), true))!;
-    const existing = await lookup(dir, basename(path), path);
+    const existing = await this.lookupIn(dir, parent(path), basename(path), path, "file");
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + path);
     const handle = (existing as FileSystemFileHandle | null) ??
       await traced("create file " + path, () => dir.getFileHandle(basename(path), { create: true }));
+    if (!existing) this.changed(path);
     try {
       await traced("write " + path + " (" + bytes.length + " bytes)", async () => {
         const output = await handle.createWritable();
@@ -170,14 +305,16 @@ export class BrowserCardStore implements CardStore {
       try { return (await this.handle(from))?.kind === "file"; }
       catch (error) { return isInvalidState(error); }
     };
-    return settle("move", from + " to " + to, () => this.moveOnce(from, to), staged);
+    return settle("move", from + " to " + to, () => this.moveOnce(from, to), staged, this.fresh);
   }
 
   private async moveOnce(from: string, to: string): Promise<void> {
     const source = await this.handle(from);
     if (!source || source.kind !== "file") throw new Error("Missing file to move: " + from);
     const dir = (await this.directory(parent(to), true))!;
-    const existing = await lookup(dir, basename(to), to);
+    const existing = await this.lookupIn(dir, parent(to), basename(to), to, "file");
+    // Both folders list something else from here on, whichever way the move ends.
+    this.changed(from); this.changed(to);
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + to);
     // The name already on the card keeps its casing, as write() keeps it.
     const name = existing?.name ?? basename(to);
@@ -197,7 +334,8 @@ export class BrowserCardStore implements CardStore {
   /** A retry walks the folder again from the card root: what an earlier attempt removed is not listed again. */
   async removeTree(path: string, removed: () => void): Promise<void> {
     if (key(path) !== "rfupdate/staging" && key(path) !== "rfupdate/native-writes") throw new Error("Refusing recursive removal outside updater staging.");
-    return settle("remove", path, () => this.removeTreeOnce(path, removed));
+    try { return await settle("remove", path, () => this.removeTreeOnce(path, removed), undefined, this.fresh); }
+    finally { this.forget(path); }
   }
 
   private async removeTreeOnce(path: string, removed: () => void): Promise<void> {
@@ -222,20 +360,23 @@ export class BrowserCardStore implements CardStore {
   }
 
   /** A retry looks the entry up again: one an earlier attempt removed is simply not there. */
-  async remove(path: string, recursive = false): Promise<void> {
+  /** `expected`: what the caller removes, a file (the default) or a folder; it is opened as that first. */
+  async remove(path: string, recursive = false, expected: Kind = recursive ? "directory" : "file"): Promise<void> {
     validPath(path);
-    return settle("remove", path, () => this.removeOnce(path, recursive));
+    try { return await settle("remove", path, () => this.removeOnce(path, recursive, expected), undefined, this.fresh); }
+    finally { this.forget(path); }
   }
 
-  private async removeOnce(path: string, recursive: boolean): Promise<void> {
+  private async removeOnce(path: string, recursive: boolean, expected: Kind): Promise<void> {
     const dir = await this.directory(parent(path));
-    const handle = dir && await lookup(dir, basename(path), path);
+    const handle = dir && await this.lookupIn(dir, parent(path), basename(path), path, expected);
     if (!dir || !handle) return;
     // A folder is emptied entry by entry and then removed on its own: on Android, Chrome's
     // removeEntry with { recursive: true } through the system's storage access was seen not to
     // return for a folder whose files were already gone.
     if (recursive && handle.kind === "directory") {
-      for (const entry of await this.listOnce(path)) await this.removeOnce(path + "/" + entry.name, true);
+      for (const entry of await this.listOnce(path)) await this.removeOnce(path + "/" + entry.name, true, entry.kind);
+      this.forget(path);
     }
     await traced("remove " + path, () => dir.removeEntry(handle.name));
   }

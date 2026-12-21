@@ -4,7 +4,7 @@ import { join, validPath } from "./paths.js";
 
 export async function listFiles(store: CardStore, tree: string): Promise<string[]> {
   validPath(tree, true);
-  const kind = await store.kind(tree);
+  const kind = await store.kind(tree, "directory");
   if (!kind) return [];
   if (kind !== "directory") throw new Error("Expected a directory: " + tree);
   const result: string[] = [];
@@ -35,4 +35,15 @@ export async function writeVerified(store: CardStore, path: string, bytes: Uint8
 export async function readText(store: CardStore, path: string): Promise<string | null> {
   const value = await store.read(path);
   return value === null ? null : new TextDecoder().decode(value);
+}
+/** Runs one card operation with the store's per-operation knowledge where it keeps any. */
+export function inOperation<T>(store: CardStore, work: () => Promise<T>): Promise<T> {
+  return store.operation ? store.operation(work) : work();
+}
+
+/** An action stopped by the pilot (the Cancel button), after the current file or step. `phase`: the
+ * step it stopped in; `written`: whether the installation had begun to write to the card (then its
+ * journal stays, and Resume finishes it). */
+export class Cancelled extends Error {
+  constructor(readonly phase: string, readonly written: boolean) { super("Cancelled by the user: " + phase); this.name = "Cancelled"; }
 }
