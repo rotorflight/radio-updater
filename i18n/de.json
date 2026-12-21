@@ -112,7 +112,7 @@
  "error.zipSize": "Das ZIP ist größer als erlaubt.",
  "error.hashMismatch": "Das lokale ZIP passt nicht zur erwarteten SHA-256.",
  "error.localUnreadable": "Diese Datei lässt sich nicht als Paket-ZIP lesen. Auf die Karte wurde nichts geschrieben.",
- "error.localUnknown": "Dieses ZIP ist kein Paket, das der Updater kennt: Es enthält keine der Dateien, an denen {packages} erkannt werden. Oberste Ebene: {found}. Auf die Karte wurde nichts geschrieben.",
+ "error.localUnknown": "Dieses ZIP ist kein Paket, das der Updater kennt: Es enthält nicht alle Dateien, an denen {packages} erkannt werden. Oberste Ebene: {found}. Auf die Karte wurde nichts geschrieben.",
  "error.localAmbiguous": "Dieses ZIP passt zu mehr als einem Paket ({packages}). Wähle das ZIP eines einzelnen Pakets. Auf die Karte wurde nichts geschrieben.",
  "error.localOtherTab": "Dieses ZIP ist {name}; wechsle zum Tab {system}. Auf die Karte wurde nichts geschrieben.",
  "error.wrongCard": "Wähle vor der Installation die richtige Senderkarte.",

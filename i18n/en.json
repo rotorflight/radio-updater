@@ -112,7 +112,7 @@
  "error.zipSize": "ZIP exceeds the supported archive size.",
  "error.hashMismatch": "The local ZIP does not match the expected SHA-256.",
  "error.localUnreadable": "This file cannot be read as a package ZIP. Nothing was written to the card.",
- "error.localUnknown": "This ZIP is not a package the updater knows: it has none of the files that identify {packages}. Its top level holds: {found}. Nothing was written to the card.",
+ "error.localUnknown": "This ZIP is not a package the updater knows: it does not hold the complete set of files that identifies {packages}. Its top level holds: {found}. Nothing was written to the card.",
  "error.localAmbiguous": "This ZIP matches more than one package ({packages}). Choose the ZIP of one package. Nothing was written to the card.",
  "error.localOtherTab": "This ZIP is {name}; switch to the {system} tab. Nothing was written to the card.",
  "error.wrongCard": "Select the correct radio card before installing.",
