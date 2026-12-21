@@ -12,6 +12,7 @@ import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branc
 import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
 import { UNKNOWN_VERSION } from "./catalog.js";
+import { changelogPage, notesFor, releasePage } from "./release-notes.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -281,8 +282,10 @@ function renderPackages() {
     }
     const metadata = document.createElement("span"), download = document.createElement("button");
     download.type = "button"; download.textContent = t("packages.download"); download.className = "secondary";
+    const notes = notesView(id);
     const changeLanguage = () => {
       choice.release = groups.get(versions.value)!.find((release) => release.language === languages.value)!;
+      notes.show(choice.release.tag);
       metadata.textContent = fileSize(choice.release.size) + (choice.release.channel === "release" ? "" : " | " + t("packages.testVersion"));
     };
     const changeVersion = () => {
@@ -311,11 +314,35 @@ function renderPackages() {
     const fields = document.createElement("div"); fields.className = "fields";
     fields.append(field(t("packages.version"), versions), field(t("packages.language"), languages));
     const footer = document.createElement("div"); footer.className = "package-footer"; footer.append(metadata, download);
-    row.append(fields, footer);
+    row.append(fields, footer, notes.box);
     if (includeTest) row.append(developmentNote());
     list.append(row);
   }
   updateAvailability();
+}
+
+/** A link to a GitHub page; only the pages the updater derives itself, never a link from a body. */
+function githubLink(text: string, href: string) {
+  const link = document.createElement("a");
+  link.textContent = text; link.href = href; link.target = "_blank"; link.rel = "noopener noreferrer";
+  return link;
+}
+/** The release notes of one release, collapsed. The body is set as text only: markup in it is
+ * shown as it is written, never parsed as HTML. */
+function notesView(id: PackageId) {
+  const box = document.createElement("details"); box.className = "release-notes";
+  const summary = document.createElement("summary"); summary.textContent = t("notes.title");
+  const text = document.createElement("pre"); text.className = "notes-text";
+  const links = document.createElement("p"); links.className = "notes-links";
+  box.append(summary, text, links);
+  const show = (tag: string | null) => {
+    const found = tag ? notesFor(catalogue, id, tag) : { state: "missing" as const };
+    text.textContent = found.state === "notes" ? found.body : t(found.state === "empty" ? "notes.empty" : "notes.unavailable");
+    links.replaceChildren();
+    if (tag) links.append(githubLink(t("notes.releasePage"), releasePage(id, tag)), " | ");
+    links.append(githubLink(t("notes.changelog"), changelogPage(id)));
+  };
+  return { box, show };
 }
 
 /** Master and the branches, built from source by the desktop app only; listed disabled so the page
@@ -414,6 +441,12 @@ function showLocalFound(found: LocalZip | null) {
   box.classList.toggle("warning", found?.check === "unverified");
   box.textContent = !found ? "" : t("local.version") + ": " + localVersion(found.release) + "\n" +
     t(found.check === "official" ? "local.checkOfficial" : found.check === "checksum" ? "local.checkChecksum" : "local.unverified");
+  // A published release shows its notes; any other ZIP has none.
+  if (found?.check === "official") {
+    const notes = notesView(found.release.packageId);
+    notes.show(found.release.tag);
+    box.append(notes.box);
+  }
 }
 
 async function installLocal() {

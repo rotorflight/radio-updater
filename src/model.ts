@@ -35,6 +35,14 @@ export interface Catalog {
   generatedAt: string;
   packages: PackagePolicy[];
   releases: Release[];
+  /** The release notes (GitHub release body) per package and tag, as plain text. */
+  notes?: ReleaseNote[];
+}
+
+export interface ReleaseNote {
+  packageId: PackageId;
+  tag: string;
+  body: string;
 }
 
 export interface InstalledPackage {

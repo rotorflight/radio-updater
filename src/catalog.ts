@@ -3,6 +3,7 @@ import { isHash, sha256 } from "./hash.js";
 import { policies, policyFor } from "./policies.js";
 import { validPath } from "./paths.js";
 import { MAX_ARCHIVE_BYTES } from "./zip.js";
+import { validateNotes } from "./release-notes.js";
 
 const channels: readonly Channel[] = ["release", "candidate", "snapshot", "local"];
 /** The version recorded for a local ZIP whose own files name none. */
@@ -88,7 +89,7 @@ export function validateCatalog(value: unknown): Catalog {
     if (release.channel === "local" || unique.has(release.file)) throw new Error("Duplicate or local release in catalogue.");
     unique.add(release.file);
   }
-  return { format: 1, generatedAt: source.generatedAt, packages: Object.values(policies), releases };
+  return { format: 1, generatedAt: source.generatedAt, packages: Object.values(policies), releases, notes: validateNotes(source.notes) };
 }
 
 export async function assertArchive(release: Release, bytes: Uint8Array): Promise<void> {

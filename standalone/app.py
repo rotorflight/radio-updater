@@ -13,7 +13,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, UNKNOWN_VERSION, LocalZipError, empty_hint, fetch, preferred_release,
-                  preselected, recognise, visible_releases, version_label as release_label)
+                  preselected, recognise, visible_releases, version_label as release_label,
+                  changelog_page, notes_for, release_page)
 import theme
 import detect
 import ethos_usb
@@ -52,6 +53,70 @@ def read_zip(path):
     if len(data) > MAX_ARCHIVE:
         raise ValueError("ZIP exceeds its allowed size.")
     return data
+
+
+def open_github(url):
+    """Open one of the pages the updater derives itself (release page, changelog); nothing else."""
+    if isinstance(url, str) and url.startswith("https://github.com/rotorflight/"):
+        webbrowser.open(url)
+        return True
+    return False
+
+
+class NotesView:
+    """The release notes of one release, collapsed, as read-only plain text (the web page's
+    details.release-notes). The body is inserted as text: markup in it is shown as written."""
+    def __init__(self, app, parent, style="Row.TFrame"):
+        self.app = app
+        self.open = False
+        self.links = {}
+        self.outer = ttk.Frame(parent, style=style)
+        self.toggle = ttk.Button(self.outer, text="▸ " + t("notes.title"), style="Link.TButton", command=self.flip)
+        self.toggle.pack(anchor="w")
+        self.body = ttk.Frame(self.outer, style=style)
+        self.text = tk.Text(self.body, height=9, wrap="word", relief="solid", borderwidth=1, font="TkFixedFont",
+                            background=theme.SUNKEN, foreground=theme.TEXT, highlightthickness=0)
+        scroll = ttk.Scrollbar(self.body, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=scroll.set, state="disabled")
+        self.text.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.body.columnconfigure(0, weight=1)
+        self.link_row = ttk.Frame(self.body, style=style)
+        self.link_row.grid(row=1, column=0, columnspan=2, sticky="w", pady=(3, 0))
+        self.release_link = ttk.Button(self.link_row, text=t("notes.releasePage"), style="Link.TButton",
+                                       command=lambda: open_github(self.links.get("release")))
+        self.changelog_link = ttk.Button(self.link_row, text=t("notes.changelog"), style="Link.TButton",
+                                         command=lambda: open_github(self.links.get("changelog")))
+
+    def flip(self):
+        self.open = not self.open
+        self.toggle.configure(text=("▾ " if self.open else "▸ ") + t("notes.title"))
+        if self.open:
+            self.body.pack(fill="x", pady=(3, 0))
+        else:
+            self.body.pack_forget()
+
+    def content(self):
+        return self.text.get("1.0", "end-1c")
+
+    def show(self, policy, tag=None, development=None):
+        """The notes of `policy`'s release `tag`; a development build names what it is built from."""
+        if development is not None:
+            text = t("notes.development", entry=development)
+        else:
+            state, body = notes_for(self.app.catalog.notes, policy["id"], tag) if tag else ("missing", "")
+            text = body if state == "notes" else t("notes.empty" if state == "empty" else "notes.unavailable")
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", text)
+        self.text.configure(state="disabled")
+        self.links = {"release": release_page(policy, tag) if tag and development is None else None,
+                      "changelog": changelog_page(policy)}
+        self.release_link.pack_forget()
+        self.changelog_link.pack_forget()
+        if self.links["release"]:
+            self.release_link.pack(side="left", padx=(0, 10))
+        self.changelog_link.pack(side="left")
 
 
 class PackageRow:
@@ -94,6 +159,7 @@ class PackageRow:
         ttk.Label(self.footer, textvariable=self.metadata, style="Muted.TLabel").pack(side="left")
         self.download = ttk.Button(self.footer, text=t("packages.download"), command=lambda: app.save_zip(self))
         self.download.pack(side="right")
+        self.notes = NotesView(app, self.frame)
         self.changed = changed
 
     def ticked(self):
@@ -125,7 +191,8 @@ class PackageRow:
             return
         self.border.grid()
         self.status.set(t("packages.installed", version=installed[0] or t("packages.unknown")) if installed else t("packages.notInstalled") if compatible else self.policy["system"])
-        for widget in (self.hint_label, self.version_label, self.language_label, self.versions, self.languages, self.footer):
+        for widget in (self.hint_label, self.version_label, self.language_label, self.versions, self.languages, self.footer,
+                       self.notes.outer):
             widget.grid_remove()
         # While test versions are shown: master and the official branches, after the releases.
         # They are built from source on this computer when installed.
@@ -142,6 +209,7 @@ class PackageRow:
         self.versions.grid(row=2, column=0, sticky="ew")
         self.languages.grid(row=2, column=1, sticky="ew", padx=(8, 0))
         self.footer.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        self.notes.outer.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         self.groups = {}
         for release in self.visible:
             self.groups.setdefault(release["tag"], []).append(release)
@@ -188,7 +256,9 @@ class PackageRow:
                 self.development_language = self.language_codes.get(self.languages.get(), self.languages.get())
             self.metadata.set(t("packages.developmentBuild") if languages is not None else
                               t("development.languagesUnavailable") if failed else t("development.loadingLanguages"))
+            self.notes.show(self.policy, development=self.versions.get())
         elif release:
+            self.notes.show(self.policy, release["tag"])
             self.previous_file = release["file"]
             size = f"{release['size'] / (1024 * 1024):.1f} MiB"
             self.metadata.set(size + ("" if release["channel"] == "release" else " | " + t("packages.testVersion")))
@@ -407,6 +477,7 @@ class App:
         self.local_found = tk.StringVar(value="")
         self.local_found_label = ttk.Label(self.local, textvariable=self.local_found, style="Muted.TLabel", wraplength=560, justify="left")
         self.local_found_label.pack(anchor="w", pady=(6, 0))
+        self.local_notes = NotesView(self, self.local, style="Panel.TFrame")  # a published release's notes
         # Installation status panel.
         status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
         ttk.Label(status, text=t("status.title"), style="Title.TLabel").pack(anchor="w")
@@ -949,9 +1020,13 @@ class App:
 
     def show_local_found(self, release=None, check=None):
         """What was found in a local ZIP, read-only (the web page's #local-found)."""
+        self.local_notes.outer.pack_forget()
         if release is None:
             self.local_found.set("")
             return
+        if check == "official":
+            self.local_notes.show(self.catalog.policies[release["packageId"]], release["tag"])
+            self.local_notes.outer.pack(anchor="w", fill="x", pady=(4, 0))
         line = {"official": "local.checkOfficial", "checksum": "local.checkChecksum"}.get(check, "local.unverified")
         self.local_found.set(t("local.version") + ": " + self.local_version(release) + "\n" + t(line))
         self.local_found_label.configure(style="Warning.TLabel" if check == "unverified" else "Muted.TLabel")

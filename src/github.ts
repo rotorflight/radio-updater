@@ -3,10 +3,14 @@ import { channelForTag, matchAsset, readResponse, validateCatalog } from "./cata
 import { isHash, sha256 } from "./hash.js";
 import { policies, policyFor } from "./policies.js";
 import { MAX_ARCHIVE_BYTES } from "./zip.js";
+import { cleanNotes } from "./release-notes.js";
+import type { ReleaseNote } from "./model.js";
 
 export interface OfficialAsset extends Omit<Release, "sha256"> {
   digest: string | null;
   url: string;
+  /** The release's notes (its GitHub body) as plain text, from the same listing. */
+  notes: string;
 }
 
 interface DiscoveryOptions {
@@ -78,7 +82,8 @@ export async function discoverOfficialAssets(options: DiscoveryOptions = {}): Pr
         if (typeof published !== "string" || !Number.isFinite(Date.parse(published))) throw new Error("Invalid release publication date.");
         selected.push({ packageId: policy.id, tag, version: match.version, language: match.language, channel,
           asset: asset.name, file: "packages/" + policy.id + "/" + asset.name, size: asset.size,
-          githubAssetId: asset.id, published, digest, url: officialAddress(policy.id, tag, asset.name, asset.browser_download_url) });
+          githubAssetId: asset.id, published, digest, url: officialAddress(policy.id, tag, asset.name, asset.browser_download_url),
+          notes: cleanNotes(entry.body) });
       }
       if (!selected.length) continue;
       seen.add(tag);
@@ -91,8 +96,19 @@ export async function discoverOfficialAssets(options: DiscoveryOptions = {}): Pr
 }
 
 export function asRelease(asset: OfficialAsset, digest: string): Release {
-  const { url: _url, digest: _digest, ...metadata } = asset;
+  const { url: _url, digest: _digest, notes: _notes, ...metadata } = asset;
   return { ...metadata, sha256: digest };
+}
+
+/** One notes entry per package and tag of the given assets (only those `releases` keeps, if given). */
+export function catalogueNotes(assets: readonly OfficialAsset[], releases?: readonly Release[]): ReleaseNote[] {
+  const kept = releases && new Set(releases.map((release) => release.packageId + " " + release.tag));
+  const notes = new Map<string, ReleaseNote>();
+  for (const asset of assets) {
+    const key = asset.packageId + " " + asset.tag;
+    if ((!kept || kept.has(key)) && !notes.has(key)) notes.set(key, { packageId: asset.packageId, tag: asset.tag, body: asset.notes });
+  }
+  return [...notes.values()];
 }
 
 export function remoteCatalogue(assets: readonly OfficialAsset[]): Catalog {
@@ -100,7 +116,7 @@ export function remoteCatalogue(assets: readonly OfficialAsset[]): Catalog {
     releases: assets.map((asset) => {
       if (!asset.digest) throw new Error("Direct download requires an official SHA-256 digest.");
       return asRelease(asset, asset.digest);
-    }) });
+    }), notes: catalogueNotes(assets) });
 }
 
 export async function downloadOfficialAsset(asset: OfficialAsset, request: typeof fetch = globalThis.fetch): Promise<{ bytes: Uint8Array; release: Release }> {

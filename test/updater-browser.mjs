@@ -235,7 +235,12 @@ try {
     const dist = fileURLToPath(new URL("../dist/", import.meta.url));
     await cp(dist, copy, { recursive: true, filter: (source) => !source.slice(dist.length).startsWith("packages") });
     // This copy's catalogue has no Ethos release at all, for the row without releases below.
-    const trimmed = { ...catalog, releases: catalog.releases.filter((release) => release.packageId !== "ethos-suite") };
+    // It also carries release notes: one body with markup in it, one release that published none.
+    const luaRelease = byId("lua-scripts");
+    const quietRelease = catalog.releases.find((release) => release.packageId === "lua-scripts" && release.channel === "release" && release.tag !== luaRelease.tag);
+    const markup = '<img src=x onerror="window.notesRan=1"><script>window.notesRan=2</script>\n## Changes\n- [a link](https://example.org/)';
+    const trimmed = { ...catalog, releases: catalog.releases.filter((release) => release.packageId !== "ethos-suite"),
+      notes: [ { packageId: "lua-scripts", tag: luaRelease.tag, body: markup }, { packageId: "lua-scripts", tag: quietRelease.tag, body: "" } ] };
     await writeFile(path.join(copy, "catalog.json"), JSON.stringify(trimmed));
     const site = await serveSite(0, copy);
     try {
@@ -249,6 +254,21 @@ try {
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
       await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
       check(await page.locator("#page-update").isHidden(), "no update notice on the build the page started with (nor on the worker's first install)");
+      const luaNotes = page.locator('[data-package="lua-scripts"] details.release-notes');
+      check(await luaNotes.count() === 1 && !(await luaNotes.evaluate((box) => box.open)), "each package shows its release notes, collapsed");
+      await luaNotes.locator("summary").click();
+      const notesText = luaNotes.locator(".notes-text");
+      check(await notesText.evaluate((box) => box.children.length) === 0 && (await notesText.textContent()) === markup &&
+        await page.evaluate(() => window.notesRan) === undefined,
+        "release notes are plain text: markup in the body is shown as written, never parsed or run");
+      const notesLinks = await luaNotes.locator(".notes-links a").evaluateAll((links) => links.map((link) => [link.href, link.rel, link.target]));
+      const repository = catalog.packages.find((policy) => policy.id === "lua-scripts").repository;
+      check(JSON.stringify(notesLinks) === JSON.stringify([ ["https://github.com/" + repository + "/releases/tag/" + luaRelease.tag, "noopener noreferrer", "_blank"],
+        ["https://github.com/" + repository + "/blob/master/Releases.md", "noopener noreferrer", "_blank"] ]),
+        "the notes link to the release page and the changelog on GitHub, nothing from the body");
+      await page.locator('[data-package="lua-scripts"] select[data-field=version]').selectOption(quietRelease.tag);
+      check((await page.locator('[data-package="lua-scripts"] .notes-text').textContent()) === "This release has no release notes.",
+        "another version shows its own notes; a release without notes says so");
       await page.locator("#tab-ethos").click();
       await page.locator("#include-test").check();
       const ethosRow = page.locator('[data-package="ethos-suite"]');
@@ -407,10 +427,11 @@ try {
   const published = byId("lua-scripts");
   const publishedBytes = new Uint8Array(await (await fetch(url + published.file)).arrayBuffer());
   local = await installLocal(publishedBytes, "", "renamed.zip");
-  check(!local.error && local.message.includes("Local ZIP verified") && local.found.endsWith(en["local.checkOfficial"]) &&
+  check(!local.error && local.message.includes("Local ZIP verified") && local.found.includes(en["local.checkOfficial"]) &&
     local.found.startsWith("Version: " + published.version) && !edge.page.dialogs[0].includes(en["local.unverified"]),
     "an empty SHA-256 and a published release: treated as that release, without the warning");
   check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes(published.version), "the published release is on the card");
+  check(await edge.page.locator("#local-found details.release-notes").count() === 1, "a local ZIP that is a published release shows that release's notes");
 
   const noVersion = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": "return {}" });
   edge.page.answerDialog = (dialog) => dialog.dismiss();

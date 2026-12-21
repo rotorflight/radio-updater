@@ -293,6 +293,51 @@ def release_metadata(row):
     return row
 
 
+NOTES_MAX = 8000  # release notes are kept to this many characters; the release page has the rest
+
+
+def clean_notes(raw):
+    """A release body as plain text: LF line ends, trimmed, cut at NOTES_MAX (src/release-notes.ts).
+    It is only ever shown as text, never as HTML or Markdown."""
+    if not isinstance(raw, str):
+        return ""
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    return text[:NOTES_MAX].rstrip() + "\n…" if len(text) > NOTES_MAX else text
+
+
+def validate_notes(rows):
+    """The release notes of a catalogue, as {(package, tag): body}."""
+    if rows is None:
+        return {}
+    if not isinstance(rows, list) or len(rows) > 3000:
+        raise ValueError("Invalid release notes.")
+    notes = {}
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("packageId") not in POLICY_KEYS or not isinstance(row.get("tag"), str)
+                or not TAG.fullmatch(row["tag"]) or not isinstance(row.get("body"), str) or len(row["body"]) > NOTES_MAX + 2
+                or (row["packageId"], row["tag"]) in notes):
+            raise ValueError("Invalid release notes.")
+        notes[(row["packageId"], row["tag"])] = clean_notes(row["body"])
+    return notes
+
+
+def release_page(policy, tag):
+    return f"https://github.com/{policy['repository']}/releases/tag/{tag}"
+
+
+def changelog_page(policy):
+    """The package's changelog; all three repositories keep Releases.md at the top."""
+    return f"https://github.com/{policy['repository']}/blob/master/Releases.md"
+
+
+def notes_for(notes, package, tag):
+    """("notes", body), ("empty", "") when the release has none, ("missing", "") when the catalogue lacks them."""
+    if (package, tag) not in notes:
+        return "missing", ""
+    body = notes[(package, tag)]
+    return ("notes", body) if body else ("empty", "")
+
+
 class Catalogue:
     def __init__(self, path, hosted_url=None):
         self.directory = Path(path).parent
@@ -303,6 +348,7 @@ class Catalogue:
             raise ValueError("Bundled catalogue is missing reviewed package policies.")
         self.cached = [release_metadata(row) for row in source["releases"]]
         self.releases = self.cached
+        self.notes = validate_notes(source.get("notes"))
         self.source = "Bundled packages" if (self.directory / "packages").is_dir() else "Offline catalogue"
         self.urls = {}
 
@@ -315,7 +361,7 @@ class Catalogue:
             return self.refresh_hosted()
 
     def refresh_github(self):  # noqa: C901 -- mirrors discoverOfficialAssets in src/github.ts
-        releases, urls = [], {}
+        releases, urls, notes = [], {}, {}
         for package, policy in self.policies.items():
             records = []
             for page in range(1, RELEASE_PAGES + 1):
@@ -356,9 +402,10 @@ class Catalogue:
                     seen.add(tag)
                     counts[track] += 1
                     releases.extend(found)
+                    notes[(package, tag)] = clean_notes(record.get("body"))
             if len(releases) == previous:
                 raise ValueError(f"No verified GitHub assets for {package}.")
-        self.releases, self.urls = releases, urls
+        self.releases, self.urls, self.notes = releases, urls, notes
         self.source = "GitHub releases"
         return releases
 
@@ -376,6 +423,7 @@ class Catalogue:
         files = {row["file"] for row in releases}
         if len(releases) > 3000 or len(files) != len(releases) or "" in files:
             raise ValueError("Invalid hosted catalogue.")
+        self.notes = validate_notes(source.get("notes"))
         self.releases = releases
         self.urls = {row["file"]: urljoin(base, row["file"]) for row in releases}
         self.source = "Hosted catalogue"

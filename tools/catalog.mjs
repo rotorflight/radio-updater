@@ -5,7 +5,7 @@ import { channelForTag, matchAsset, validateCatalog } from "../dist/app/catalog.
 import { sha256 } from "../dist/app/hash.js";
 import { policies } from "../dist/app/policies.js";
 import { preparePackage } from "../dist/app/prepare.js";
-import { asRelease, discoverOfficialAssets, downloadOfficialAsset, remoteCatalogue } from "../dist/app/github.js";
+import { asRelease, catalogueNotes, discoverOfficialAssets, downloadOfficialAsset, remoteCatalogue } from "../dist/app/github.js";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, "dist");
@@ -20,6 +20,7 @@ const releases = [];
 let deploymentBytes = 0;
 
 const skipped = [];
+let discovered = []; // the live listing, for the release notes
 
 async function publish(release, bytes, { optional = false } = {}) {
   // Every release is offered, but an older one whose package does not fit today's layout
@@ -65,6 +66,7 @@ async function preview() {
 async function live() {
   // Only releases with a digest GitHub publishes, as the desktop app requires; newest first.
   const assets = await discoverOfficialAssets({ token, locale, requireDigest: true });
+  discovered = assets;
   const newest = new Map();
   for (const asset of assets) if (!newest.has(asset.packageId + asset.channel)) newest.set(asset.packageId + asset.channel, asset.tag);
   // The newest of every package and channel goes in first, so older releases of one package
@@ -95,7 +97,8 @@ if (metadataOnly) {
 } else {
   if (cached) await preview();
   else await live();
-  const catalog = validateCatalog({ format: 1, generatedAt: new Date().toISOString(), packages: Object.values(policies), releases });
+  const catalog = validateCatalog({ format: 1, generatedAt: new Date().toISOString(), packages: Object.values(policies), releases,
+    notes: catalogueNotes(discovered, releases) });
   await writeFile(path.join(dist, "catalog.json"), JSON.stringify(catalog, null, 2) + "\n");
   console.log("Catalogue:", catalog.releases.length, "verified assets,", deploymentBytes, "bytes");
 }
