@@ -91,7 +91,7 @@ test("moved files are verified before the entries return", async () => {
   assert(!card.operations.some(([op, path]) => op === "write" && ENTRIES.includes(path)), "no entry restored over unverified code");
 });
 
-async function interruptAfter(card, moves) {
+async function interruptAfter(card, moves, unchanged = 0) {
   // The card goes away during a move: that move and everything after it fails.
   let count = 0, removed = false;
   card.fault = (op, path) => {
@@ -101,7 +101,7 @@ async function interruptAfter(card, moves) {
   card.fault = null;
   assert.equal((await pendingTransaction(card)).phase, "applying");
   const staged = await Promise.all(code.map((path) => card.kind(STAGING + path)));
-  assert.equal(staged.filter((kind) => kind === null).length, moves, "some files in place, the rest still staged");
+  assert.equal(staged.filter((kind) => kind === null).length, moves + unchanged, "some files in place, the rest still staged");
 }
 
 test("an interrupted move resumes without the ZIP and cannot be cancelled", async () => {
@@ -260,9 +260,7 @@ test("in one run an unchanged file is read twice, to compare and in the final ch
 test("a resume reads every file again, whatever the interrupted run had verified", async () => {
   const card = await edgetxCard(MovingCard);
   await card.put(code[0], files[code[0]]);
-  await interruptAfter(card, 3).catch(() => {}); // its own count of moved files does not apply here
-  card.fault = null;
-  assert.equal((await pendingTransaction(card)).phase, "applying");
+  await interruptAfter(card, 3, 1);
   const reads = countReads(card);
   const phases = [];
   await resumeInstallation(card, undefined, ({ phase }) => { if (!phases.includes(phase)) phases.push(phase); });

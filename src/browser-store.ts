@@ -126,7 +126,11 @@ export class BrowserCardStore implements CardStore {
     const listings = this.known.listings;
     for (const [listed, entries] of [...listings]) {
       if (listed === folder) {
-        const left = entries.then((all) => all.filter((entry) => entry.name !== name));
+        // A handle opened by name carries the asked-for casing, which may not be the card's.
+        const left = entries.then((all) => {
+          const exact = all.some((entry) => entry.name === name);
+          return all.filter((entry) => exact ? entry.name !== name : key(entry.name) !== key(name));
+        });
         left.catch(() => {});
         listings.set(listed, left);
       } else if (key(listed) === key(folder)) listings.delete(listed);

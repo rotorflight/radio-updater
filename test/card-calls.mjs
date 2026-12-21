@@ -108,6 +108,16 @@ test("removing files leaves the folder's listing usable: it is read from the car
   assert.equal(counts.values, 1);
 });
 
+test("a name removed in another casing while its folder is being listed is gone from the kept listing", async () => {
+  const { root } = countingRoot({ "SCRIPTS/Main.luac": "a", "SCRIPTS/c.lua": "c" });
+  const store = new BrowserCardStore(root);
+  await store.operation(async () => {
+    await Promise.all([store.remove("SCRIPTS/main.luac"), store.list("SCRIPTS")]);
+    assert.equal(await store.kind("SCRIPTS/main.luac"), null);
+    assert.deepEqual((await store.list("SCRIPTS")).map((entry) => entry.name), ["c.lua"]);
+  });
+});
+
 test("a refused call drops what is known below its own root folder only", async () => {
   setRetryPauses([0]);
   try {
