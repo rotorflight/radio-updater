@@ -110,9 +110,18 @@ test("removing files leaves the folder's listing usable: it is read from the car
 
 test("a name removed in another casing while its folder is being listed is gone from the kept listing", async () => {
   const { root } = countingRoot({ "SCRIPTS/Main.luac": "a", "SCRIPTS/c.lua": "c" });
-  const store = new BrowserCardStore(root);
+  // As in Chrome on a card that ignores casing: a handle opened by name carries the asked-for name.
+  const asked = { ...root, async getDirectoryHandle(name, options) {
+    const dir = await root.getDirectoryHandle(name, options);
+    return { ...dir, async getFileHandle(file, more) {
+      const handle = { ...await dir.getFileHandle(file, more), name: file };
+      await store.list("SCRIPTS"); // another worker lists the folder between this lookup and the removal
+      return handle;
+    } };
+  } };
+  const store = new BrowserCardStore(asked);
   await store.operation(async () => {
-    await Promise.all([store.remove("SCRIPTS/main.luac"), store.list("SCRIPTS")]);
+    await store.remove("SCRIPTS/main.luac");
     assert.equal(await store.kind("SCRIPTS/main.luac"), null);
     assert.deepEqual((await store.list("SCRIPTS")).map((entry) => entry.name), ["c.lua"]);
   });
