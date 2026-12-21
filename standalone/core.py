@@ -997,7 +997,7 @@ def recognise(store):
     storage = next((name for name in ("sdcard", "radio", "flash") if store.kind(name + ".cpuid") == "file"), None)
     firmware_drive = radio is None and store.kind("INFO_UF2.TXT") == "file"
     return dict(system=system, storage=storage, firmwareDrive=firmware_drive, scripts=scripts, board=value(radio, r'^board:\s*["\x27]?([\w-]+)'),
-                firmware=value(radio, r'^semver:\s*["\x27]?([\w.-]+)'), packages=packages)
+                firmware=value(radio, r'^semver:[ \t]*["\x27]?([0-9A-Za-z_.+-]+)'), packages=packages)
 
 
 class Installer:

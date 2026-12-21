@@ -15,7 +15,7 @@ from core import EDGETX_ADVICE, CardStore, Catalogue, edgetx_level, recognise
 from self_test import EDGE_CARD, LUA, SUITE, archive, populate
 
 FIXTURES = [("2.10.5", "unsupported"), ("2.11.0", "older"), ("2.12.5", "older"), ("2.12.6", None), ("3.0.0", None),
-            ("2.12.6-nightly", None), ("custom", None)]
+            ("2.12.6-nightly", None), ("2.10.5+custom", None), ("custom", None)]
 
 
 def radio_yml(root, semver):
