@@ -4,6 +4,7 @@ import { policies, policyFor } from "./policies.js";
 import { validPath } from "./paths.js";
 import { MAX_ARCHIVE_BYTES } from "./zip.js";
 import { validateNotes } from "./release-notes.js";
+import { debug, traced } from "./trace.js";
 
 const channels: readonly Channel[] = ["release", "candidate", "snapshot", "local"];
 /** The version recorded for a local ZIP whose own files name none. */
@@ -138,7 +139,10 @@ export async function downloadRelease(release: Release, base: URL): Promise<{ by
   if (release.channel === "local") throw new Error("Choose a local ZIP.");
   const url = new URL(release.file, base);
   if (url.origin !== base.origin || !url.href.startsWith(base.href)) throw new Error("Package must be hosted with the catalogue.");
-  const bytes = await readResponse(await fetch(url), release.size);
+  const bytes = await traced("download " + release.asset, async () => readResponse(await fetch(url), release.size));
   await assertArchive(release, bytes);
-  return { bytes, verifiedBy: await checkGithubDigest(release) };
+  debug("Download " + release.asset + ": " + bytes.length + " bytes; size and SHA-256 match the catalogue");
+  const verifiedBy = await traced("GitHub digest of " + release.asset, () => checkGithubDigest(release));
+  debug("GitHub digest: " + (verifiedBy === "github" ? "matches" : "not published or not reachable"));
+  return { bytes, verifiedBy };
 }

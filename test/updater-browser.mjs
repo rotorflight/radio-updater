@@ -315,6 +315,8 @@ try {
   check(/Updater \S+ \| Mozilla/.test(activity) && /Supported: secure=yes, cardAccess=yes/.test(activity), "activity log starts with version, browser and support");
   check(activity.includes("Folder chosen: ") && /Card read: EdgeTX in \d+ ms/.test(activity), "card selection steps are logged");
   check(/read RADIO\/radio\.yml \| \d+ ms/.test(activity) && /open file sdcard\.cpuid \| not there after \d+ ms/.test(activity), "debug log times each card access");
+  check((await edge.page.locator("label:has(#debug-log)").textContent()).trim() === "Debug log: record every step in detail (for a problem report)",
+    "the debug log switch says what it records");
   await edge.page.locator("#debug-log").uncheck();
   check(await edge.page.evaluate(() => localStorage.getItem("updater.debugLog")) === "0", "debug log switch is remembered");
   check(await edge.page.locator("#card-details").textContent().then((text) => text.includes("tx16smk3")), "EdgeTX card and installed software detected");
@@ -399,7 +401,15 @@ try {
     (await edge.page.locator("#local-sha-hint").textContent()) === en["local.shaHint"], "the SHA-256 field is optional and says so");
   await edge.page.locator("#local-package").selectOption("lua-scripts");
   const localBytes = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.2.0"' });
+  await edge.page.locator("#debug-log").check();
   let local = await installLocal(localBytes, await sha256(localBytes));
+  await edge.page.locator("#debug-log").uncheck();
+  const steps = await edge.page.locator("#activity-text").textContent();
+  check(/Local ZIP local\.zip: \d+ bytes, SHA-256 [0-9a-f]{64}/.test(steps) && steps.includes("Local ZIP: the entered SHA-256 matches") &&
+    steps.includes("Install lua-scripts 1.2.0 (local.zip, ") && /reading the archive \| \d+ ms/.test(steps) &&
+    steps.includes("Journal: phase staging") && steps.includes("stage SCRIPTS/RF2/rf2.lua: written") &&
+    /place SCRIPTS\/RF2\/rf2\.lua: (moved|copied)/.test(steps) && /Verifying installation: \d+ files \| \d+ ms/.test(steps) &&
+    /Cleanup: \d+ temporary files/.test(steps), "the debug log names every step of an installation with its file or count and duration");
   check(!local.error && local.message.includes("Local ZIP verified"), "local ZIP verifies and installs through form");
   check(local.found === "Version: 1.2.0\n" + en["local.checkChecksum"] && edge.page.dialogs[0].includes("Rotorflight Lua Scripts 1.2.0"),
     "the version read from the ZIP is shown before the confirmation and named in it");

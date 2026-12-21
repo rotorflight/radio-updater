@@ -78,7 +78,7 @@
  "status.title": "Installationsstatus",
  "status.ready": "Bereit.",
  "status.log": "Aktivitätsprotokoll",
- "status.debugLog": "Debug-Protokoll (jeder Kartenzugriff mit Dauer)",
+ "status.debugLog": "Debug-Protokoll: jeden Schritt ausführlich aufzeichnen (für eine Fehlermeldung)",
  "status.saveLog": "Protokoll speichern",
  "status.stopped": "Vorgang abgebrochen.",
  "status.cancelled": "Auswahl abgebrochen.",

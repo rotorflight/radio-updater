@@ -5,6 +5,7 @@ import { key } from "./paths.js";
 import { ethosRoot } from "./prepare.js";
 import { coreLayouts, ethosVersion, scriptsVersion, suiteVersion } from "./recognise.js";
 import { MAX_ARCHIVE_BYTES, readZip } from "./zip.js";
+import { debug, traced } from "./trace.js";
 
 /** How a local ZIP was checked: it is a published release, it matches the SHA-256 the pilot
  * entered, or neither (installed only after an explicit confirmation). */
@@ -57,10 +58,18 @@ export async function examineLocalZip(id: PackageId, name: string, bytes: Uint8A
   const wanted = expected.trim().toLowerCase();
   if (wanted && !isHash(wanted)) throw new LocalZipError("error.hashFormat");
   const digest = await sha256(bytes);
+  debug("Local ZIP " + name + ": " + bytes.length + " bytes, SHA-256 " + digest);
   if (wanted && digest !== wanted) throw new LocalZipError("error.hashMismatch");
+  debug(wanted ? "Local ZIP: the entered SHA-256 matches" : "Local ZIP: no SHA-256 entered");
   const official = releases.find((release) => release.packageId === id && release.sha256 === digest && release.size === bytes.length);
-  if (official) return { release: official, check: "official" };
-  const release = validateRelease({ packageId: id, tag: "local", version: await packageVersion(id, bytes) ?? UNKNOWN_VERSION,
+  if (official) {
+    debug("Local ZIP: published release " + official.tag + " (" + official.asset + ")");
+    return { release: official, check: "official" };
+  }
+  debug("Local ZIP: no published release matches");
+  const found = await traced("reading the version from the package", () => packageVersion(id, bytes));
+  debug("Local ZIP: version from the package: " + (found ?? "none"));
+  const release = validateRelease({ packageId: id, tag: "local", version: found ?? UNKNOWN_VERSION,
     language: "all", channel: "local", asset: name, file: "", size: bytes.length, sha256: digest, ...(wanted ? {} : { unverified: true }) });
   return { release, check: wanted ? "checksum" : "unverified" };
 }

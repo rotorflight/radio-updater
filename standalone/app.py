@@ -13,14 +13,16 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from core import (CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, UNKNOWN_VERSION, LocalZipError, empty_hint, fetch, preferred_release,
-                  preselected, recognise, visible_releases, version_label as release_label,
-                  changelog_page, notes_for, release_page)
+                  changelog_page, notes_for, release_page,
+                  preselected, recognise, visible_releases, version_label as release_label)
 import theme
 import detect
 import ethos_usb
 import update_check
 import i18n
 from i18n import t
+import diagnostics
+from diagnostics import debug
 from development import (Branch, discover_languages, discover_version_entries, download_and_build,
                          examine_local_zip, version_entry)
 from development_ui import (DevelopmentDialog, cached_development_zip, confirm_translation_warnings,
@@ -70,6 +72,7 @@ class NotesView:
         self.app = app
         self.open = False
         self.links = {}
+        self.shown = ""
         self.outer = ttk.Frame(parent, style=style)
         self.toggle = ttk.Button(self.outer, text="▸ " + t("notes.title"), style="Link.TButton", command=self.flip)
         self.toggle.pack(anchor="w")
@@ -93,6 +96,7 @@ class NotesView:
         self.toggle.configure(text=("▾ " if self.open else "▸ ") + t("notes.title"))
         if self.open:
             self.body.pack(fill="x", pady=(3, 0))
+            debug(self.shown)
         else:
             self.body.pack_forget()
 
@@ -103,9 +107,12 @@ class NotesView:
         """The notes of `policy`'s release `tag`; a development build names what it is built from."""
         if development is not None:
             text = t("notes.development", entry=development)
+            self.shown = f"Release notes {policy['id']}: development build {development}"
         else:
             state, body = notes_for(self.app.catalog.notes, policy["id"], tag) if tag else ("missing", "")
             text = body if state == "notes" else t("notes.empty" if state == "empty" else "notes.unavailable")
+            self.shown = f"Release notes {policy['id']} {tag}: " + {"notes": f"{len(body)} characters", "empty": "none published",
+                                                                   "missing": "not in the catalogue"}[state]
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         self.text.insert("1.0", text)
@@ -302,6 +309,8 @@ class App:
         self.busy = False
         # Kept when the window is rebuilt in another language: background lookups still report here.
         self.events = getattr(self, "events", None) or queue.Queue()
+        # Step lines from any thread reach the activity log through the event queue.
+        diagnostics.set_sink(lambda message: self.events.put(("log", message)))
         self.last_phase = ""
         self.development_dialog = None
         # Development builds in the Version lists; kept when the window is rebuilt in another language.
@@ -490,6 +499,11 @@ class App:
         self.log = tk.Text(status, height=4, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
                            relief="flat", highlightthickness=1, highlightbackground=theme.LINE, font=("Consolas", 9) if sys.platform == "win32" else ("Menlo", 10) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9))
         # Packed from the bottom first, so a short window shrinks the log and never hides the button.
+        # The debug log, off by default and remembered in the settings file (the web page: updater.debugLog).
+        self.debug_log = tk.BooleanVar(value=i18n.setting("debugLog") is True)
+        diagnostics.set_verbose(self.debug_log.get())
+        self.debug_toggle = ttk.Checkbutton(status, text=t("status.debugLog"), variable=self.debug_log, command=self.toggle_debug)
+        self.debug_toggle.pack(side="bottom", anchor="w", pady=(4, 0))
         ttk.Button(status, text=t("status.saveLog"), command=self.save_log).pack(side="bottom", anchor="w", pady=(6, 0))
         self.log.pack(fill="both", expand=True)
         ttk.Label(bottom, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(4, 8))
@@ -636,6 +650,11 @@ class App:
         else:
             self.local.pack_forget()
             self.local_toggle.configure(text="▸ " + t("local.title"))
+
+    def toggle_debug(self):
+        diagnostics.set_verbose(self.debug_log.get())
+        i18n.store_setting("debugLog", self.debug_log.get())
+        self.log_line("Debug log " + ("on" if self.debug_log.get() else "off"))
 
     def log_line(self, text):
         self.log.configure(state="normal")
@@ -853,8 +872,14 @@ class App:
         if not self.store:
             return
         try:
-            self.info = recognise(self.store)
-            self.pending = Installer(self.catalog.policies, self.store).pending()
+            started = time.monotonic()
+            self.info = diagnostics.traced("recognising the card", lambda: recognise(self.store))
+            diagnostics.note(f"Card read: {self.info['system']}" + (f" ({self.info['storage']})" if self.info.get("storage") else "")
+                             + f" in {round((time.monotonic() - started) * 1000)} ms")
+            self.pending = diagnostics.traced("checking for an unfinished installation",
+                                              lambda: Installer(self.catalog.policies, self.store).pending())
+            if self.pending:
+                diagnostics.note(f"Unfinished installation found: {self.pending['phase']}")
         except Exception as error:
             self.status.set(str(error))
             self.log_line(str(error))

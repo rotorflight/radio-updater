@@ -7,7 +7,7 @@ import { policies, policyFor } from "./policies.js";
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
-import { setTraceSink, setVerbose } from "./trace.js";
+import { debug, setTraceSink, setVerbose } from "./trace.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
 import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
@@ -335,8 +335,12 @@ function notesView(id: PackageId) {
   const text = document.createElement("pre"); text.className = "notes-text";
   const links = document.createElement("p"); links.className = "notes-links";
   box.append(summary, text, links);
+  let shown = "";
+  box.addEventListener("toggle", () => { if (box.open) debug(shown); });
   const show = (tag: string | null) => {
     const found = tag ? notesFor(catalogue, id, tag) : { state: "missing" as const };
+    shown = "Release notes " + id + " " + tag + ": " + (found.state === "notes" ? found.body.length + " characters" :
+      found.state === "empty" ? "none published" : "not in the catalogue");
     text.textContent = found.state === "notes" ? found.body : t(found.state === "empty" ? "notes.empty" : "notes.unavailable");
     links.replaceChildren();
     if (tag) links.append(githubLink(t("notes.releasePage"), releasePage(id, tag)), " | ");

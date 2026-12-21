@@ -78,7 +78,7 @@
  "status.title": "Installation status",
  "status.ready": "Ready.",
  "status.log": "Activity log",
- "status.debugLog": "Debug log (every card access with its duration)",
+ "status.debugLog": "Debug log: record every step in detail (for a problem report)",
  "status.saveLog": "Save log",
  "status.stopped": "Operation stopped.",
  "status.cancelled": "Selection cancelled.",

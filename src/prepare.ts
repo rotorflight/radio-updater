@@ -4,6 +4,7 @@ import { decoder, sha256 } from "./hash.js";
 import { checkUniquePaths, key, validPath } from "./paths.js";
 import { policyFor, protectedPath, validatePackagePaths } from "./policies.js";
 import { readZip } from "./zip.js";
+import { debug } from "./trace.js";
 
 /** The one folder of an Ethos ZIP that holds main.lua: the ZIP root, rfsuite/ or scripts/rfsuite/. */
 export function ethosRoot(names: ReadonlySet<string>): string {
@@ -48,5 +49,6 @@ export async function preparePackage(selection: Release, bytes: Uint8Array): Pro
     const bytes = await entry.data();
     files.push({ path, size: bytes.length, sha256: await sha256(bytes), bytes });
   }
+  debug("Unpacked " + files.length + " files; package layout checked (" + policy.id + ")");
   return { release, files, protectedCount };
 }
