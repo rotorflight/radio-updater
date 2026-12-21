@@ -313,16 +313,22 @@ export class BrowserCardStore implements CardStore {
     if (!source || source.kind !== "file") throw new Error("Missing file to move: " + from);
     const dir = (await this.directory(parent(to), true))!;
     const existing = await this.lookupIn(dir, parent(to), basename(to), to, "file");
-    // Both folders list something else from here on, whichever way the move ends.
-    this.changed(from); this.changed(to);
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + to);
     // The name already on the card keeps its casing, as write() keeps it.
     const name = existing?.name ?? basename(to);
+    // Both folders list something else once the move is over, whichever way it ended; a listing
+    // another worker took while it ran is dropped too.
+    try { await this.rename(source, dir, from, to, existing, name); }
+    finally { this.changed(from); this.changed(to); }
+  }
+
+  private async rename(source: FileSystemHandle, dir: FileSystemDirectoryHandle, from: string, to: string, existing: FileSystemHandle | null, name: string): Promise<void> {
     const move = () => (source as FileSystemHandle & { move(parent: FileSystemDirectoryHandle, name: string): Promise<void> }).move(dir, name);
     try { await traced("move " + from + " to " + to, move); }
     catch (error) {
       // A move can fail after the rename took effect. Then the file at the destination is the
       // only copy: it is never removed, and the installer verifies it where it is.
+      this.changed(from); // the lookup must ask the card, not a listing from before the move
       if (!existing || !await this.handle(from)) throw error;
       // Where a move does not replace an existing file, the old file goes first; the staged copy
       // is still there if the move then fails, and the installer copies it instead.

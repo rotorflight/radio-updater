@@ -359,8 +359,8 @@ class App:
         # The desktop app's extra: official branches built from source.
         self.development_button = ttk.Button(header, text=t("header.development"), command=self.open_development, style="Chrome.TButton")
         self.development_button.pack(side="right", padx=8)
-        # The status panel and the footer stay at the bottom; the page above them scrolls when the
-        # window is too short, so progress and the log are never pushed out of sight.
+        # The activity log and the footer stay at the bottom; the page above them scrolls when the
+        # window is too short, so the log is never pushed out of sight.
         bottom = ttk.Frame(root, padding=(22, 0, 22, 0))
         bottom.pack(side="bottom", fill="x")
         # Above the scrolling page and fixed: the intro, the tab rows and right below them the status
@@ -508,11 +508,9 @@ class App:
         self.local_found_label.pack(anchor="w", pady=(6, 0))
         self.local_notes = NotesView(self, self.local, style="Panel.TFrame")  # a published release's notes
         self.show_source()
-        # Installation status panel.
+        # The activity log; the status itself is below the tabs, and the page gets the room.
         status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
-        ttk.Label(status, text=t("status.title"), style="Title.TLabel").pack(anchor="w")
-        theme.divider(status)
-        ttk.Label(status, text=t("status.log"), style="Strong.TLabel").pack(anchor="w", pady=(4, 4))
+        ttk.Label(status, text=t("status.log"), style="Strong.TLabel").pack(anchor="w", pady=(0, 4))
         self.log = tk.Text(status, height=4, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
                            relief="flat", highlightthickness=1, highlightbackground=theme.LINE, font=("Consolas", 9) if sys.platform == "win32" else ("Menlo", 10) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9))
         # Packed from the bottom first, so a short window shrinks the log and never hides the button.
@@ -827,7 +825,10 @@ class App:
                         callback, result = value
                         if callback:
                             callback(result)
-                        self.inspect()
+                        # The callback may have started the next step (the install after the
+                        # download): the card is not read while that writes to it, but after it.
+                        if not self.busy:
+                            self.inspect()
                     self.availability()
         except queue.Empty:
             pass

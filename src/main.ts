@@ -158,6 +158,7 @@ function result(message: string, error = false) {
   if (message) logActivity(message);
 }
 function progress(event: Progress) {
+  if (!reported) { reported = true; showActionBar(); }
   if (lastPhase !== event.phase) {
     closePhase();
     logActivity(event.phase === "Unchanged files" ? t("status.unchanged", { count: event.done, total: event.total }) : phase(event.phase));
@@ -179,11 +180,14 @@ function finishProgress(message: string) {
 // at the top of the window then, with Cancel beside it for an action on the card; the desktop app has it
 // below its tabs too. Guarded: a page served from an older cached index.html has no action bar.
 let action: AbortController | null = null;
+let reported = false; // whether the running action has reported progress
 let installedNow = 0; // packages the running action has finished installing
 function showActionBar() {
   const bar = document.getElementById("action-bar");
-  // Shown while an action runs only; its outcome stays in the status panel and the activity log.
-  if (bar) { bar.hidden = !busy; bar.classList.toggle("busy", busy); }
+  // Shown while an action on the card runs, or one that reports progress (a ZIP download); loading
+  // the catalogue or another language has nothing to show there. Its outcome stays in the status panel and the activity log.
+  const shown = busy && (!!action || reported);
+  if (bar) { bar.hidden = !shown; bar.classList.toggle("busy", shown); }
   const cancel = document.getElementById("cancel-action") as HTMLButtonElement | null;
   if (cancel) { cancel.hidden = !busy || !action; cancel.disabled = !!action?.signal.aborted; }
   const keepOpen = document.getElementById("keep-open");
@@ -198,7 +202,12 @@ async function keepAwake(on: boolean) {
   const locks = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
   if (!on) { const held = wakeLock; wakeLock = null; await held?.release().catch(() => {}); return; }
   if (!locks || wakeLock || document.visibilityState !== "visible") return;
-  try { wakeLock = await locks.request("screen"); debug("Screen wake lock held"); }
+  try {
+    const held = await locks.request("screen");
+    // The action may be over by the time the browser grants it.
+    if (!action || wakeLock) { await held.release().catch(() => {}); return; }
+    wakeLock = held; debug("Screen wake lock held");
+  }
   catch (error) { debug("Screen wake lock refused: " + errorText(error)); }
 }
 document.addEventListener("visibilitychange", () => {
@@ -444,14 +453,20 @@ function developmentNote() {
 }
 
 async function refreshCard() {
-  if (session) session = await service.inspect();
+  if (session) {
+    el("progress-label").textContent = t("card.reading"); el("progress-file").textContent = "";
+    session = await service.inspect();
+  }
   showCard(); renderPackages();
 }
 
 /** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on. */
 async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = false) {
   if (busy) return;
-  busy = true; action = onCard ? new AbortController() : null; installedNow = 0; updateAvailability(); result("");
+  busy = true; action = onCard ? new AbortController() : null; installedNow = 0; reported = false;
+  // Never what an earlier action left there: the status says that this one is under way.
+  if (onCard) { el("progress-label").textContent = t("action.working"); el("progress-file").textContent = ""; el<HTMLProgressElement>("progress").hidden = true; }
+  updateAvailability(); result("");
   if (onCard) void keepAwake(true);
   try { await work(action?.signal ?? new AbortController().signal); closePhase(); }
   catch (error) {
@@ -463,22 +478,23 @@ async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = 
       logActivity(t("action.cancelledLog", { phase: phase(error.phase) }));
       result(error.written ? t("action.cancelledResume") : installedNow ? t("action.cancelledPartly", { count: installedNow }) : t("action.cancelledNothing"));
       el<HTMLProgressElement>("progress").hidden = true;
-      el("progress-label").textContent = t("status.stopped");
-      if (session) {
+      // Nothing written: what the page shows of the card still holds.
+      if (session && error.written) {
         try { await refreshCard(); } catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); }
       }
+      el("progress-label").textContent = t("status.stopped");
     } else {
       closePhase();
       result(errorText(error), true);
       el<HTMLProgressElement>("progress").hidden = true;
-      el("progress-label").textContent = t("status.stopped");
       if (session) {
         try { await refreshCard(); } catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); }
       }
+      el("progress-label").textContent = t("status.stopped");
     }
   } finally {
-    if (onCard) void keepAwake(false);
     busy = false; action = null; updateAvailability();
+    if (onCard) void keepAwake(false);
     if (developmentRender) { developmentRender = false; renderPackages(); }
   }
 }
@@ -631,7 +647,7 @@ input("repair-file").addEventListener("change", () => {
 });
 button("cancel").addEventListener("click", () => void runAction(async (signal) => {
   if (!window.confirm(t("confirm.discard"))) return;
-  await service.cancel(progress, signal); await refreshCard(); finishProgress(t("status.prepCancelled"));
+  await service.cancel(progress, signal); await refreshCard(); finishProgress(t("status.prepCancelled")); result(t("status.prepCancelled"));
 }, true));
 // Cancel stops the running action after the current file or step (an older cached page has no button).
 document.getElementById("cancel-action")?.addEventListener("click", () => {

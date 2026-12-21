@@ -253,6 +253,7 @@
  "tabs.otherCard": "Die gewählte Karte ist eine {system}-Karte. Ihre Pakete stehen im Reiter {system}.",
  "tabs.manual": "Zum Reiter {system} gewechselt; die gewählte Karte ist eine {card}-Karte",
  "phase.Checking the card": "Karte wird geprüft…",
+ "action.working": "Aktion läuft…",
  "action.cancel": "Abbrechen",
  "action.cancelling": "Wird nach der aktuellen Datei abgebrochen…",
  "action.cancelledLog": "Vom Benutzer abgebrochen: {phase}",

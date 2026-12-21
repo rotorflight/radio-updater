@@ -253,6 +253,7 @@
  "tabs.otherCard": "The selected card is an {system} card. Its packages are on the {system} tab.",
  "tabs.manual": "Switched to the {system} tab; the selected card is an {card} card",
  "phase.Checking the card": "Checking the card…",
+ "action.working": "Working…",
  "action.cancel": "Cancel",
  "action.cancelling": "Cancelling after the current file…",
  "action.cancelledLog": "Cancelled by the user: {phase}",

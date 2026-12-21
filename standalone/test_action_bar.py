@@ -111,6 +111,28 @@ class ActionBar(unittest.TestCase):
         self.wait(lambda: not self.app.busy)
         self.assertEqual(self.app.status.get(), "Cancelled. 1 package(s) were installed before; nothing of the next one was written.")
 
+    def test_the_card_is_not_read_while_the_next_step_writes_to_it(self):
+        """The install starts from the download's callback; reading the card then met a half-made
+        RFUPDATE folder and dropped the card."""
+        gate, during, reads = threading.Event(), [], []
+
+        def read(store, *_):
+            reads.append(self.app.busy)
+            return recognise(store)
+
+        def second_step(_result):
+            self.app.worker(lambda: gate.wait(10), stop=threading.Event())
+        with patch("app.recognise", read):
+            self.app.worker(lambda: None, second_step)
+            self.wait(lambda: self.app.stop is not None)
+            for _ in range(20):
+                self.root.update()
+            during = list(reads)
+            gate.set()
+            self.wait(lambda: not self.app.busy)
+        self.assertEqual(during, [], "not read while the second step runs")
+        self.assertEqual(reads, [False], "read once, after it")
+
     def test_the_status_says_the_card_is_being_checked(self):
         seen = []
         trace = self.app.status.trace_add("write", lambda *_: seen.append(self.app.status.get()))

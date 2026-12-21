@@ -73,6 +73,18 @@ test("an installation opens each folder once per walk it needs, 33 in all with 1
   assert.equal(counts.mismatch, 0);
 });
 
+test("before an installation the card is checked once, from the root listing and RADIO/radio.yml alone", async () => {
+  const card = await countingCard(fieldCardFiles);
+  const zip = zipFiles(fieldSuite), release = localRelease("edgetx-suite", zip, "0.3.1");
+  const phases = [];
+  let checked = null;
+  await installPackage(card, release, zip, ({ phase, done }) => {
+    if (phase === "Checking the card") { phases.push(done); if (done === 1) checked = { ...card.calls }; }
+  });
+  assert.deepEqual(checked, { kind: 0, list: 1, read: 1, size: 0 });
+  assert.deepEqual(phases, [0, 1], "not checked again after staging");
+});
+
 test("parallel workers that need the same folder wait for one walk", async () => {
   const { root, counts } = countingRoot(fieldCardFiles);
   const store = new BrowserCardStore(root);

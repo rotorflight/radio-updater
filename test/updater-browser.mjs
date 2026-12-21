@@ -40,7 +40,7 @@ async function newContext(support = true) {
     // The Screen Wake Lock API, counted: headless Chrome need not grant it.
     window.wakeLocks = { held: 0, released: 0 };
     Object.defineProperty(navigator, "wakeLock", { configurable: true, value: {
-      async request(type) { if (type !== "screen") throw new TypeError(type); window.wakeLocks.held++; return { async release() { window.wakeLocks.released++; } }; }
+      async request(type) { if (type !== "screen") throw new TypeError(type); await new Promise((resolve) => setTimeout(resolve, window.wakeDelay ?? 0)); window.wakeLocks.held++; return { async release() { window.wakeLocks.released++; } }; }
     } });
   }, support);
   await context.route("https://api.github.com/**", async (route) => {
@@ -397,9 +397,10 @@ try {
     const place = bar.getBoundingClientRect();
     const under = place.top >= tabs.bottom && place.top - tabs.bottom < 40 && place.bottom <= panel.top;
     window.scrollTo(0, document.documentElement.scrollHeight);
-    return { under, top: bar.getBoundingClientRect().top, cancel: !document.querySelector("#cancel-action").hidden, keep: !document.querySelector("#keep-open").hidden,
+    return { under, label: document.querySelector("#progress-label").textContent, top: bar.getBoundingClientRect().top, cancel: !document.querySelector("#cancel-action").hidden, keep: !document.querySelector("#keep-open").hidden,
       keepText: document.querySelector("#keep-open").textContent };
   }, undefined, { polling: "raf", timeout: 60_000 })).jsonValue();
+  check(!["", "Ready.", "Installation complete."].includes(sticky.label), "the first status of an action is its own, not what was left there");
   check(sticky.under, "while an action runs its status and progress are right below the tab rows, above the panels");
   check(Math.abs(sticky.top) < 2, "while the action runs the status stays at the top of the window when the page is scrolled");
   check(sticky.cancel && sticky.keep && sticky.keepText === "Keep this page open and the screen on until it finishes.", "Cancel and the keep-open notice are shown while it runs");
@@ -467,7 +468,7 @@ try {
       const show = (state) => { Object.defineProperty(document, "visibilityState", { configurable: true, value: state }); document.dispatchEvent(new Event("visibilitychange")); };
       show("hidden"); show("visible");
       delete document.visibilityState;
-      return window.wakeLocks.held === before + 1;
+      return new Promise((resolve) => setTimeout(() => resolve(window.wakeLocks.held === before + 1), 50));
     });
   });
   check(lockedAgain && cancelled.log.includes("The page was hidden while the action ran.") && cancelled.log.includes("The page is in view again."),
@@ -477,6 +478,17 @@ try {
   await edge.page.locator("#repair-file").setInputFiles({ name: "cancel.zip", mimeType: "application/zip",
     buffer: Buffer.from(cancelZip) });
   check((await waitOperation(edge.page)).includes("Recovery") && (await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.0.7"), "the cancelled installation is finished by Resume with the ZIP");
+
+  // The browser grants the screen lock only after the action is over (the question was declined).
+  const lockCount = await edge.page.evaluate(() => { window.wakeDelay = 300; return { ...window.wakeLocks }; });
+  await edge.page.locator('[data-package="lua-scripts"] input[type=checkbox]').check();
+  edge.page.answerDialog = (dialog) => dialog.dismiss();
+  await edge.page.locator("#install-selected").click();
+  await edge.page.waitForFunction((count) => window.wakeLocks.held > count.held, lockCount);
+  edge.page.answerDialog = undefined;
+  await edge.page.waitForFunction((count) => window.wakeLocks.released - count.released === window.wakeLocks.held - count.held, lockCount, { timeout: 5_000 });
+  check(true, "a screen lock granted after the action is over is let go at once");
+  await edge.page.evaluate(() => { window.wakeDelay = 0; });
 
   const fixture = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.1.0"' });
   const fixtureRelease = localRelease("lua-scripts", fixture, "1.1.0");

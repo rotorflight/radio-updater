@@ -8,7 +8,7 @@ import threading
 import unittest
 
 from core import Cancelled, CardStore, Catalogue, Installer, local_release, recognise
-from self_test import CATALOGUE, EDGE_CARD, SUITE, archive, populate
+from self_test import CATALOGUE, EDGE_CARD, LUA, archive, populate
 from test_apply_moves import CODE, ENTRY, PACKAGE, put
 
 # The tree of a tester's EdgeTX card, as in the web page's tests (test/fixtures.mjs fieldCardFiles).
@@ -85,6 +85,17 @@ class CardCalls(unittest.TestCase):
         # 0.1.5: 17 calls (13 lookups, 1 listing, 3 reads).
         self.assertEqual(store.calls, {"entries": 2, "read": 2, "list": 1})
 
+    def test_before_an_installation_the_card_is_checked_once_and_only_for_its_system(self):
+        store = self.card(FIELD_CARD)
+        checks = []
+
+        def progress(phase, done, _total, _detail):
+            if phase == "Checking the card":
+                checks.append((done, dict(store.calls)))
+        data = archive(PACKAGE)
+        Installer(Catalogue(CATALOGUE).policies, store, progress).install(local_release("edgetx-suite", "local.zip", data), data)
+        self.assertEqual(checks, [(0, {}), (1, {"entries": 1, "read": 1})])
+
     def test_older_layouts_are_still_read_where_the_listing_shows_them(self):
         store = self.card(dict(FIELD_CARD, **{
             "SCRIPTS/TOOLS/rfsuite.lua": 'loadScript("/SCRIPTS/TOOLS/rfsuite-core/main.lua")',
@@ -146,6 +157,23 @@ class Cancel(unittest.TestCase):
     def test_cancel_as_the_last_step_ends_is_a_finished_installation(self):
         installer, _ = self.installer_cancelled_at("Installation complete", 1)
         installer.install(self.release, self.data)
+        self.assertIsNone(self.store.kind("RFUPDATE"))
+
+    def test_cancelled_before_the_second_package_is_written_says_so(self):
+        """The window installs several packages with one Installer."""
+        stop, checks = threading.Event(), []
+
+        def progress(phase, done, _total, _detail):
+            if phase == "Checking the card" and done == 0:
+                checks.append(phase)
+                if len(checks) == 2:
+                    stop.set()
+        installer = Installer(self.policies, self.store, progress, stop)
+        installer.install(self.release, self.data)
+        lua = archive(LUA)
+        with self.assertRaises(Cancelled) as raised:
+            installer.install(local_release("lua-scripts", "lua.zip", lua), lua)
+        self.assertFalse(raised.exception.written)
         self.assertIsNone(self.store.kind("RFUPDATE"))
 
     def test_cancelled_while_applying_resumes_without_the_zip(self):

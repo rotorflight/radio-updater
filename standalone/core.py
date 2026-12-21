@@ -1471,6 +1471,7 @@ class Installer:
         self.finish(tx)
 
     def install(self, release, data):
+        self.written = False  # one Installer may install several packages, one after the other
         debug(f"Install {release['packageId']} {release['version']} ({release['asset']}, {len(data)} bytes)")
         policy = self.policy(release)
         if self.pending():
