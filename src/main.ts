@@ -9,7 +9,7 @@ import { language, languages, loadLanguage, phase, t, translatePage } from "./i1
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 import { SourceMissing } from "./transaction.js";
 import { debug, note, setTraceSink, setVerbose } from "./trace.js";
-import { Cancelled, cancelledKey } from "./store.js";
+import { Cancelled, cancelledKey, SpaceError } from "./store.js";
 import { mayBeCardFault } from "./card-fault.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
 import { PageUpdate } from "./page-update.js";
@@ -169,7 +169,7 @@ function logActivity(message: string, head = false) {
   button("save-log").disabled = false;
 }
 
-function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+function errorText(error: unknown): string { return error instanceof SpaceError ? t("error.spaceFull", { needed: error.needed }) : error instanceof Error ? error.message : String(error); }
 function notice(message: string, error = false) {
   const box = el("notice"); box.hidden = !message; box.textContent = message;
   box.classList.toggle("error", error);

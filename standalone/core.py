@@ -957,6 +957,15 @@ class CardStore:
             folder.rmdir()
 
 
+class SpaceError(ValueError):
+    """The card has too little free space; `key` and `values` name the pilot's text (i18n)."""
+    def __init__(self, needed, free):
+        def megabytes(size):
+            return -(-size // (1024 * 1024))
+        super().__init__(f"Not enough free space on the card: {megabytes(needed - free)} MB more are needed.")
+        self.key, self.values = "error.space", {"needed": megabytes(needed), "missing": megabytes(needed - free)}
+
+
 def cluster_size(root):
     """The card's allocation unit in bytes; 32 KiB, the largest common FAT32 cluster, when the
     system does not say."""
@@ -1461,8 +1470,7 @@ class Installer:
         needed = space_needed([record["size"] for record in records], cluster_size(self.store.root))
         debug(f"Space check: {needed} bytes needed for {len(records)} files, {free} bytes free")
         if free < needed:
-            missing = -(-(needed - free) // (1024 * 1024))
-            raise ValueError(f"Not enough free space on the card: {missing} MB more are needed.")
+            raise SpaceError(needed, free)
         self.progress(phase, total, total, "")
 
     def repair_reserve(self, records, unchanged):

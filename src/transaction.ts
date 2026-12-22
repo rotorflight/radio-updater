@@ -5,7 +5,7 @@ import { basename, checkUniquePaths, key, parent, validPath, within } from "./pa
 import { isEntry, isAllowed, policyFor, protectedPath, validatePackagePaths } from "./policies.js";
 import { preparePackage } from "./prepare.js";
 import { identify } from "./recognise.js";
-import { Cancelled, inOperation, listFiles, matchesFile, requireFile, writeVerified } from "./store.js";
+import { Cancelled, SpaceError, inOperation, listFiles, matchesFile, requireFile, writeVerified } from "./store.js";
 import { debug, note, traced } from "./trace.js";
 
 export const WORKSPACE = "RFUPDATE";
@@ -262,6 +262,25 @@ async function capacityProbe(store: CardStore, files: readonly FileRecord[], lis
 function repairReserve(tx: Transaction): FileRecord[] {
   const unchanged = new Set(tx.unchanged ?? []);
   return tx.files.filter((file) => unchanged.has(file.path)).sort((a, b) => b.size - a.size).slice(0, WORKERS);
+}
+
+/** The largest common FAT32 cluster: the page cannot ask for the card's, so each file is rounded up to it. */
+const CLUSTER = 32 * 1024;
+/** What the installation of `tx` takes on the card in all, in MB, at most: the files it writes, the
+ * entry files a second time (a Resume stages them) and what the final check may replace. */
+export function spaceNeeded(tx: Transaction): number {
+  const policy = policyFor(tx.release.packageId), unchanged = new Set(tx.unchanged ?? []);
+  const files = [...tx.files.filter((file) => !unchanged.has(file.path)), ...tx.files.filter((file) => isEntry(policy, file.path)), ...repairReserve(tx)];
+  return Math.ceil(files.reduce((sum, file) => sum + Math.ceil(file.size / CLUSTER) * CLUSTER, 0) / (1024 * 1024));
+}
+/** A write that found no room on the card names the space the installation needs. */
+async function namingSpace<T>(tx: Transaction, work: () => Promise<T>): Promise<T> {
+  try { return await work(); }
+  catch (error) {
+    if ((error as { name?: unknown } | null)?.name !== "QuotaExceededError") throw error;
+    debug("The card is full: " + String(error));
+    throw new SpaceError(spaceNeeded(tx));
+  }
 }
 
 function previousEntryPaths(policy: PackagePolicy): string[] {
@@ -533,10 +552,12 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
     };
     // The last moment nothing is on the card yet.
     if (options.signal?.aborted) throw new Cancelled(guard.run.phase, false);
-    await saveState(store, tx, "staging", guard.run);
-    const policy = policyFor(release.packageId);
-    if (await nothingInstalled(store, policy)) await writeDirectly(store, tx, prepared, policy, report);
-    else await apply(store, tx, report, await stage(store, tx, prepared, report, true), prepared);
+    await namingSpace(tx, async () => {
+      await saveState(store, tx, "staging", guard.run);
+      const policy = policyFor(release.packageId);
+      if (await nothingInstalled(store, policy)) await writeDirectly(store, tx, prepared, policy, report);
+      else await apply(store, tx, report, await stage(store, tx, prepared, report, true), prepared);
+    });
   });
 }
 
@@ -561,16 +582,18 @@ export async function resumeInstallation(store: CardStore, bytes?: Uint8Array, l
       const prepared = await preparePackage(tx.release, original);
       return stage(store, tx, prepared, report);
     };
-    const located = bytes && tx.phase !== "complete" ? await restage(bytes) : undefined;
-    try { await apply(store, tx, report, located); }
-    catch (error) {
-      // Raised while the files are located, before any change.
-      if (!(error instanceof SourceMissing) || bytes || !recover) throw error;
-      debug("Resume: a file is neither staged nor in place; fetching the original ZIP again");
-      const original = await recover();
-      if (!original) throw error;
-      await apply(store, tx, report, await restage(original));
-    }
+    await namingSpace(tx, async () => {
+      const located = bytes && tx.phase !== "complete" ? await restage(bytes) : undefined;
+      try { await apply(store, tx, report, located); }
+      catch (error) {
+        // Raised while the files are located, before any change.
+        if (!(error instanceof SourceMissing) || bytes || !recover) throw error;
+        debug("Resume: a file is neither staged nor in place; fetching the original ZIP again");
+        const original = await recover();
+        if (!original) throw error;
+        await apply(store, tx, report, await restage(original));
+      }
+    });
   });
 }
 

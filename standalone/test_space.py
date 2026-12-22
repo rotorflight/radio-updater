@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import patch
 
 import core
+import i18n
+from app import App
 from core import Catalogue, CardStore, Installer, cluster_size, space_needed
 from development import build_archive
 from self_test import CATALOGUE, EDGE_CARD, populate
@@ -36,6 +38,14 @@ class SpaceTests(unittest.TestCase):
             self.assertIsNone(store.kind("RFUPDATE"), "nothing was written, so there is nothing to resume")
             Installer(policies, store).install(release, data)
             self.assertEqual(store.read("SCRIPTS/RF/ui.lua"), b"return 2")
+
+    def test_the_pilots_text_names_what_is_needed_and_what_is_missing(self):
+        mib = 1024 * 1024
+        error = core.SpaceError(30 * mib + 1, 10 * mib)
+        self.assertEqual(str(error), "Not enough free space on the card: 21 MB more are needed.")
+        i18n.load("de")
+        self.addCleanup(i18n.load, "en")
+        self.assertEqual(App.error_text(error), "Auf der Karte ist nicht genug Platz frei. Die Installation braucht 31 MB, es fehlen 21 MB.")
 
 
 if __name__ == "__main__":

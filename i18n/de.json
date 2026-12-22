@@ -273,5 +273,7 @@
  "packages.clearCache": "Zwischenspeicher leeren",
  "status.cacheCleared": "Die heruntergeladenen ZIPs wurden aus dem Zwischenspeicher entfernt.",
  "status.downloadRetry": "Beim Herunterladen von {asset} brach die Verbindung ab ({error}). Neuer Versuch, {attempt} von {tries}.",
- "status.fromCache": "{asset} wurde schon heruntergeladen und die SHA-256 stimmt noch; es wird nicht erneut heruntergeladen."
+ "status.fromCache": "{asset} wurde schon heruntergeladen und die SHA-256 stimmt noch; es wird nicht erneut heruntergeladen.",
+ "error.space": "Auf der Karte ist nicht genug Platz frei. Die Installation braucht {needed} MB, es fehlen {missing} MB.",
+ "error.spaceFull": "Die Karte ist voll. Die ganze Installation braucht bis zu {needed} MB freien Platz darauf."
 }
