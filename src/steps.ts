@@ -14,7 +14,7 @@ export interface Run {
   installed: boolean;
   /** The phase of the journal on the card, as last reported. */
   journal: Phase | null;
-  /** False for a Resume of a finished installation until its files were read again. */
+  /** False for a Resume until it has read the files in place: a journal that says "complete" is no proof. */
   checked: boolean;
   steps: Step[];
   /** From the comparison: files that have to be written, of all; the final check may add some of the same size. */
@@ -58,7 +58,7 @@ export function startRun(way: Way, { installed = false, journal = null, source =
     way === "staged" ? ["compare", "prepare", "place", "verify", "finish"] :
     journal === "complete" ? ["locate", "finish"] :
     journal === "staging" ? ["locate", "prepare", "place", "verify", "finish"] : ["locate", "place", "verify", "finish"];
-  return { way, installed, journal, checked: way !== "resume" || journal !== "complete", steps: [...(source ? [source] : []), ...ids].map(step), changed: null };
+  return { way, installed, journal, checked: way !== "resume", steps: [...(source ? [source] : []), ...ids].map(step), changed: null };
 }
 
 /** The run is at this step now: those before it are done, those after it are still to come. */

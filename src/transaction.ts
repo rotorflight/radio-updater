@@ -579,12 +579,14 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
     guard.run.tx = tx; guard.run.counts = counts;
     // The last moment nothing is on the card yet.
     if (options.signal?.aborted) throw new Cancelled(guard.run.phase, false);
-    const moving = { on: true }; // written straight to its place, nothing is copied
+    const moving = { on: movable(store) };
     await namingSpace(tx, moving, async () => {
       await saveState(store, tx, "staging", guard.run);
       const policy = policyFor(release.packageId);
-      if (await nothingInstalled(store, policy)) await writeDirectly(store, tx, prepared, policy, report, counts);
-      else { moving.on = movable(store); await apply(store, tx, moving, report, await stage(store, tx, prepared, report, true), prepared, counts); }
+      if (await nothingInstalled(store, policy)) {
+        moving.on = true; // written straight to its place: nothing is copied
+        await writeDirectly(store, tx, prepared, policy, report, counts);
+      } else await apply(store, tx, moving, report, await stage(store, tx, prepared, report, true), prepared, counts);
     });
   });
 }

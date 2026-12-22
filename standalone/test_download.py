@@ -127,11 +127,12 @@ class Downloads(unittest.TestCase):
         self.assertEqual(len(list(zips.folder.glob("*.zip"))), 1, "nor removed")
 
     def test_a_zip_that_could_not_be_kept_leaves_only_the_one_before(self):
-        before = Path(self.folder.name) / "lua-scripts-old.zip"
+        before = self.catalogue.zips.path(RELEASE)
         before.write_bytes(b"the one before")
         with patch("zip_cache.os.replace", side_effect=OSError("disk full")):
             self.assertEqual(self.download(DATA), DATA)
         self.assertEqual(list(Path(self.folder.name).iterdir()), [before])
+        self.assertEqual(before.read_bytes(), b"the one before")
 
     def test_a_folder_that_cannot_be_used_does_not_fail_the_download(self):
         blocked = Path(self.folder.name) / "file"

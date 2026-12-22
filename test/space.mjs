@@ -50,7 +50,8 @@ test("where the browser copies instead of moving, the second copy is counted", a
   const bigRelease = localRelease("edgetx-suite", big);
   const noMove = (card) => { card.canMove = () => false; };
   const moveFails = (card) => { card.move = async () => { throw new Error("NotSupportedError"); }; };
-  for (const [where, prepare] of [["RFUPDATE/staging/", noMove], ["RFUPDATE/reserve.bin", noMove], ["RFUPDATE/reserve.bin", moveFails]]) {
+  for (const { where, prepare } of [{ where: "RFUPDATE/staging/", prepare: noMove }, { where: "RFUPDATE/reserve.bin", prepare: noMove },
+    { where: "RFUPDATE/reserve.bin", prepare: moveFails }]) {
     const card = await edgetxCard(FullCard); prepare(card);
     card.full = (path) => path.startsWith(where);
     const error = await installPackage(card, bigRelease, big).catch((reason) => reason);

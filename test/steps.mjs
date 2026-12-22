@@ -132,6 +132,10 @@ test("a finished installation whose files no longer check out is not called in p
   assert.match(String(second.error), /verification failed/);
   assert.deepEqual(second.seen, ["checking"]);
   assert.equal(endState(await journalOn(card), true, true, run.checked), "end.unchecked");
+  // Also when the page had read the journal before another one finished the installation.
+  run = startRun("resume", { installed: true, journal: "ready" });
+  await watched(card, run, (listener) => resumeInstallation(card, undefined, listener));
+  assert.equal(endState(await journalOn(card), true, true, run.checked), "end.unchecked");
 });
 
 test("a removed file counts once, also an entry file inside a folder of the package", async () => {

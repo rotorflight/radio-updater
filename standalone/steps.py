@@ -39,7 +39,8 @@ class Run:
     """way: "staged" (beside a version that keeps working), "direct" (onto a card without the package),
     "resume" or "discard". installed: whether the card holds an installed version, as read before the
     run. journal: the phase of the journal on the card, as last reported; for a Resume the one it starts
-    from. checked: False for a Resume of a finished installation until its files were read again. source: "download" or "build", if getting the package is part of the run. The list is what the
+    from. checked: False for a Resume until it has read the files in place: a journal that says
+    "complete" is no proof. source: "download" or "build", if getting the package is part of the run. The list is what the
     run is expected to do; the events correct it."""
 
     def __init__(self, way, installed=False, journal=None, source=None):
@@ -49,7 +50,7 @@ class Run:
                      "staging": ["locate", "prepare", "place", "verify", "finish"]}.get(journal, ["locate", "place", "verify", "finish"])
         self.way, self.installed, self.journal = way, installed, journal
         self.steps = [_step(name) for name in ([source] if source else []) + names]
-        self.checked = way != "resume" or journal != "complete"
+        self.checked = way != "resume"
         self.changed = None  # from the comparison: (files that have to be written, of all); the final check may add some of the same size
 
     def enter(self, name):

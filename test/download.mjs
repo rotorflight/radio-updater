@@ -99,11 +99,12 @@ test("two pages that keep different versions of a package at once leave one of t
 });
 
 test("a ZIP that cannot be kept leaves the one before", async () => {
-  const held = new Set(["https://zips.invalid/" + release.packageId + "/old"]);
-  const box = { async open() { return { async keys() { return [...held].map((url) => ({ url })); }, async delete({ url }) { return held.delete(url); },
-    async put() { throw new DOMException("full", "QuotaExceededError"); } }; } };
-  await new ZipCache(box).put(release, bytes);
-  assert.equal(held.size, 1);
+  const box = storage(), cache = new ZipCache(box);
+  await cache.put(release, bytes);
+  const open = box.open;
+  box.open = async (name) => ({ ...await open(name), async put() { throw new DOMException("full", "QuotaExceededError"); } });
+  await cache.put(next, bytes.slice(1));
+  assert.deepEqual(await keptArchive(release, cache), bytes);
 });
 
 test("a browser without room or without the storage still downloads", async () => {
