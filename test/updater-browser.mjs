@@ -422,7 +422,8 @@ try {
   check(await edge.page.locator("#action-bar").isHidden(), "the status bar is not shown while nothing runs");
   // Every text the status line shows during the installation, to see it never reads Ready while busy.
   await edge.page.evaluate(() => {
-    window.statusTexts = [];
+    window.statusTexts = []; window.stepTexts = [];
+    new MutationObserver(() => window.stepTexts.push(document.querySelector("#run-steps [aria-current]")?.dataset.step ?? "")).observe(document.querySelector("#run-steps"), { childList: true });
     new MutationObserver(() => { if (document.querySelector("#action-bar").classList.contains("busy")) window.statusTexts.push(document.querySelector("#progress-label").textContent); })
       .observe(document.querySelector("#progress-label"), { childList: true, characterData: true, subtree: true });
   });
@@ -447,8 +448,16 @@ try {
   const installed = await waitOperation(edge.page);
   const texts = await edge.page.evaluate(() => window.statusTexts);
   check(texts.includes("Checking the card…") && !texts.includes("Ready."), "the status says the card is being checked and never reads Ready while the action runs");
-  check(await edge.page.locator("#action-bar").isHidden() && await edge.page.locator("#cancel-action").isHidden() && await edge.page.locator("#keep-open").isHidden(),
-    "the status bar with Cancel and the notice goes once the action is over; the result stays in the status panel");
+  check(await edge.page.locator("#action-bar").isVisible() && !await edge.page.locator("#action-bar").evaluate((bar) => bar.classList.contains("busy")) &&
+    await edge.page.locator("#cancel-action").isHidden() && await edge.page.locator("#keep-open").isHidden(),
+    "Cancel and the notice go once the action is over; the steps and the result stay in the status bar");
+  const ended = await edge.page.evaluate(() => ({ steps: [...document.querySelectorAll("#run-steps .step")].map((row) => row.className + " " + row.dataset.step),
+    title: document.querySelector("#run-title").textContent, time: document.querySelector("#run-time").textContent, outcome: document.querySelector("#run-outcome").textContent }));
+  check(ended.steps.length >= 6 && ended.steps.every((row) => row.startsWith("step done ")) && ended.steps[0].endsWith(" download"), "every step is ticked at the end");
+  check(/ files new, .* replaced, .* unchanged, .* removed\./.test(ended.outcome) && /^Took \d+:\d\d$/.test(ended.time) && /package \d of \d|\d/.test(ended.title),
+    "at the end the summary names the files and the time: " + ended.outcome);
+  const seen = await edge.page.evaluate(() => window.stepTexts);
+  check(seen.some((text) => text.includes("prepare") || text.includes("place")) && seen.length > 3, "the steps moved on while the installation ran");
   const locks = await edge.page.evaluate(() => window.wakeLocks);
   check(locks.held >= 1 && locks.released === locks.held, "the screen is kept on while the action runs (Screen Wake Lock) and let go after");
   const installLog = await edge.page.locator("#activity-text").textContent();
@@ -623,11 +632,13 @@ try {
       error: await edge.page.locator("#result").evaluate((box) => box.classList.contains("error")) };
   };
   // On a 1366x768 laptop screen both install buttons are in view from the top of the page, with
-  // the releases listed (test versions off, the default).
+  // the releases listed (test versions off, the default), as on a page just opened: without the outcome
+  // of an installation above them.
   const size = edge.page.viewportSize();
   const testShown = await edge.page.locator("#include-test").isChecked();
   await edge.page.locator("#include-test").setChecked(false);
   await edge.page.setViewportSize({ width: 1366, height: 768 });
+  await edge.page.evaluate(() => { document.querySelector("#action-bar").hidden = true; });
   await edge.page.evaluate(() => window.scrollTo(0, 0));
   const inView = (id) => edge.page.locator("#" + id).evaluate((item) => { const box = item.getBoundingClientRect(); return box.bottom > box.top && box.bottom <= window.innerHeight; });
   const downloadInView = await inView("install-selected");

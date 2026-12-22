@@ -1565,10 +1565,13 @@ class Installer:
 
             self.group(tx["files"], "Verifying staging", locate)
         entries = [entry + suffix for entry in policy["entryFiles"] for suffix in ("", "c", ".crswap", "c.crswap")]
-        for path in entries:
-            if self.store.kind(path) == "directory":
-                raise ValueError(f"A directory blocks an entry file: {path}")
         wanted = {record["path"].lower() for record in tx["files"]}
+        old = 0  # what is removed beside the entry files of this version (bytecode, a browser's leftovers)
+        for path in entries:
+            kind = self.store.kind(path)
+            if kind == "directory":
+                raise ValueError(f"A directory blocks an entry file: {path}")
+            old += kind == "file" and path.lower() not in wanted
         stale = [path for tree in policy["replaceTrees"] for path in self.files_in(tree)
                  if not protected(policy, path) and path.lower() not in wanted]
         self.check_destinations(tx, policy, stale)
@@ -1595,7 +1598,7 @@ class Installer:
             debug(f"remove obsolete {path}")
             self.progress("Removing obsolete package files", i, len(stale), path)
         if self.counts:
-            self.counts["removed"] = len(stale)
+            self.counts["removed"] = len(stale) + old
         for tree in policy["replaceTrees"]:
             self.prune_empty(tree, policy)
 

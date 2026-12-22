@@ -539,7 +539,7 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   await prune(store, policy, stale, listener);
   if (counts) {
     const replaced = tx.files.filter((file) => entries.has(key(file.path))).length;
-    counts.added -= replaced; counts.replaced += replaced; counts.removed = stale.length;
+    counts.added -= replaced; counts.replaced += replaced; counts.removed = stale.length + entries.size - replaced;
   }
   await placeGroup(store, tx, policy, where, moving, listener);
   // Every code and resource file, the unchanged ones too, is verified where it now is before the
