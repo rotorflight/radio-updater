@@ -385,6 +385,13 @@ class EmptyCard(unittest.TestCase):
                 self.installer.install(self.release, self.data)
                 self.assertTrue(any(written.startswith(STAGING) for written in self.store.writes))
                 self.assert_installed()
+                if path == ENTRY:
+                    # An empty folder named like a file of the package.
+                    shutil.rmtree(self.root / "SCRIPTS/RFSUITE")
+                    (self.root / ENTRY).unlink()
+                    (self.root / CODE[0]).mkdir(parents=True)
+                    self.installer.install(self.release, self.data)
+                    self.assert_installed()
                 shutil.rmtree(self.root / "SCRIPTS/RFSUITE")
                 (self.root / ENTRY).unlink()
 

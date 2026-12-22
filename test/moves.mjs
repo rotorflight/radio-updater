@@ -357,10 +357,27 @@ test("a direct installation that is interrupted is finished with the ZIP, and ke
   assert(!placed.some((path) => writes.includes(path) || writes.includes(STAGING + path)), "files in place are not written again");
 });
 
+test("a space check left behind by an interruption is removed before Resume writes", async () => {
+  const card = await emptyCard(MovingCard);
+  card.fault = (op, path) => { if (op === "remove" && path === "RFUPDATE/reserve.bin") throw new Error("Card removed"); };
+  await assert.rejects(installPackage(card, release, zip), /Card removed/);
+  card.fault = null;
+  assert.equal((await pendingTransaction(card)).phase, "staging");
+  assert.equal(await card.kind("RFUPDATE/reserve.bin"), "file");
+  card.operations = [];
+  await resumeInstallation(card, zip);
+  const gone = card.operations.findIndex(([op, path]) => op === "remove" && path === "RFUPDATE/reserve.bin");
+  const first = card.operations.findIndex(([op, path]) => op === "write" && path.startsWith(STAGING));
+  assert(gone >= 0 && gone < first);
+  assert.equal(await card.text(ENTRIES[0]), files[ENTRIES[0]]);
+});
+
 test("anything of the package on the card keeps the way through staging", async () => {
-  for (const path of [ENTRIES[0], ENTRIES[0] + "c", "SCRIPTS/RFSUITE/core/left.lua"]) {
+  for (const path of [ENTRIES[0], ENTRIES[0] + "c", "SCRIPTS/RFSUITE/core/left.lua", "SCRIPTS/RFSUITE/core/lib/feature.lua/"]) {
     const card = await emptyCard(MovingCard);
-    await card.put(path, "left over");
+    // The last one: an empty folder named like a file of the package.
+    if (path.endsWith("/")) { await card.put(path + "x", ""); await card.remove(path + "x"); card.operations = []; }
+    else await card.put(path, "left over");
     await installPackage(card, release, zip);
     assert(contentWrites(card).some(([, written]) => written.startsWith(STAGING)), path);
   }

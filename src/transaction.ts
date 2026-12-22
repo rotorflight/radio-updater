@@ -429,10 +429,10 @@ async function verifyCode(store: CardStore, tx: Transaction, policy: PackagePoli
   if (replaced) note("Replaced after the check: " + replaced + " files of the same size with other contents");
 }
 
-/** Whether the card holds nothing of this package yet: no entry file, nothing in the folders it owns. */
+/** Whether the card holds nothing of this package yet: no entry file and none of the folders it owns. */
 async function nothingInstalled(store: CardStore, policy: PackagePolicy): Promise<boolean> {
   for (const path of previousEntryPaths(policy)) if (await store.kind(path)) return false;
-  for (const tree of policy.replaceTrees) if ((await listFiles(store, tree)).some((path) => !protectedPath(policy, path))) return false;
+  for (const tree of policy.replaceTrees) if (await store.kind(tree, "directory")) return false;
   return true;
 }
 
@@ -541,6 +541,8 @@ export async function resumeInstallation(store: CardStore, bytes?: Uint8Array, l
     debug("Resume: journal phase " + tx.phase + ", " + tx.files.length + " files, " + (bytes ? "with" : "without") + " the ZIP");
     await verifyCard(store, policyFor(tx.release.packageId), guard, options);
     if (tx.phase === "staging" && !bytes) throw new Error("Provide the original ZIP to complete staging.");
+    // Left by an interruption during the space check, it would take the space the files need.
+    if (await store.kind(RESERVE)) await store.remove(RESERVE);
     const restage = async (original: Uint8Array) => {
       // The original archive can repair missing or damaged staging even after the
       // destructive boundary. Never downgrade an applying transaction to ready.

@@ -1428,10 +1428,10 @@ class Installer:
             note(f"Replaced after the check: {len(replaced)} files of the same size with other contents")
 
     def nothing_installed(self, policy):
-        """Whether the card holds nothing of this package yet: no entry file, nothing in the folders it owns."""
+        """Whether the card holds nothing of this package yet: no entry file and none of the folders it owns."""
         if any(self.store.kind(entry + suffix) for entry in policy["entryFiles"] for suffix in ("", "c", ".crswap", "c.crswap")):
             return False
-        return all(protected(policy, path) for tree in policy["replaceTrees"] for path in self.files_in(tree))
+        return not any(self.store.kind(tree) for tree in policy["replaceTrees"])
 
     def write_directly(self, tx, policy, contents):
         """A card without this package: there is no working installation to keep until the new one
@@ -1572,6 +1572,9 @@ class Installer:
             data = recover()
         if tx["phase"] == "staging" and data is None:
             raise ValueError("Provide the original ZIP to complete staging.")
+        # Left by an interruption during the web page's space check, it would take the space the files need.
+        if self.store.kind(RESERVE):
+            self.store.remove(RESERVE)
         where = None
         if data is not None and tx["phase"] != "complete":
             records, contents, _ = prepare(policy, tx["release"], data)
