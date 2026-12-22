@@ -174,7 +174,7 @@ class RunView:
             if step["state"] in ("running", "failed", "stopped") and step["total"]:
                 note.configure(text=f"{number(step['done'])} / {number(step['total'])}")
             elif step["id"] == "compare" and step["state"] == "done" and run.changed:
-                note.configure(text=t("step.changed", count=number(run.changed[0]), total=number(run.changed[1])))
+                note.configure(text=t("step.changed" if run.changed[0] < run.changed[1] else "step.changedAll", count=number(run.changed[0]), total=number(run.changed[1])))
             else:
                 note.configure(text="")
             if bar is not None:

@@ -617,6 +617,7 @@ async function installSelected(signal: AbortSignal) {
     const { bytes, verifiedBy } = await downloadZip(release, signal);
     // A download is not interrupted; Cancel takes effect once it is done, before the card is touched.
     if (signal.aborted) throw new Cancelled(t("status.downloadingAsset", { asset: release.asset }), false);
+    view.enter("compare");
     verified.push(release.asset + " (" + t(verifiedBy === "github" ? catalogueSource === "github" ? "verify.shortGithub" : "verify.shortBoth" : "verify.shortCatalogue") + ")");
     await service.install(release, bytes, progress, signal);
     installedNow++;

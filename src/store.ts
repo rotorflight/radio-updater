@@ -44,7 +44,7 @@ export function inOperation<T>(store: CardStore, work: () => Promise<T>): Promis
 /** The card is full. The browser cannot say how much is free, only that a write found no room, so the
  * error names what the whole installation needs. The desktop app reads the free space (core.SpaceError). */
 export class SpaceError extends Error {
-  constructor(readonly needed: number) { super("The card is full. The whole installation needs up to " + needed + " MB of free space on it."); this.name = "SpaceError"; }
+  constructor(readonly needed: number) { super("The card is full. The whole installation needs about " + needed + " MB of free space on it."); this.name = "SpaceError"; }
 }
 /** An action stopped by the pilot (the Cancel button), after the current file or step. `phase`: the
  * step it stopped in; `written`: whether the installation had begun to write to the card (then its

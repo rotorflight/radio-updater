@@ -62,7 +62,11 @@ export class RunView {
       this.stop();
     });
   }
-  clear(): void { this.stopTimer(); this.run = null; this.start = null; this.drawn = ""; this.show(false); }
+  /** Never throws: an action starts with it. */
+  clear(): void {
+    this.stopTimer(); this.run = null; this.start = null; this.drawn = "";
+    try { this.show(false); } catch (error) { debug("The plain status line could not be shown: " + String(error)); }
+  }
   get shown(): boolean { return !!this.run; }
   /** Again in the language chosen now. */
   redraw(): void { this.safely(() => { this.drawn = ""; this.draw(); }); }
@@ -75,7 +79,7 @@ export class RunView {
   private stopTimer(): void { window.clearInterval(this.timer); this.timer = 0; }
   private safely(work: () => void): void {
     try { work(); }
-    catch (error) { debug("The step display failed: " + String(error)); try { this.clear(); } catch { /* nothing to show */ } }
+    catch (error) { debug("The step display failed: " + String(error)); this.clear(); }
   }
   private show(on: boolean): void {
     const box = document.getElementById("run");
@@ -118,7 +122,7 @@ export class RunView {
     run.steps.forEach((step, i) => {
       const row = list.children[i]!, active = step.state === "running", ended = step.state === "failed" || step.state === "stopped";
       row.querySelector(".step-note")!.textContent = (active || ended) && step.total ? number(step.done) + " / " + number(step.total) :
-        step.id === "compare" && step.state === "done" && run.changed ? t("step.changed", { count: number(run.changed.count), total: number(run.changed.total) }) : "";
+        step.id === "compare" && step.state === "done" && run.changed ? t(run.changed.count < run.changed.total ? "step.changed" : "step.changedAll", { count: number(run.changed.count), total: number(run.changed.total) }) : "";
       const bar = row.querySelector("progress");
       if (bar) { bar.hidden = !step.total; bar.max = Math.max(1, step.total); bar.value = step.done; }
     });

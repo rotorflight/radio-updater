@@ -266,7 +266,7 @@
  "action.visible": "Die Seite ist wieder sichtbar.",
  "close.question": "Eine Installation läuft. Abbrechen und den Updater schließen?",
  "close.untouched": "Vom aktuellen Paket ist noch nichts auf die Karte geschrieben. Ändert sich das, bevor du antwortest, wähle später die Karte und drücke Installation fortsetzen.",
- "close.written": "Sie hält nach der aktuellen Datei an und ist dann nicht fertig. Lass die Karte verbunden, bis das Fenster geschlossen ist. Zum Abschließen startest du den Updater später neu, wählst die Karte und drückst Installation fortsetzen.",
+ "close.written": "Sie hält nach der aktuellen Datei an. Lass die Karte verbunden, bis das Fenster geschlossen ist. Ist die Installation dann noch nicht fertig, starte den Updater später, wähle die Karte und drücke Installation fortsetzen.",
  "close.closing": "Der Updater schließt nach der aktuellen Datei…",
  "error.cardCheck": "Die Karte ist vielleicht beschädigt. Wenn das wieder passiert, kopiere ihre Dateien auf den Computer und lass sie vom Betriebssystem prüfen. Windows: Rechtsklick auf das Laufwerk, Eigenschaften, Tools, Prüfen. macOS: Festplattendienstprogramm, Erste Hilfe. Linux: fsck auf der ausgehängten Karte.",
  "packages.clearCache": "Zwischenspeicher leeren",
@@ -289,7 +289,7 @@
  "step.verify": "Alles noch einmal prüfen",
  "step.finish": "Fertigstellen",
  "step.discard": "Vorbereitete Dateien entfernen",
- "step.changed": "{count} von {total} Dateien sind zu schreiben",
+ "step.changed": "Mindestens {count} von {total} Dateien sind zu schreiben",
  "state.untouched": "Von diesem Paket ist noch nichts geschrieben.",
  "state.oldWorks": "Deine alte Version funktioniert noch.",
  "state.notReplaced": "Es ist noch nichts ersetzt.",
@@ -314,5 +314,6 @@
  "reason.offline": "Der Katalog ist offline. Nur ein lokales ZIP lässt sich installieren.",
  "reason.nothingTicked": "Hake zuerst ein Paket an.",
  "reason.notReady": "Die angehakte Version ist gerade nicht verfügbar.",
- "reason.unsupported": "Dieser Browser kann nicht auf die Karte schreiben."
+ "reason.unsupported": "Dieser Browser kann nicht auf die Karte schreiben.",
+ "step.changedAll": "Alle {total} Dateien sind zu schreiben"
 }

@@ -15,7 +15,7 @@ export interface Run {
   /** The phase of the journal on the card, as last reported. */
   journal: Phase | null;
   steps: Step[];
-  /** From the comparison: files that have to be written, of all. */
+  /** From the comparison: files that have to be written, of all; the final check may add some of the same size. */
   changed: { count: number; total: number } | null;
 }
 export type CardState = "untouched" | "oldWorks" | "notReplaced" | "incomplete" | "finished" | "discard";

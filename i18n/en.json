@@ -266,7 +266,7 @@
  "action.visible": "The page is in view again.",
  "close.question": "An installation is running. Stop it and close the updater?",
  "close.untouched": "Nothing of the current package has been written to the card yet. If that changes before you answer, choose the card later and press Resume installation.",
- "close.written": "It stops after the current file and is then not finished. Leave the card connected until the window is closed. To finish later, start the updater, choose the card and press Resume installation.",
+ "close.written": "It stops after the current file. Leave the card connected until the window is closed. If the installation is not finished by then, start the updater later, choose the card and press Resume installation.",
  "close.closing": "The updater closes after the current file…",
  "error.cardCheck": "The card may be damaged. If this happens again, copy its files to the computer and have the operating system check it. Windows: right-click the drive, Properties, Tools, Check. macOS: Disk Utility, First Aid. Linux: fsck on the unmounted card.",
  "packages.clearCache": "Clear cache",
@@ -289,7 +289,7 @@
  "step.verify": "Check everything again",
  "step.finish": "Finish",
  "step.discard": "Remove the prepared files",
- "step.changed": "{count} of {total} files have to be written",
+ "step.changed": "At least {count} of {total} files have to be written",
  "state.untouched": "Nothing of this package has been written yet.",
  "state.oldWorks": "Your old version still works.",
  "state.notReplaced": "Nothing has been replaced yet.",
@@ -314,5 +314,6 @@
  "reason.offline": "The catalogue is offline. Only a local ZIP can be installed.",
  "reason.nothingTicked": "Tick a package first.",
  "reason.notReady": "The ticked version is not available right now.",
- "reason.unsupported": "This browser cannot write to the card."
+ "reason.unsupported": "This browser cannot write to the card.",
+ "step.changedAll": "All {total} files have to be written"
 }
