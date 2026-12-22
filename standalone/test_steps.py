@@ -1,0 +1,238 @@
+"""The steps of an installation as the pilot sees them: the shared cases, the sentences about the card
+against the card itself, and the window."""
+from pathlib import Path
+import json
+import tempfile
+import threading
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+import i18n
+from app import App, catalogue_path
+from core import CardStore, Catalogue, Installer, local_release, recognise
+from self_test import CATALOGUE, EDGE_CARD, SUITE, archive, populate
+from steps import Run, duration, end_state, grouped
+
+FILES = sum("/user/" not in path for path in SUITE)  # the pilot's own files are left out of a package
+MARKS = {"open": "o", "running": ">", "done": "x", "failed": "!", "stopped": "-"}
+
+
+def text(run):
+    return " ".join(MARKS[step["state"]] + step["id"] + (f":{step['done']}/{step['total']}" if step["total"] else "") for step in run.steps)
+
+
+class Shared(unittest.TestCase):
+    def test_the_steps_follow_the_reported_events_the_same_in_both_apps(self):
+        shared = json.loads(Path(__file__).resolve().parents[1].joinpath("test", "step-cases.json").read_text(encoding="utf-8"))
+        for case in shared["cases"]:
+            run = Run(**case["start"])
+            for phase, done, total, journal, steps, state in case["events"]:
+                run.observe(phase, done, total, journal)
+                self.assertEqual((text(run), run.card_state()), (steps, state), f"{case['name']}: {phase}")
+            self.assertEqual(run.changed and list(run.changed), case["changed"], case["name"])
+            self.assertEqual(run.way, case["way"], case["name"])
+        for pending, installed, began, expected in shared["ends"]:
+            self.assertEqual(end_state(pending, installed, began), expected)
+        for seconds, expected in shared["durations"]:
+            self.assertEqual(duration(seconds), expected)
+        for value, expected in shared["numbers"]:
+            self.assertEqual(grouped(value, "."), expected)
+
+    def test_a_report_without_a_journal_leaves_what_is_known(self):
+        run = Run("resume", installed=True, journal="staging")
+        run.observe("Building development package", 0, 1)
+        self.assertEqual((run.journal, run.card_state()), ("staging", "oldWorks"))
+        self.assertEqual(text(run), ">build olocate oprepare oplace overify ofinish")
+
+
+class OnTheCard(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        populate(self.root, EDGE_CARD)
+        self.policies = Catalogue(CATALOGUE).policies
+        self.data = archive(SUITE)
+        self.release = local_release("edgetx-suite", "x.zip", self.data)
+
+    def files(self):
+        return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+
+    def watched(self, run, action, broken=None):
+        """Runs an action and holds every sentence about the card against the card at that event."""
+        entry = self.root / "SCRIPTS/TOOLS/rfsuite.lua"
+        before, states, store = entry.read_bytes() if entry.exists() else None, [], CardStore(self.root)
+        write = store.write
+
+        def failing(path, *rest):
+            if broken and broken(path):
+                raise OSError("card gone")
+            return write(path, *rest)
+        store.write = failing
+
+        def report(phase, done, total, _detail):
+            run.observe(phase, done, total, installer.journal)
+            state = run.card_state()
+            states.append(state)
+            path = self.root / "RFUPDATE/transaction.json"
+            journal = json.loads(path.read_text(encoding="utf-8"))["phase"] if path.exists() else None
+            if state == "untouched":
+                self.assertIsNone(journal, phase)
+            if state in ("untouched", "oldWorks", "notReplaced"):
+                self.assertEqual(entry.read_bytes() if entry.exists() else None, before, f"{phase}: the old version is still complete")
+            if journal == "applying":
+                self.assertEqual(state, "incomplete", phase)
+        installer = Installer(self.policies, store, report)
+        error = None
+        try:
+            action(installer)
+        except OSError as reason:
+            error = reason
+        return installer, list(dict.fromkeys(states)), error
+
+    def test_what_the_display_says_about_the_card_is_true_of_the_card(self):
+        run = Run("staged", installed=True)
+        _, states, error = self.watched(run, lambda i: i.install(self.release, self.data), lambda path: path.startswith("RFUPDATE/staging/SCRIPTS/RFSUITE"))
+        self.assertIsNotNone(error)
+        self.assertEqual(states, ["untouched", "oldWorks"])
+        run = Run("resume", installed=True, journal="staging")
+        _, states, error = self.watched(run, lambda i: i.resume(self.data), lambda path: path.startswith("SCRIPTS/TOOLS/"))
+        self.assertIsNotNone(error)
+        self.assertEqual(states, ["oldWorks", "incomplete"])
+        run.end("failed")
+        self.assertEqual([step["id"] for step in run.steps if step["state"] == "failed"], ["finish"])
+        run = Run("resume", journal="applying")
+        installer, states, error = self.watched(run, lambda i: i.resume(None))
+        self.assertIsNone(error)
+        self.assertEqual(states, ["incomplete", "finished"])
+        self.assertTrue(all(step["state"] == "done" for step in run.steps))
+        self.assertIsNone(installer.counts, "a Resume does not know what the interrupted run found")
+        self.assertEqual(installer.total, FILES)
+
+    def test_the_summary_counts_what_the_installation_did_to_the_card(self):
+        (self.root / "SCRIPTS/TOOLS/rfsuite.luac").write_bytes(b"old bytecode")
+        for again in (False, True):
+            before = self.files()
+            installer, _, error = self.watched(Run("staged", installed=True), lambda i: i.install(self.release, self.data))
+            self.assertIsNone(error)
+            after, counts = self.files(), installer.counts
+            self.assertEqual(counts["added"], len(after.keys() - before.keys()))
+            self.assertEqual(counts["removed"], len(before.keys() - after.keys()))
+            self.assertEqual(counts["added"] + counts["replaced"] + counts["unchanged"], FILES)
+            if again:
+                self.assertEqual((counts["replaced"], counts["unchanged"]), (1, FILES - 1), "only the entry file is written again")
+
+    def test_a_file_replaced_after_the_check_counts_as_replaced(self):
+        self.watched(Run("staged"), lambda i: i.install(self.release, self.data))
+        name = next(path for path in SUITE if path.startswith("SCRIPTS/RFSUITE/core/"))
+        path = self.root / name
+        path.write_bytes(b"x" * path.stat().st_size)
+        installer, _, error = self.watched(Run("staged", installed=True), lambda i: i.install(self.release, self.data))
+        self.assertIsNone(error)
+        self.assertEqual((installer.counts["replaced"], installer.counts["unchanged"]), (2, FILES - 2))
+
+
+class Window(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"no display: {error}")
+        self.settings, self.card = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.saved = patch.object(i18n, "settings_path", lambda: Path(self.settings.name) / "settings.json")
+        self.saved.start()
+        self.errors = []
+        self.dialog = patch("app.messagebox.showerror", lambda _title, message, **_: self.errors.append(message))
+        self.dialog.start()
+        i18n.load("en")
+        populate(Path(self.card.name), EDGE_CARD)
+        self.app = App(self.root, Catalogue(catalogue_path()), first=False)
+        self.root.after(10, self.app.poll)
+        self.app.store = CardStore(self.card.name)
+        self.app.info = recognise(self.app.store)
+        self.app.render()
+        self.data = archive(SUITE)
+        self.release = local_release("edgetx-suite", "x.zip", self.data)
+
+    def tearDown(self):
+        if hasattr(self, "root"):
+            for pending in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+                self.root.after_cancel(pending)
+            self.root.destroy()
+            self.card.cleanup()
+            i18n.load("en")
+            self.saved.stop()
+            self.dialog.stop()
+            self.settings.cleanup()
+
+    def wait(self, condition, seconds=10):
+        late = [False]
+        self.root.after(int(seconds * 1000), lambda: late.__setitem__(0, True))
+        while not condition():
+            self.assertFalse(late[0], "timed out")
+            self.root.update()
+
+    def install(self, before=lambda: None):
+        installer = self.app.installer()
+
+        def run():
+            self.app.tell_view("begin", **self.app.package_about(self.release), way="staged")
+            before()
+            installer.install(self.release, self.data)
+            self.app.tell_view("summary", installer.total, installer.counts)
+        self.app.worker(run, lambda _result: self.app.status.set("Installation complete."), stop=installer.stop)
+
+    def test_the_steps_take_the_place_of_the_status_line_and_stay_with_the_summary(self):
+        gate = threading.Event()
+        self.install(lambda: gate.wait(10))
+        self.wait(lambda: self.app.view.run is not None)
+        self.assertTrue(self.app.run_box.winfo_manager())
+        self.assertFalse(self.app.progress.winfo_manager())
+        self.assertFalse(self.app.status_label.winfo_manager())
+        self.assertIn("You can cancel.", self.app.view.state["text"])
+        gate.set()
+        self.wait(lambda: not self.app.busy)
+        self.assertEqual(self.errors, [])
+        self.assertTrue(all(step["state"] == "done" for step in self.app.view.run.steps))
+        self.assertRegex(self.app.view.outcome["text"], r"\d+ files new, \d+ replaced, \d+ unchanged, \d+ removed\.\nEject the card")
+        self.assertRegex(self.app.view.time["text"], r"^Took \d+:\d\d$")
+        self.assertTrue(self.app.status_label.winfo_manager())
+        # The outcome of one action is not shown beside the next.
+        self.app.worker(lambda: None)
+        self.assertIsNone(self.app.view.run)
+        self.assertTrue(self.app.progress.winfo_manager())
+        self.wait(lambda: not self.app.busy)
+
+    def test_an_error_names_the_step_the_card_and_what_to_press(self):
+        def broken(installer, *_):
+            installer.progress("Verifying code and resources", 1, 4, "")
+            raise OSError("card gone")
+        with patch.object(Installer, "verify_code", broken):
+            self.install()
+            self.wait(lambda: not self.app.busy)
+        self.assertEqual([step["id"] for step in self.app.view.run.steps if step["state"] == "failed"], ["verify"])
+        self.assertIn("The software on the card is incomplete. Press \"Resume installation\"", self.app.view.outcome["text"])
+        self.assertIn("card gone", self.app.status.get())
+
+    def test_the_outcome_is_still_there_in_another_language(self):
+        self.install()
+        self.wait(lambda: not self.app.busy)
+        self.app.language.set("Deutsch")
+        self.app.change_language()
+        self.assertIn("Dateien neu", self.app.view.outcome["text"])
+        self.assertRegex(self.app.view.time["text"], r"^Dauer ")
+
+    def test_a_display_that_fails_does_not_stop_the_installation(self):
+        with patch("run_view.RunView.draw", side_effect=RuntimeError("no such font")):
+            self.install()
+            self.wait(lambda: not self.app.busy)
+        self.assertEqual(self.errors, [])
+        self.assertIsNone(self.app.view.run)
+        self.assertTrue(self.app.progress.winfo_manager(), "the plain status line is back")
+        self.assertIn("edgetx-suite", self.app.info["packages"])
+        self.assertIsNone(self.app.pending)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -20,6 +20,7 @@ TEXT = "#131516"
 MUTED = "#545c64"
 SUCCESS = "#197040"
 WARNING = "#8a5300"
+DANGER = "#a4262c"
 IDLE = "#a7b3b9"
 
 
@@ -50,6 +51,8 @@ def apply(root):
     style.configure("Title.TLabel", background=SURFACE, foreground=TEXT, font=(name, 12, "bold"))
     style.configure("Intro.TLabel", background=BG, foreground=TEXT, font=(name, 20, "bold"))
     style.configure("Strong.TLabel", background=SURFACE, foreground=TEXT, font=(name, 10, "bold"))
+    style.configure("StepMark.TLabel", background=SURFACE, foreground=ACCENT, font=base)
+    style.configure("StepFailed.TLabel", background=SURFACE, foreground=DANGER, font=(name, 10, "bold"))
     style.configure("Wordmark.TLabel", background=CHROME, foreground="#ffffff", font=(name, 12, "bold"))
     style.configure("Mark.TLabel", background=ACCENT, foreground="#ffffff", font=(name, 9, "bold"), padding=(7, 4))
     style.configure("Subtitle.TLabel", background=CHROME, foreground=CHROME_MUTED, font=(name, 9))

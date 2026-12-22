@@ -28,6 +28,8 @@ COUNTED = {"Comparing with the card", "Verifying staging", "Staging package", "R
            "Installing code and resources", "Verifying code and resources", "Restoring entry files",
            "Verifying installation", "Removing temporary files"}
 
+KEEP = object()  # an event that says nothing about the journal
+
 
 def _step(name):
     return {"id": name, "state": "open", "done": 0, "total": 0}
@@ -64,11 +66,12 @@ class Run:
             step["state"] = "done" if i < at else "running" if i == at else "open"
         return current
 
-    def observe(self, phase, done, total, journal=None):
+    def observe(self, phase, done, total, journal=KEEP):
         name = PHASES.get(phase)
         if name is None:
             return
-        self.journal = journal
+        if journal is not KEEP:
+            self.journal = journal
         if self.way == "discard":
             name = "discard"
         elif self.way == "resume" and name == "compare":
