@@ -1405,6 +1405,7 @@ class App:
             detail += "\n" + t("confirm.rebuild", commit=source["commit"])
         if self.confirm(detail):
             installer = self.installer()
+            installer.written = True  # an unfinished installation is on the card already
 
             def recover():
                 # Only asked for when a file is neither staged nor in place: the release again from
@@ -1420,7 +1421,6 @@ class App:
                 return cached_development_zip(original)
 
             def run():
-                installer.written = True  # an unfinished installation is on the card already
                 self.tell_view("begin", **self.package_about(original), way="resume", journal=tx["phase"])
                 if path:
                     data = read_zip(path)
@@ -1449,6 +1449,7 @@ class App:
     def cancel(self):
         if self.pending and self.confirm(t("confirm.cancelDesktop")):
             installer, about, phase = self.installer(), self.package_about(self.pending["release"]), self.pending["phase"]
+            installer.written = True
 
             def discard():
                 self.tell_view("begin", **about, way="discard", journal=phase)

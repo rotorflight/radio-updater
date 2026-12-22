@@ -1,6 +1,7 @@
 """Closing the window during an installation: the pilot is asked, the installation stops after the
 current file as with Cancel, and only then the window goes."""
 import errno
+import gc
 from pathlib import Path
 import tempfile
 import threading
@@ -62,6 +63,8 @@ class Closing(unittest.TestCase):
             for pending in self.root.tk.splitlist(self.root.tk.call("after", "info")):
                 self.root.after_cancel(pending)
             self.root.destroy()
+        self.app = None
+        gc.collect()  # here and not in the thread of a later test: Tk objects may only go in this one
 
     def ask(self, _title, text, **_):
         self.questions.append(text)
@@ -115,6 +118,21 @@ class Closing(unittest.TestCase):
         self.assertIn("Nothing of the current package has been written to the card yet.", self.questions[0])
         gate.set()
         self.wait(lambda: not self.app.busy)
+
+    def test_closing_right_after_resume_or_discard_knows_the_card_holds_an_unfinished_installation(self):
+        release = dict(local_release("lua-scripts", "local.zip", archive(LUA)))
+        self.app.pending = dict(phase="applying", release=release)
+        with patch.object(self.app, "confirm", return_value=True), patch.object(threading.Thread, "start"):
+            for action in (lambda: self.app.resume(False), self.app.cancel):
+                self.app.busy = False
+                action()  # its thread has not run yet
+                self.app.close()
+                self.app.stop.clear()
+                self.app.closing = False
+                self.assertIn("press Resume installation", self.questions[-1])
+                self.assertNotIn("Nothing of the current package", self.questions[-1])
+        self.assertEqual(len(self.questions), 2)
+        self.app.busy = False
 
     def test_an_action_without_cancel_is_waited_for_and_an_idle_window_just_closes(self):
         gate = threading.Event()
