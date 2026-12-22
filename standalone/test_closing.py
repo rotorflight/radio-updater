@@ -141,6 +141,34 @@ class Closing(unittest.TestCase):
         self.assertEqual(len(self.questions), 2)
         self.app.busy = False
 
+    def test_closing_while_a_discard_removes_files_says_that_it_runs_to_its_end(self):
+        self.install()
+        self.app.stop_action()
+        self.store.go.set()
+        self.wait(lambda: not self.app.busy)
+        self.app.pending = Installer(self.app.catalog.policies, self.store).pending()
+        self.assertEqual(self.app.pending["phase"], "staging")
+        reached, go, remove = threading.Event(), threading.Event(), self.store.remove
+
+        def slow_remove(*args, **options):
+            reached.set()
+            go.wait(10)
+            return remove(*args, **options)
+        with patch.object(self.store, "remove", slow_remove), patch.object(self.app, "confirm", return_value=True):
+            self.app.cancel()
+            self.wait(reached.is_set)
+            self.answer = True
+            self.app.close()
+            question, status, gone = self.questions[-1], self.app.status.get(), self.gone
+            go.set()
+            self.wait(lambda: self.gone)
+        self.assertIn("The prepared files are being removed.", question)
+        self.assertNotIn("Nothing of the current package", question)
+        self.assertIn("as soon as the prepared files are removed", status)
+        self.assertFalse(gone, "not before the files are removed")
+        self.assertIsNone(Installer(self.app.catalog.policies, CardStore(self.card.name)).pending(), "the discard ran to its end")
+        self.assertEqual(self.errors, [])
+
     def test_an_action_without_cancel_is_waited_for_and_an_idle_window_just_closes(self):
         gate = threading.Event()
         self.app.worker(lambda: gate.wait(10))

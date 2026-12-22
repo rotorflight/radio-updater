@@ -347,7 +347,8 @@ class App:
         self.pending = None
         self.busy = False
         self.stop = None  # the Cancel of the running action on the card, if it has one
-        self.running = None  # the Installer of the last action on the card
+        self.prepared = None  # the Installer made last
+        self.running = None  # the Installer of the running action, if it has one
         self.closing = self.asking = False  # the pilot chose to close during an installation; is being asked
         # Kept when the window is rebuilt in another language: background lookups still report here.
         self.events = getattr(self, "events", None) or queue.Queue()
@@ -832,6 +833,8 @@ class App:
         if self.view.over:  # what an earlier action left there
             self.view.clear()
         self.stop = stop
+        # Noted here: a discard gives up its Cancel (`Installer.stop`) once it removes files.
+        self.running = self.prepared if stop is not None and self.prepared is not None and self.prepared.stop is stop else None
         self.installed_now = 0  # packages this action has finished installing
         self.last_phase = ""
         self.availability()
@@ -858,7 +861,7 @@ class App:
     def installer(self):
         """An Installer for one action on the card, with its own Cancel."""
         installer = Installer(self.catalog.policies, self.store, lambda *event: self.report(*event, installer.journal), threading.Event())
-        self.running = installer
+        self.prepared = installer
         return installer
 
     def poll(self):
@@ -1479,7 +1482,7 @@ class App:
             messagebox.showinfo(t("app.title"), t("status.wait"))
             return
         if self.busy:
-            running = self.running if self.running is not None and self.running.stop is self.stop else None
+            running = self.running
             # A discard that has begun to remove files runs to its end.
             discarding = running is not None and running.discarding
             question = (("close.questionDiscard", "close.discarding") if discarding else

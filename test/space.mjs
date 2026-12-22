@@ -51,7 +51,9 @@ test("where the browser copies instead of moving, the second copy is counted", a
   const noMove = (card) => { card.canMove = () => false; };
   const moveFails = (card) => { card.move = async () => { throw new Error("NotSupportedError"); }; };
   for (const { where, prepare } of [{ where: "RFUPDATE/staging/", prepare: noMove }, { where: "RFUPDATE/reserve.bin", prepare: noMove },
-    { where: "RFUPDATE/reserve.bin", prepare: moveFails }]) {
+    { where: "RFUPDATE/staging/", prepare: moveFails }, { where: "RFUPDATE/reserve.bin", prepare: moveFails },
+    // Staging runs before moving was tried on this card, so nothing is known about it yet.
+    { where: "RFUPDATE/staging/", prepare: () => {} }]) {
     const card = await edgetxCard(FullCard); prepare(card);
     card.full = (path) => path.startsWith(where);
     const error = await installPackage(card, bigRelease, big).catch((reason) => reason);
@@ -62,6 +64,11 @@ test("where the browser copies instead of moving, the second copy is counted", a
     const again = await resumeInstallation(card, big).catch((reason) => reason);
     assert.equal(again.needed, error.needed, "a Resume says the same");
   }
+  // Moving was tried and works: no second copy.
+  const moves = await edgetxCard(FullCard);
+  moves.full = (path) => path === "RFUPDATE/reserve.bin";
+  const probed = await installPackage(moves, bigRelease, big).catch((reason) => reason);
+  assert.equal(probed.needed, spaceNeeded(await pendingTransaction(moves)));
   // A card without the package is written straight: no second copy.
   const card = new FullCard(); await card.put("RADIO/radio.yml", "board: tx16smk3\nsemver: 2.12.6\n"); noMove(card);
   card.full = (path) => path.startsWith("SCRIPTS/RFSUITE/");

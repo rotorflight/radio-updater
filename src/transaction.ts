@@ -284,8 +284,9 @@ export function spaceNeeded(tx: Transaction, copying = false): number {
   const files = [...written, ...twice, ...copied, ...repairReserve(tx)];
   return Math.ceil(files.reduce((sum, file) => sum + Math.ceil(file.size / CLUSTER) * CLUSTER, 0) / (1024 * 1024));
 }
-/** Whether staged files are moved into place; if not, they are copied. */
-interface Moving { on: boolean }
+/** `on`: staged files are moved into place; if not, they are copied. `sure`: that is known, not only
+ * expected; until then the second copy counts as needed. */
+interface Moving { on: boolean; sure: boolean }
 const movable = (store: CardStore) => !!store.move && (store.canMove?.() ?? true);
 /** A write that found no room on the card names the space the installation needs. */
 async function namingSpace<T>(tx: Transaction, moving: Moving, work: () => Promise<T>): Promise<T> {
@@ -293,7 +294,7 @@ async function namingSpace<T>(tx: Transaction, moving: Moving, work: () => Promi
   catch (error) {
     if ((error as { name?: unknown } | null)?.name !== "QuotaExceededError") throw error;
     debug("The card is full: " + String(error));
-    throw new SpaceError(spaceNeeded(tx, !moving.on));
+    throw new SpaceError(spaceNeeded(tx, !(moving.on && moving.sure)));
   }
 }
 
@@ -536,7 +537,7 @@ async function apply(store: CardStore, tx: Transaction, moving: Moving, listener
   // still staged is copied and the space for that is probed first, as before.
   // The entry files are always copied, so their space is probed too, before any entry is removed;
   // so is the space the final check needs to replace files (only while the package is at hand).
-  if (moving.on) moving.on = await moveWorks(store);
+  if (moving.on) moving.on = moving.sure = await moveWorks(store);
   await capacityProbe(store, [...tx.files.filter((file) => where.get(file.path) === "staged" && (!moving.on || isEntry(policy, file.path))),
     ...(prepared ? repairReserve(tx) : [])], listener);
   // Persist the destructive boundary before removing a single installed entry.
@@ -579,12 +580,12 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
     guard.run.tx = tx; guard.run.counts = counts;
     // The last moment nothing is on the card yet.
     if (options.signal?.aborted) throw new Cancelled(guard.run.phase, false);
-    const moving = { on: movable(store) };
+    const moving: Moving = { on: movable(store), sure: false };
     await namingSpace(tx, moving, async () => {
       await saveState(store, tx, "staging", guard.run);
       const policy = policyFor(release.packageId);
       if (await nothingInstalled(store, policy)) {
-        moving.on = true; // written straight to its place: nothing is copied
+        moving.on = moving.sure = true; // written straight to its place: nothing is copied
         await writeDirectly(store, tx, prepared, policy, report, counts);
       } else await apply(store, tx, moving, report, await stage(store, tx, prepared, report, true), prepared, counts);
     });
@@ -612,7 +613,7 @@ export async function resumeInstallation(store: CardStore, bytes?: Uint8Array, l
       const prepared = await preparePackage(tx.release, original);
       return stage(store, tx, prepared, report);
     };
-    const moving = { on: movable(store) };
+    const moving: Moving = { on: movable(store), sure: false };
     await namingSpace(tx, moving, async () => {
       const located = bytes && tx.phase !== "complete" ? await restage(bytes) : undefined;
       try { await apply(store, tx, moving, report, located); }
