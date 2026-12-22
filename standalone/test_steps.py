@@ -239,7 +239,7 @@ class Window(unittest.TestCase):
         self.wait(lambda: not self.app.busy)
         self.app.language.set("Deutsch")
         self.app.change_language()
-        self.assertIn("Dateien neu", self.app.view.outcome["text"])
+        self.assertIn("ersetzt", self.app.view.outcome["text"])
         self.assertRegex(self.app.view.time["text"], r"^Dauer ")
 
     def test_a_display_that_fails_does_not_stop_the_installation(self):

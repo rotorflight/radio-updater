@@ -16,7 +16,7 @@ class FullCard extends MovingCard {
 }
 
 test("a full card names the space the whole installation needs, wherever the write failed", async () => {
-  for (const [where, phase] of [["RFUPDATE/staging/", "staging"], ["RFUPDATE/reserve.bin", "ready"]]) {
+  for (const [where, phase] of Object.entries({ "RFUPDATE/staging/": "staging", "RFUPDATE/reserve.bin": "ready" })) {
     const card = await edgetxCard(FullCard);
     card.full = (path) => path.startsWith(where);
     const error = await installPackage(card, release, suite).catch((reason) => reason);

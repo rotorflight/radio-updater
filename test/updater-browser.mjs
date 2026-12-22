@@ -480,7 +480,7 @@ try {
   check(/ files new, .* replaced, .* unchanged, .* removed\./.test(ended.outcome) && /^Took \d+:\d\d$/.test(ended.time) && /package \d of \d|\d/.test(ended.title),
     "at the end the summary names the files and the time: " + ended.outcome);
   await edge.page.locator("#ui-language").selectOption("de");
-  await edge.page.waitForFunction(() => /Dateien neu/.test(document.querySelector("#run-outcome").textContent) && !document.querySelector("#ui-language").disabled);
+  await edge.page.waitForFunction(() => / ersetzt, /.test(document.querySelector("#run-outcome").textContent) && !document.querySelector("#ui-language").disabled);
   check(await edge.page.locator("#action-bar").isVisible() && await edge.page.locator("#result").isVisible(), "the outcome is still there in another language");
   await edge.page.locator("#ui-language").selectOption("en");
   await edge.page.waitForFunction(() => / files new/.test(document.querySelector("#run-outcome").textContent) && !document.querySelector("#ui-language").disabled);

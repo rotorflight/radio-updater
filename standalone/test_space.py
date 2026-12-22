@@ -45,7 +45,9 @@ class SpaceTests(unittest.TestCase):
         self.assertEqual(str(error), "Not enough free space on the card: 21 MB more are needed.")
         i18n.load("de")
         self.addCleanup(i18n.load, "en")
-        self.assertEqual(App.error_text(error), "Auf der Karte ist nicht genug Platz frei. Die Installation braucht 31 MB, es fehlen 21 MB.")
+        text = App.error_text(error)
+        self.assertEqual(text, i18n.t("error.space", needed="31", missing="21"))
+        self.assertIn("es fehlen 21 MB", text)
 
 
 if __name__ == "__main__":
