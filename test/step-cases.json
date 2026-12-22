@@ -197,16 +197,16 @@
       ["Checking the card", 1, 1, null, ">compare oprepare oplace overify ofinish", "untouched"] ] }
   ],
   "ends": [
-    ["staging", true, true, "end.oldWorks"],
-    ["ready", true, true, "end.oldWorks"],
-    ["ready", false, true, "end.notReplaced"],
-    ["applying", true, true, "end.incomplete"],
-    ["applying", false, true, "end.incomplete"],
-    ["complete", true, true, "end.finished"],
+    ["staging", true, true, "end.oldWorks", false],
+    ["ready", true, true, "end.oldWorks", false],
+    ["ready", false, true, "end.notReplaced", false],
+    ["applying", true, true, "end.incomplete", false],
+    ["applying", false, true, "end.incomplete", false],
+    ["complete", true, true, "end.finished", true],
     ["complete", true, true, "end.unchecked", false],
-    [null, true, false, "end.untouched"],
-    [null, true, true, "end.none"],
-    ["unreadable", true, false, "end.unreadable"]
+    [null, true, false, "end.untouched", false],
+    [null, true, true, "end.none", false],
+    ["unreadable", true, false, "end.unreadable", false]
   ],
   "durations": [
     [0, "0:00"], [65, "1:05"], [3599, "59:59"], [3723, "1:02:03"]],

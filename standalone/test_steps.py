@@ -32,8 +32,8 @@ class Shared(unittest.TestCase):
                 self.assertEqual((text(run), run.card_state()), (steps, state), f"{case['name']}: {phase}")
             self.assertEqual(run.changed and list(run.changed), case["changed"], case["name"])
             self.assertEqual(run.way, case["way"], case["name"])
-        for pending, installed, began, expected, *checked in shared["ends"]:
-            self.assertEqual(end_state(pending, installed, began, *checked), expected)
+        for pending, installed, began, expected, checked in shared["ends"]:
+            self.assertEqual(end_state(pending, installed, began, checked), expected)
         for seconds, expected in shared["durations"]:
             self.assertEqual(duration(seconds), expected)
         for value, expected in shared["numbers"]:
@@ -125,7 +125,7 @@ class OnTheCard(unittest.TestCase):
 
     def test_a_finished_installation_whose_files_no_longer_check_out_is_not_called_in_place(self):
         run = Run("staged", installed=True)
-        with patch.object(Installer, "cleanup", side_effect=OSError("card gone")):
+        with patch.object(CardStore, "clear_tree", side_effect=OSError("card gone")):
             _, _, error = self.watched(run, lambda i: i.install(self.release, self.data))
         self.assertIsNotNone(error)
         journal = self.root / "RFUPDATE/transaction.json"
@@ -139,6 +139,11 @@ class OnTheCard(unittest.TestCase):
             installer.resume()
         self.assertEqual(set(seen), {"checking"})
         self.assertEqual(end_state("complete", True, True, run.checked), "end.unchecked")
+        run = Run("discard", installed=True, journal="ready")
+        installer = Installer(self.policies, CardStore(self.root), lambda phase, done, total, _detail: run.observe(phase, done, total, "complete"))
+        with self.assertRaises(ValueError):
+            installer.cancel()
+        self.assertEqual(end_state("complete", True, True, run.checked), "end.unchecked", "refused: finished by another run")
 
     def test_a_removed_file_counts_once_also_an_entry_file_inside_a_folder_of_the_package(self):
         with tempfile.TemporaryDirectory() as folder:

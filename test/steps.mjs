@@ -64,14 +64,14 @@ test("what the display says about the card is true of the card", async () => {
   assert.match(String(first.error), /card gone/);
   endRun(run, "failed");
   assert.equal(run.steps.find((step) => step.state === "failed").id, "prepare");
-  assert.equal(endState((await pendingTransaction(card))?.phase ?? null, true, true), "end.oldWorks");
+  assert.equal(endState((await pendingTransaction(card))?.phase ?? null, true, true, run.checked), "end.oldWorks");
   card.fails = (path) => path.startsWith("SCRIPTS/TOOLS/");
   run = startRun("resume", { installed: true, journal: "staging" });
   const second = await watched(card, run, (listener) => resumeInstallation(card, suite, listener));
   assert.match(String(second.error), /card gone/);
   endRun(run, "failed");
   assert.equal(run.steps.find((step) => step.state === "failed").id, "finish");
-  assert.equal(endState((await pendingTransaction(card)).phase, true, true), "end.incomplete");
+  assert.equal(endState((await pendingTransaction(card)).phase, true, true, run.checked), "end.incomplete");
   card.fails = null;
   run = startRun("resume", { installed: false, journal: "applying" });
   const third = await watched(card, run, (listener) => resumeInstallation(card, undefined, listener));
@@ -132,6 +132,9 @@ test("a finished installation whose files no longer check out is not called in p
   assert.match(String(second.error), /verification failed/);
   assert.deepEqual(second.seen, ["checking"]);
   assert.equal(endState(await journalOn(card), true, true, run.checked), "end.unchecked");
+  run = startRun("discard", { installed: true, journal: "ready" });
+  await watched(card, run, (listener) => cancelInstallation(card, listener));
+  assert.equal(endState(await journalOn(card), true, true, run.checked), "end.unchecked", "refused: finished by another run");
   // Also when the page had read the journal before another one finished the installation.
   run = startRun("resume", { installed: true, journal: "ready" });
   await watched(card, run, (listener) => resumeInstallation(card, undefined, listener));

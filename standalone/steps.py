@@ -39,7 +39,7 @@ class Run:
     """way: "staged" (beside a version that keeps working), "direct" (onto a card without the package),
     "resume" or "discard". installed: whether the card holds an installed version, as read before the
     run. journal: the phase of the journal on the card, as last reported; for a Resume the one it starts
-    from. checked: False for a Resume until it has read the files in place: a journal that says
+    from. checked: whether this run has read the installed files itself: a journal that says
     "complete" is no proof. source: "download" or "build", if getting the package is part of the run. The list is what the
     run is expected to do; the events correct it."""
 
@@ -50,7 +50,7 @@ class Run:
                      "staging": ["locate", "prepare", "place", "verify", "finish"]}.get(journal, ["locate", "place", "verify", "finish"])
         self.way, self.installed, self.journal = way, installed, journal
         self.steps = [_step(name) for name in ([source] if source else []) + names]
-        self.checked = way != "resume"
+        self.checked = False
         self.changed = None  # from the comparison: (files that have to be written, of all); the final check may add some of the same size
 
     def enter(self, name):
@@ -74,7 +74,8 @@ class Run:
             return
         if journal is not KEEP:
             self.journal = journal
-        if phase in ("Removing temporary files", "Installation complete"):
+        # Reported only after the last check, except by a discard, which checks nothing.
+        if self.way != "discard" and phase in ("Removing temporary files", "Installation complete"):
             self.checked = True
         if self.way == "discard":
             name = "discard"
@@ -125,7 +126,7 @@ class Run:
 UNREADABLE = "unreadable"
 
 
-def end_state(pending, installed, began, checked=True):
+def end_state(pending, installed, began, checked):
     """After a run that failed or was cancelled, from the journal read from the card again: None when it
     holds none, UNREADABLE when the card could not be read. began: the run had written to the card;
     checked: see Run."""
