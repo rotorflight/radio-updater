@@ -111,6 +111,11 @@ class Downloads(unittest.TestCase):
         zips.clear()
         self.assertEqual(list(zips.folder.iterdir()), [other])
 
+    def test_a_zip_that_could_not_be_kept_leaves_nothing_behind(self):
+        with patch("zip_cache.os.replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.download(DATA), DATA)
+        self.assertEqual(list(Path(self.folder.name).iterdir()), [])
+
     def test_a_folder_that_cannot_be_used_does_not_fail_the_download(self):
         blocked = Path(self.folder.name) / "file"
         blocked.write_text("x")

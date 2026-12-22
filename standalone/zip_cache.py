@@ -34,16 +34,23 @@ class ZipCache:
 
     def put(self, release, data):
         """Keeps a verified ZIP and lets the package's previous one go."""
+        part = None
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             for kept in self.folder.glob(f"{release['packageId']}-*.zip"):
                 kept.unlink(missing_ok=True)
             with tempfile.NamedTemporaryFile(dir=self.folder, suffix=".part", delete=False) as handle:
+                part = Path(handle.name)
                 handle.write(data)
-            os.replace(handle.name, self.path(release))
+            os.replace(part, self.path(release))
             debug(f"Kept for the next time: {release['asset']}")
         except OSError as error:
             debug(f"ZIP not kept: {error}")
+            try:
+                if part:
+                    part.unlink(missing_ok=True)
+            except OSError:
+                pass  # "Clear cache" removes it
 
     def drop(self, release):
         try:

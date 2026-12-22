@@ -3,6 +3,12 @@ export const decoder = new TextDecoder("utf-8", { fatal: true });
 export function arrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return Uint8Array.from(bytes).buffer;
 }
+/** The pilot's own ZIP. If the computer cannot read it, that is an error of this file and never one of
+ * the card (card-fault.ts goes by the browser's error names). */
+export async function readOwnZip(file: Blob): Promise<Uint8Array> {
+  try { return new Uint8Array(await file.arrayBuffer()); }
+  catch (error) { throw new Error(error instanceof Error ? error.message : String(error)); }
+}
 export async function sha256(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", arrayBuffer(bytes)));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");

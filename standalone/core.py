@@ -515,10 +515,7 @@ class Catalogue:
         elif remote:
             data = traced(f"download {release['asset']}", lambda: fetch_archive(self.urls[release["file"]], release, retrying))
         else:
-            def bundled():
-                with (self.directory / release["file"]).open("rb") as handle:
-                    return handle.read(release["size"] + 1)
-            data = traced(f"read the bundled {release['asset']}", bundled)
+            data = traced(f"read the bundled {release['asset']}", lambda: read_local(self.directory / release["file"], release["size"] + 1))
         assert_archive(release, data)
         debug(f"{'Kept' if kept is not None else 'Download'} {release['asset']}: {len(data)} bytes; size and SHA-256 match the catalogue")
         if self.source == "Hosted catalogue" and "githubAssetId" in release:
@@ -567,6 +564,16 @@ def connection_lost(error):
     if isinstance(error, HTTPError) or isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError):
         return False
     return isinstance(error, (OSError, http.client.HTTPException))
+
+
+def read_local(path, limit):
+    """A ZIP on the computer. If it cannot be read, that is an error of this file and never one of the
+    card (card_fault.py goes by the system's error numbers)."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(limit)
+    except OSError as error:
+        raise ValueError(str(error)) from error
 
 
 def fetch_archive(url, release, retrying=lambda *_: None):

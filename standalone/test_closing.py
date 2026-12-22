@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import i18n
-from app import App, catalogue_path
+from app import App, catalogue_path, read_zip
 from card_fault import may_be_card_fault
 from core import CardStore, Catalogue, Installer, SourceMissing, local_release, recognise
 from self_test import EDGE_CARD, LUA, archive, populate
@@ -158,6 +158,12 @@ class Closing(unittest.TestCase):
         gate.set()
         self.root.after(1, self.app.poll)
         self.wait(lambda: not self.app.busy)
+
+    def test_a_zip_the_computer_cannot_read_says_nothing_about_the_card(self):
+        with patch("builtins.open", side_effect=OSError(errno.EIO, "Input/output error")), self.assertRaises(ValueError) as raised:
+            read_zip("own.zip")
+        self.assertIn("Input/output error", str(raised.exception))
+        self.assertFalse(may_be_card_fault(raised.exception))
 
     def test_an_error_of_the_card_names_the_check_of_the_operating_system(self):
         def fail(error):
