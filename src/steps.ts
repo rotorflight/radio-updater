@@ -14,13 +14,15 @@ export interface Run {
   installed: boolean;
   /** The phase of the journal on the card, as last reported. */
   journal: Phase | null;
+  /** Whether this run has reported that phase itself; until then it is the one read before the run. */
+  read: boolean;
   /** Whether this run has read the installed files itself: a journal that says "complete" is no proof. */
   checked: boolean;
   steps: Step[];
   /** From the comparison: files that have to be written, of all; the final check may add some of the same size. */
   changed: { count: number; total: number } | null;
 }
-export type CardState = "untouched" | "oldWorks" | "notReplaced" | "incomplete" | "checking" | "finished" | "discard";
+export type CardState = "untouched" | "unread" | "oldWorks" | "notReplaced" | "incomplete" | "checking" | "finished" | "discard";
 
 const ORDER: readonly StepId[] = ["download", "build", "locate", "compare", "prepare", "place", "verify", "finish", "discard"];
 const PHASES: Readonly<Record<string, StepId>> = {
@@ -58,7 +60,7 @@ export function startRun(way: Way, { installed = false, journal = null, source =
     way === "staged" ? ["compare", "prepare", "place", "verify", "finish"] :
     journal === "complete" ? ["locate", "finish"] :
     journal === "staging" ? ["locate", "prepare", "place", "verify", "finish"] : ["locate", "place", "verify", "finish"];
-  return { way, installed, journal, checked: false, steps: [...(source ? [source] : []), ...ids].map(step), changed: null };
+  return { way, installed, journal, read: false, checked: false, steps: [...(source ? [source] : []), ...ids].map(step), changed: null };
 }
 
 /** The run is at this step now: those before it are done, those after it are still to come. */
@@ -78,7 +80,7 @@ export function enterStep(run: Run, id: StepId): Step {
 export function observe(run: Run, event: { phase: string; done: number; total: number; journal?: Phase | null }): void {
   const mapped = Object.hasOwn(PHASES, event.phase) ? PHASES[event.phase]! : null;
   if (!mapped) return;
-  if (event.journal !== undefined) run.journal = event.journal;
+  if (event.journal !== undefined) { run.journal = event.journal; run.read = true; }
   // Reported only after the last check, except by a discard, which checks nothing.
   if (run.way !== "discard" && (event.phase === "Removing temporary files" || event.phase === "Installation complete")) run.checked = true;
   const id = run.way === "discard" ? "discard" : run.way === "resume" && mapped === "compare" ? "locate" : mapped;
@@ -110,6 +112,7 @@ export function cardState(run: Run): CardState {
   const placing = run.steps.some((entry) => entry.id === "place" && entry.state === "running");
   if (run.journal === "applying" || (run.journal && placing)) return "incomplete";
   if (!run.journal) return "untouched";
+  if (run.way === "resume" && !run.read) return "unread";
   return run.installed ? "oldWorks" : "notReplaced";
 }
 /** After a run that failed or was cancelled, from the journal read from the card again: `null` when it

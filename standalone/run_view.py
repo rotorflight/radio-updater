@@ -191,7 +191,7 @@ class RunView:
                     bar.grid_remove()
         state = run.card_state()
         text = t("action.cancelling") if self.stopping else t("state." + state)
-        if not self.stopping and state in ("untouched", "oldWorks", "notReplaced"):
+        if not self.stopping and state in ("untouched", "unread", "oldWorks", "notReplaced"):
             text += " " + t("state.canCancel")
         self._line(self.state, "" if self.over else text)
         self._line(self.outcome, "" if not self.over else "\n".join(t(key, **{name: number(value) if isinstance(value, int) else value for name, value in values.items()})

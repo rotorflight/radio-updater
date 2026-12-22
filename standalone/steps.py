@@ -50,6 +50,7 @@ class Run:
                      "staging": ["locate", "prepare", "place", "verify", "finish"]}.get(journal, ["locate", "place", "verify", "finish"])
         self.way, self.installed, self.journal = way, installed, journal
         self.steps = [_step(name) for name in ([source] if source else []) + names]
+        self.read = False  # whether this run has reported the journal itself; until then it is the one read before the run
         self.checked = False
         self.changed = None  # from the comparison: (files that have to be written, of all); the final check may add some of the same size
 
@@ -73,7 +74,7 @@ class Run:
         if name is None:
             return
         if journal is not KEEP:
-            self.journal = journal
+            self.journal, self.read = journal, True
         # Reported only after the last check, except by a discard, which checks nothing.
         if self.way != "discard" and phase in ("Removing temporary files", "Installation complete"):
             self.checked = True
@@ -120,6 +121,8 @@ class Run:
             return "incomplete"
         if not self.journal:
             return "untouched"
+        if self.way == "resume" and not self.read:
+            return "unread"
         return "oldWorks" if self.installed else "notReplaced"
 
 

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "../dist/app/transaction.js";
 import { isEntry, policyFor } from "../dist/app/policies.js";
-import { cardState, duration, endRun, endState, grouped, observe, startRun } from "../dist/app/steps.js";
+import { cardState, duration, endRun, endState, enterStep, grouped, observe, startRun } from "../dist/app/steps.js";
 import { edgetxCard, ethosCard, ethosFiles, localRelease, MovingCard, suiteFiles, zipFiles } from "./fixtures.mjs";
 
 const shared = JSON.parse(await readFile(new URL("step-cases.json", import.meta.url), "utf8"));
@@ -139,6 +139,15 @@ test("a finished installation whose files no longer check out is not called in p
   run = startRun("resume", { installed: true, journal: "ready" });
   await watched(card, run, (listener) => resumeInstallation(card, undefined, listener));
   assert.equal(endState(await journalOn(card), true, true, run.checked), "end.unchecked");
+});
+
+test("a Resume that still fetches the ZIP claims nothing about the version on the card", () => {
+  const run = startRun("resume", { installed: true, journal: "staging" });
+  enterStep(run, "download");
+  assert.equal(cardState(run), "unread");
+  observe(run, { phase: "Checking the card", done: 0, total: 1, journal: "applying" });
+  assert.equal(cardState(run), "incomplete");
+  assert.equal(cardState(startRun("resume", { installed: true, journal: "applying" })), "incomplete", "a warning is given at once");
 });
 
 test("a removed file counts once, also an entry file inside a folder of the package", async () => {

@@ -317,5 +317,6 @@
  "reason.unsupported": "This browser cannot write to the card.",
  "step.changedAll": "All {total} files have to be written",
  "state.checking": "The installation was finished earlier. Its files are being checked again.",
- "end.unchecked": "Not all files of the new version could be confirmed. Press \"Resume installation\" to check them again before you use the radio."
+ "end.unchecked": "Not all files of the new version could be confirmed. Press \"Resume installation\" to check them again before you use the radio.",
+ "state.unread": "Nothing has been changed on the card by this action yet."
 }

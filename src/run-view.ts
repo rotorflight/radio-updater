@@ -129,7 +129,7 @@ export class RunView {
     const state = cardState(run), text = document.getElementById("run-state")!;
     text.hidden = this.endedAt !== null;
     text.textContent = this.stopping ? t("action.cancelling") : t("state." + state) +
-      (["untouched", "oldWorks", "notReplaced"].includes(state) ? " " + t("state.canCancel") : "");
+      (["untouched", "unread", "oldWorks", "notReplaced"].includes(state) ? " " + t("state.canCancel") : "");
     const outcome = document.getElementById("run-outcome")!;
     outcome.hidden = this.endedAt === null || !this.outcome.length;
     outcome.textContent = this.outcome.map(([key, values]) =>

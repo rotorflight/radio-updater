@@ -42,7 +42,7 @@ class Shared(unittest.TestCase):
     def test_a_report_without_a_journal_leaves_what_is_known(self):
         run = Run("resume", installed=True, journal="staging")
         run.observe("Building development package", 0, 1)
-        self.assertEqual((run.journal, run.card_state()), ("staging", "oldWorks"))
+        self.assertEqual((run.journal, run.card_state()), ("staging", "unread"), "the phase read before the run may be an old one")
         self.assertEqual(text(run), ">build olocate oprepare oplace overify ofinish")
 
 
