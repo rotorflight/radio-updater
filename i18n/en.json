@@ -262,7 +262,12 @@
  "action.cancelledPartly": "Cancelled. {count} package(s) were installed before; nothing of the next one was written.",
  "action.cancelledPartlyResume": "Cancelled after the current file. {count} package(s) were installed before; the next one is not finished: Resume installation finishes it.",
  "action.cancelledResume": "Cancelled after the current file. The installation is not finished: Resume installation finishes it.",
- "action.keepOpen": "Keep this page open and the screen on until it finishes.",
+ "action.keepOpen": "Keep this page open and the screen on until it finishes. If it is closed before that, choose the card again and press Resume installation.",
  "action.hidden": "The page was hidden while the action ran. On a phone or tablet this can stop it; if it did, choose the card again and resume.",
- "action.visible": "The page is in view again."
+ "action.visible": "The page is in view again.",
+ "close.question": "An installation is running. Stop it and close the updater?",
+ "close.untouched": "Nothing has been written to the card yet.",
+ "close.written": "It stops after the current file and is then not finished. Leave the card connected until the window is closed. To finish later, start the updater, choose the card and press Resume installation.",
+ "close.closing": "The updater closes after the current file…",
+ "error.cardCheck": "The card may be damaged. If this happens again, copy its files to the computer and have the operating system check it. Windows: right-click the drive, Properties, Tools, Check. macOS: Disk Utility, First Aid. Linux: fsck on the unmounted card."
 }

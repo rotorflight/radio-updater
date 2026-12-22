@@ -262,7 +262,12 @@
  "action.cancelledPartly": "Abgebrochen. {count} Paket(e) wurden vorher installiert; vom nächsten wurde nichts geschrieben.",
  "action.cancelledPartlyResume": "Nach der aktuellen Datei abgebrochen. {count} Paket(e) wurden vorher installiert; das nächste ist nicht fertig: Installation fortsetzen schließt es ab.",
  "action.cancelledResume": "Nach der aktuellen Datei abgebrochen. Die Installation ist nicht fertig: Installation fortsetzen schließt sie ab.",
- "action.keepOpen": "Lass diese Seite offen und den Bildschirm an, bis es fertig ist.",
+ "action.keepOpen": "Lass diese Seite offen und den Bildschirm an, bis es fertig ist. Wird sie vorher geschlossen, wähle die Karte erneut und drücke Installation fortsetzen.",
  "action.hidden": "Die Seite war ausgeblendet, während die Aktion lief. Auf einem Handy oder Tablet kann sie dadurch anhalten; dann die Karte erneut wählen und fortsetzen.",
- "action.visible": "Die Seite ist wieder sichtbar."
+ "action.visible": "Die Seite ist wieder sichtbar.",
+ "close.question": "Eine Installation läuft. Abbrechen und den Updater schließen?",
+ "close.untouched": "Auf die Karte wurde noch nichts geschrieben.",
+ "close.written": "Sie hält nach der aktuellen Datei an und ist dann nicht fertig. Lass die Karte verbunden, bis das Fenster geschlossen ist. Zum Abschließen startest du den Updater später neu, wählst die Karte und drückst Installation fortsetzen.",
+ "close.closing": "Der Updater schließt nach der aktuellen Datei…",
+ "error.cardCheck": "Die Karte ist vielleicht beschädigt. Wenn das wieder passiert, kopiere ihre Dateien auf den Computer und lass sie vom Betriebssystem prüfen. Windows: Rechtsklick auf das Laufwerk, Eigenschaften, Tools, Prüfen. macOS: Festplattendienstprogramm, Erste Hilfe. Linux: fsck auf der ausgehängten Karte."
 }

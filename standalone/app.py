@@ -18,6 +18,7 @@ from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, Sourc
 import theme
 import detect
 import ethos_usb
+from card_fault import may_be_card_fault
 import update_check
 import i18n
 from i18n import t
@@ -331,6 +332,8 @@ class App:
         self.pending = None
         self.busy = False
         self.stop = None  # the Cancel of the running action on the card, if it has one
+        self.running = None  # the Installer of the last action on the card
+        self.closing = self.asking = False  # the pilot chose to close during an installation; is being asked
         # Kept when the window is rebuilt in another language: background lookups still report here.
         self.events = getattr(self, "events", None) or queue.Queue()
         # Step lines from any thread reach the activity log through the event queue.
@@ -345,6 +348,8 @@ class App:
         root.geometry("1100x880")
         root.minsize(900, 700)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        if sys.platform == "darwin":
+            root.createcommand("::tk::mac::Quit", self.close)  # Cmd-Q and Quit in the menu
         family = theme.apply(root)
         # Header bar: the same wordmark, subtitle and refresh action as the web page.
         header = ttk.Frame(root, style="Header.TFrame", padding=(22, 12))
@@ -767,7 +772,7 @@ class App:
             except Cancelled as stopped:
                 self.events.put(("cancelled", (stopped.phase, stopped.written)))
             except Exception as error:
-                self.events.put(("error", str(error)))
+                self.events.put(("error", error))
         threading.Thread(target=execute, daemon=True).start()
 
     def stop_action(self):
@@ -781,7 +786,8 @@ class App:
 
     def installer(self):
         """An Installer for one action on the card, with its own Cancel."""
-        return Installer(self.catalog.policies, self.store, self.report, threading.Event())
+        self.running = Installer(self.catalog.policies, self.store, self.report, threading.Event())
+        return self.running
 
     def poll(self):
         try:
@@ -834,6 +840,12 @@ class App:
                     self.busy = False
                     self.stop = None
                     self.close_phase()
+                    if self.closing:
+                        # The card is left as after any stop; nothing further is started or read.
+                        if event == "error":
+                            messagebox.showerror(t("app.title"), self.error_text(value))
+                        self.root.destroy()
+                        return
                     if event == "cancelled":
                         # Stopped after the current file or step; the card is read again, so an
                         # installation that had begun to write offers Resume.
@@ -847,6 +859,7 @@ class App:
                         self.inspect()
                     elif event == "error":
                         self.open_log(True)  # it shows what led to the error
+                        value = self.error_text(value)
                         self.status.set(value)
                         self.log_line(value)
                         messagebox.showerror(t("app.title"), value)
@@ -863,6 +876,10 @@ class App:
         except queue.Empty:
             pass
         self.root.after(70, self.poll)
+
+    @staticmethod
+    def error_text(error):
+        return str(error) + ("\n\n" + t("error.cardCheck") if may_be_card_fault(error) else "")
 
     def refresh(self):
         self.status.set(t("catalogue.loadingGithub"))
@@ -1126,17 +1143,29 @@ class App:
             return
         policies, store = self.catalog.policies, self.store
 
+        stop = threading.Event()
+
+        def report(*progress):
+            self.report(*progress)
+            check_stop()
+
+        def check_stop():
+            if stop.is_set():  # nothing is written to the card before every package is here
+                raise Cancelled(t("status.downloading"), False)
+
         def fetch_all():
             packages = []
             for package, release, branch, language in chosen:
+                check_stop()
                 if release:
                     self.report(t("status.downloading"), 0, 1, release["asset"])
                     packages.append((release, self.catalog.download(release)))
                 else:
                     self.events.put(("log", t("development.building", branch=branch.name, commit=branch.commit[:7])))
-                    built, data = download_and_build(policies, package, branch, language, self.report)
+                    built, data = download_and_build(policies, package, branch, language, report)
                     self.events.put(("log", t("development.built", branch=branch.name, commit=branch.commit[:7], sha=built["sha256"])))
                     packages.append((built, data))
+            check_stop()
             return packages
 
         def install_all(packages):
@@ -1155,7 +1184,7 @@ class App:
                     self.events.put(("installed", release["packageId"]))
             self.worker(run, lambda _result: self.status.set(t("status.complete")), stop=installer.stop)
 
-        self.worker(fetch_all, install_all)
+        self.worker(fetch_all, install_all, stop=stop)
 
     def save_zip(self, row):
         release = row.selected()
@@ -1302,11 +1331,31 @@ class App:
             self.development_dialog.window.focus_set()
         else:
             self.development_dialog = DevelopmentDialog(self)
+
     def close(self):
-        if self.busy:
+        """The window's close button and, on macOS, Cmd-Q. While an installation runs the pilot is asked;
+        it then stops after the current file, as with Cancel, and the window closes once it has."""
+        if self.closing or self.asking:
+            return
+        if self.busy and self.stop is None:
             messagebox.showinfo(t("app.title"), t("status.wait"))
-        else:
-            self.root.destroy()
+            return
+        if self.busy:
+            written = self.running is not None and self.running.stop is self.stop and self.running.written
+            self.asking = True
+            try:
+                if not messagebox.askyesno(t("app.title"), t("close.question") + "\n\n" + t("close.written" if written else "close.untouched"),
+                                           icon="warning", default="no", parent=self.root):
+                    return
+            finally:
+                self.asking = False
+            if self.busy:  # it may have ended while the question was open
+                self.closing = True
+                if self.stop is not None:
+                    self.stop_action()
+                self.status.set(t("close.closing"))
+                return
+        self.root.destroy()
 
 
 def single_instance():

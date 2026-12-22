@@ -110,7 +110,7 @@ class DevelopmentDialog:
 
     def close(self):
         if self.app.busy:
-            messagebox.showinfo("Development builds", "Wait for the current operation to finish.", parent=self.window)
+            messagebox.showinfo(t("development.title"), t("status.wait"), parent=self.window)
             return
         self.closed = True
         self.window.destroy()

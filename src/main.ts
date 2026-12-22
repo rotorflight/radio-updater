@@ -10,6 +10,7 @@ import { type CardSession, type CatalogueSource, UpdaterService } from "./servic
 import { SourceMissing } from "./transaction.js";
 import { debug, note, setTraceSink, setVerbose } from "./trace.js";
 import { Cancelled, cancelledKey } from "./store.js";
+import { mayBeCardFault } from "./card-fault.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
 import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
@@ -181,7 +182,7 @@ function result(message: string, error = false) {
   if (message && error) el<HTMLDetailsElement>("activity-log").open = true;
 }
 function progress(event: Progress) {
-  if (!reported) { reported = true; showActionBar(); }
+  if (!reported) { reported = true; showActionBar(); if (action) window.addEventListener("beforeunload", askBeforeClosing); }
   if (lastPhase !== event.phase) {
     closePhase();
     logActivity(event.phase === "Unchanged files" ? t("status.unchanged", { count: event.done, total: event.total }) : phase(event.phase));
@@ -216,6 +217,10 @@ function showActionBar() {
   const keepOpen = document.getElementById("keep-open");
   if (keepOpen) keepOpen.hidden = !busy || !action;
 }
+
+/** While an installation runs the browser asks before the page is closed or reloaded. Its question has
+ * the browser's own words; what happens to the card stands beside the progress (action.keepOpen). */
+function askBeforeClosing(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ""; }
 
 // An action on the card keeps the screen on where the browser can (the Screen Wake Lock API):
 // on a phone or tablet a screen that turns off sends the page to the background, which stopped
@@ -512,7 +517,7 @@ async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = 
       el("progress-label").textContent = t("status.stopped");
     } else {
       closePhase();
-      result(errorText(error), true);
+      result(errorText(error) + (onCard && mayBeCardFault(error) ? "\n\n" + t("error.cardCheck") : ""), true);
       el<HTMLProgressElement>("progress").hidden = true;
       if (session) {
         try { await refreshCard(); } catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); }
@@ -521,6 +526,7 @@ async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = 
     }
   } finally {
     busy = false; action = null; updateAvailability();
+    window.removeEventListener("beforeunload", askBeforeClosing);
     if (onCard) void keepAwake(false);
     if (developmentRender) { developmentRender = false; renderPackages(); }
   }

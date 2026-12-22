@@ -12,6 +12,7 @@ const channel = process.argv[2] ?? "chrome";
 const quick = process.argv.includes("--quick");
 const catalog = JSON.parse(await readFile(new URL("../dist/catalog.json", import.meta.url), "utf8"));
 const de = JSON.parse(await readFile(new URL("../i18n/de.json", import.meta.url), "utf8"));
+const EN = JSON.parse(await readFile(new URL("../i18n/en.json", import.meta.url), "utf8"));
 const server = await serveSite(0);
 const url = "http://127.0.0.1:" + server.address().port + "/";
 const browser = await chromium.launch({ channel });
@@ -425,7 +426,7 @@ try {
   check(!["", "Ready.", "Installation complete."].includes(sticky.label), "the first status of an action is its own, not what was left there");
   check(sticky.under, "while an action runs its status and progress are right below the tab rows, above the panels");
   check(Math.abs(sticky.top) < 2, "while the action runs the status stays at the top of the window when the page is scrolled");
-  check(sticky.cancel && sticky.keep && sticky.keepText === "Keep this page open and the screen on until it finishes.", "Cancel and the keep-open notice are shown while it runs");
+  check(sticky.cancel && sticky.keep && sticky.keepText === EN["action.keepOpen"], "Cancel and the keep-open notice are shown while it runs");
   check(await tab(edge.page, "Ethos").isDisabled() && await tab(edge.page, "EdgeTX").isDisabled() &&
     await edge.page.locator("#tab-download").isDisabled() && await edge.page.locator("#tab-local").isDisabled(), "the tabs and the source tabs are disabled while an action runs");
   const installed = await waitOperation(edge.page);
@@ -482,8 +483,13 @@ try {
   let cancelled = await cancelAt("Comparing with the card");
   check(cancelled.message === "Cancelled. Nothing was written to the card." && cancelled.log.includes("Cancelled by the user: Comparing with the card") &&
     await edge.page.locator("#recovery").isHidden() && await read(edge.page, "RFUPDATE/transaction.json") === null, "Cancel before staging stops with nothing written, and the log says where");
-  let lockedAgain = false;
+  let lockedAgain = false, asked = "";
+  check(!(await edge.page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))), "the page closes without a question once nothing runs");
   cancelled = await cancelAt("Staging package", async () => {
+    // A reload while the card is written: the browser asks, and a "stay" leaves the installation running.
+    edge.page.answerDialog = (dialog) => { asked = dialog.type(); return dialog.dismiss(); };
+    await edge.page.reload({ timeout: 2_000 }).catch(() => {});
+    edge.page.answerDialog = undefined;
     // The page goes to the background and comes back, as on a tablet whose app is left for a moment.
     lockedAgain = await edge.page.evaluate(() => {
       const before = window.wakeLocks.held;
@@ -493,6 +499,7 @@ try {
       return new Promise((resolve) => setTimeout(() => resolve(window.wakeLocks.held === before + 1), 50));
     });
   });
+  check(asked === "beforeunload", "the browser asks before the page is reloaded while an installation runs");
   check(lockedAgain && cancelled.log.includes("The page was hidden while the action ran.") && cancelled.log.includes("The page is in view again."),
     "a page hidden while an action runs is logged, and the screen lock is taken again on return");
   check(cancelled.message.startsWith("Cancelled after the current file.") && cancelled.log.includes("Cancelled by the user: Staging package") &&
