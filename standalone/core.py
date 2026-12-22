@@ -1,4 +1,5 @@
 """Native installer using the reviewed catalogue and web-compatible journal."""
+import contextlib
 import hashlib
 import http.client
 import io
@@ -515,7 +516,10 @@ class Catalogue:
         elif remote:
             data = traced(f"download {release['asset']}", lambda: fetch_archive(self.urls[release["file"]], release, retrying))
         else:
-            data = traced(f"read the bundled {release['asset']}", lambda: read_local(self.directory / release["file"], release["size"] + 1))
+            def bundled():
+                with (self.directory / release["file"]).open("rb") as handle:
+                    return handle.read(release["size"] + 1)
+            data = traced(f"read the bundled {release['asset']}", bundled)
         assert_archive(release, data)
         debug(f"{'Kept' if kept is not None else 'Download'} {release['asset']}: {len(data)} bytes; size and SHA-256 match the catalogue")
         if self.source == "Hosted catalogue" and "githubAssetId" in release:
@@ -564,16 +568,6 @@ def connection_lost(error):
     if isinstance(error, HTTPError) or isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError):
         return False
     return isinstance(error, (OSError, http.client.HTTPException))
-
-
-def read_local(path, limit):
-    """A ZIP on the computer. If it cannot be read, that is an error of this file and never one of the
-    card (card_fault.py goes by the system's error numbers)."""
-    try:
-        with open(path, "rb") as handle:
-            return handle.read(limit)
-    except OSError as error:
-        raise ValueError(str(error)) from error
 
 
 def fetch_archive(url, release, retrying=lambda *_: None):
@@ -754,10 +748,21 @@ class SourceMissing(ValueError):
     """A file of the package is neither in staging nor in place; raised before any change."""
 
 
+@contextlib.contextmanager
+def from_card():
+    """Marks a system error of a card access as one (card_fault.py); it stays the same error."""
+    try:
+        yield
+    except OSError as error:
+        error.from_card = True
+        raise
+
+
 def _card_step(describe, missing=False):
     """Each card access is one traced step, named as on the web page (src/browser-store.ts);
     `missing`: a None answer reads as "not there", as the web page's NotFoundError does."""
     def wrap(method):
+        @from_card()
         def run(self, *args, **kwargs):
             return traced(describe(*args), lambda: method(self, *args, **kwargs), (lambda value: value is None) if missing else None)
         run.__name__, run.__doc__ = method.__name__, method.__doc__
@@ -940,6 +945,7 @@ class CardStore:
         else:
             resolved.unlink()
 
+    @from_card()
     def walk_tree(self, path):
         """Every file and folder below one of the updater's own trees, found in a single walk;
         each entry is checked as resolve() checks a path (no link, no mount, the card's volume).
@@ -967,6 +973,7 @@ class CardStore:
         folders.sort(key=lambda folder: len(folder.parts), reverse=True)
         return files, folders
 
+    @from_card()
     def clear_tree(self, path, files=None, folders=None, tick=lambda: None):
         """Empty one of the updater's own trees (walked by walk_tree) and keep the tree itself."""
         if files is None:
@@ -1505,8 +1512,9 @@ class Installer:
         told the same and took long on a radio's slow USB storage."""
         total = sum(record["size"] for record in records)
         self.progress(phase, 0, total, "")
-        free = shutil.disk_usage(self.store.root).free
-        needed = space_needed([record["size"] for record in records], cluster_size(self.store.root))
+        with from_card():
+            free = shutil.disk_usage(self.store.root).free
+            needed = space_needed([record["size"] for record in records], cluster_size(self.store.root))
         debug(f"Space check: {needed} bytes needed for {len(records)} files, {free} bytes free")
         if free < needed:
             raise SpaceError(needed, free)

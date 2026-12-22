@@ -1,6 +1,7 @@
 import type { CardStore, Entry } from "./model.js";
 import { arrayBuffer } from "./hash.js";
 import { basename, entryIn, key, parent, validPath, within } from "./paths.js";
+import { fromCard } from "./store.js";
 import { debug, note, traced } from "./trace.js";
 
 const isMissing = (error: unknown) => error instanceof DOMException && error.name === "NotFoundError";
@@ -28,7 +29,7 @@ async function settle<T>(operation: string, path: string, work: () => Promise<T>
     const start = performance.now();
     try { return await work(); }
     catch (error) {
-      if (!isInvalidState(error) || attempt > retryPauses.length || !await again()) throw error;
+      if (!isInvalidState(error) || attempt > retryPauses.length || !await again()) throw fromCard(error);
       const wait = retryPauses[attempt - 1];
       note("Retrying " + operation + " " + path + ": Chrome refused it with InvalidStateError (attempt " + attempt + " of " + retryPauses.length + ")");
       debug("retry " + operation + " " + path + ": InvalidStateError after " + Math.round(performance.now() - start) + " ms, next attempt in " + wait + " ms");

@@ -89,6 +89,14 @@ test("a kept ZIP is used only while its SHA-256 matches; the last one per packag
   assert.equal(await keptArchive(second, cache), null);
 });
 
+test("a ZIP that cannot be kept leaves the one before", async () => {
+  const held = new Map([["https://zips.invalid/" + release.packageId + "/old", 1]]);
+  const box = { async open() { return { async keys() { return [...held.keys()].map((url) => ({ url })); }, async delete({ url }) { return held.delete(url); },
+    async put() { throw new DOMException("full", "QuotaExceededError"); } }; } };
+  await new ZipCache(box).put(release, bytes);
+  assert.equal(held.size, 1);
+});
+
 test("a browser without room or without the storage still downloads", async () => {
   const full = { async open() { return { async match() {}, async keys() { return []; }, async put() { throw new DOMException("full", "QuotaExceededError"); } }; } };
   for (const box of [full, undefined, { async open() { throw new DOMException("blocked", "SecurityError"); } }]) {

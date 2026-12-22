@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import i18n
-from app import App, catalogue_path, read_zip
+from app import App, catalogue_path
 from card_fault import may_be_card_fault
 from core import CardStore, Catalogue, Installer, SourceMissing, local_release, recognise
 from self_test import EDGE_CARD, LUA, archive, populate
@@ -159,12 +159,6 @@ class Closing(unittest.TestCase):
         self.root.after(1, self.app.poll)
         self.wait(lambda: not self.app.busy)
 
-    def test_a_zip_the_computer_cannot_read_says_nothing_about_the_card(self):
-        with patch("builtins.open", side_effect=OSError(errno.EIO, "Input/output error")), self.assertRaises(ValueError) as raised:
-            read_zip("own.zip")
-        self.assertIn("Input/output error", str(raised.exception))
-        self.assertFalse(may_be_card_fault(raised.exception))
-
     def test_an_error_of_the_card_names_the_check_of_the_operating_system(self):
         def fail(error):
             def action():
@@ -177,12 +171,18 @@ class Closing(unittest.TestCase):
         self.assertEqual(fail(ValueError("Select the root of a EdgeTX radio card.")), "Select the root of a EdgeTX radio card.")
 
     def test_which_errors_point_to_the_card(self):
-        self.assertTrue(may_be_card_fault(OSError(errno.EIO, "Input/output error")))
-        self.assertFalse(may_be_card_fault(OSError(errno.ENOSPC, "No space left")))
-        self.assertFalse(may_be_card_fault(SourceMissing("File verification failed: RFUPDATE/staging/a")))
+        store = CardStore(self.card.name)
         crc = OSError(errno.EACCES, "Data error")
         crc.winerror = 23
-        self.assertTrue(may_be_card_fault(crc))
+        for error, card in ((OSError(errno.EIO, "Input/output error"), True), (crc, True), (OSError(errno.ENOSPC, "No space left"), False)):
+            self.assertFalse(may_be_card_fault(error), "the same error of a ZIP on the computer or of a download")
+            with patch.object(store, "resolve", side_effect=error):
+                for action in (lambda: store.read("a.lua"), lambda: store.write("a.lua", b"1"), lambda: store.list(""), lambda: store.walk_tree("RFUPDATE/staging")):
+                    with self.assertRaises(OSError) as raised:
+                        action()
+                    self.assertIs(raised.exception, error)
+                    self.assertEqual(may_be_card_fault(error), card)
+        self.assertFalse(may_be_card_fault(SourceMissing("File verification failed: RFUPDATE/staging/a")))
 
 
 if __name__ == "__main__":

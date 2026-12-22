@@ -37,12 +37,13 @@ class ZipCache:
         part = None
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
-            for kept in self.folder.glob(f"{release['packageId']}-*.zip"):
-                kept.unlink(missing_ok=True)
             with tempfile.NamedTemporaryFile(dir=self.folder, suffix=".part", delete=False) as handle:
                 part = Path(handle.name)
                 handle.write(data)
             os.replace(part, self.path(release))
+            for kept in self.folder.glob(f"{release['packageId']}-*.zip"):
+                if kept != self.path(release):
+                    kept.unlink(missing_ok=True)
             debug(f"Kept for the next time: {release['asset']}")
         except OSError as error:
             debug(f"ZIP not kept: {error}")

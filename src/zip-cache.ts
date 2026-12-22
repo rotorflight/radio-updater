@@ -26,8 +26,8 @@ export class ZipCache {
     try {
       const cache = await this.storage?.open(NAME);
       if (!cache) return;
-      for (const kept of await cache.keys()) if (kept.url.startsWith(folder(release.packageId))) await cache.delete(kept);
       await cache.put(address(release), new Response(arrayBuffer(bytes)));
+      for (const kept of await cache.keys()) if (kept.url.startsWith(folder(release.packageId)) && kept.url !== address(release)) await cache.delete(kept);
       debug("Kept for the next time: " + release.asset);
     } catch (error) { debug("ZIP not kept: " + String(error)); }
   }

@@ -41,6 +41,11 @@ export function inOperation<T>(store: CardStore, work: () => Promise<T>): Promis
   return store.operation ? store.operation(work) : work();
 }
 
+const cardErrors = new WeakSet<object>();
+/** Marks an error as one of a card access. It stays the same error, for whoever handles it. */
+export function fromCard(error: unknown): unknown { if (typeof error === "object" && error) cardErrors.add(error); return error; }
+export const isFromCard = (error: unknown) => typeof error === "object" && !!error && cardErrors.has(error);
+
 /** The card is full. The browser cannot say how much is free, only that a write found no room, so the
  * error names what the whole installation needs. The desktop app reads the free space (core.SpaceError). */
 export class SpaceError extends Error {

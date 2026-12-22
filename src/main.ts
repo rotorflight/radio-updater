@@ -1,5 +1,5 @@
 import type { Catalog, PackageId, Progress, Release } from "./model.js";
-import { arrayBuffer, readOwnZip } from "./hash.js";
+import { arrayBuffer } from "./hash.js";
 import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
 import { bestBuild, type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
@@ -656,7 +656,7 @@ async function installLocal(signal: AbortSignal) {
   if (file.size > 128 * 1024 * 1024) throw new Error(t("error.zipSize"));
   if (!localReady()) throw new Error(t("error.wrongCard"));
   let found: LocalZip;
-  const bytes = await readOwnZip(file);
+  const bytes = new Uint8Array(await file.arrayBuffer());
   try { found = await examineLocalZip(systemTab, file.name, bytes, input("local-sha").value, catalogue?.releases ?? []); }
   catch (error) { throw error instanceof LocalZipError ? new Error(t(error.key, error.values)) : error; }
   const { release, check } = found;
@@ -696,7 +696,7 @@ async function resume(signal: AbortSignal, file?: File) {
   guardClosing(); // before the first report: the ZIP may have to be downloaded first
   if (file) {
     if (file.size !== tx.release.size) throw new Error(t("error.exactOriginal"));
-    bytes = await readOwnZip(file);
+    bytes = new Uint8Array(await file.arrayBuffer());
   } else if (tx.phase === "staging") {
     bytes = await again() ?? undefined;
     if (!bytes) throw new Error(t("error.originalUnavailable"));

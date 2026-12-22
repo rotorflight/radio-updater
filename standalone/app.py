@@ -12,7 +12,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release, read_local,
+from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
                   changelog_page, notes_for, release_page,
                   preselected, recognise, visible_releases, version_label as release_label)
 import steps
@@ -57,7 +57,8 @@ UNCOUNTED = ("Checking allocation", "Checking the card")
 
 
 def read_zip(path):
-    data = read_local(path, MAX_ARCHIVE + 1)
+    with open(path, "rb") as handle:
+        data = handle.read(MAX_ARCHIVE + 1)
     if len(data) > MAX_ARCHIVE:
         raise ValueError("ZIP exceeds its allowed size.")
     return data
