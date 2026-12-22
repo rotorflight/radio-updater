@@ -287,6 +287,26 @@ test("a file of the same size with other contents is replaced by the final check
   }
 });
 
+test("the space to replace files of the same size is probed before the entry files are removed", async () => {
+  const card = await edgetxCard(MovingCard);
+  // Six files taken for unchanged, one with other contents: the four largest can be written at once.
+  const same = code.slice(0, 6), size = (path) => Buffer.byteLength(files[path]);
+  for (const path of same) await card.put(path, files[path]);
+  await card.put(same[0], files[same[0]].replace(/./g, "#"));
+  const entries = {};
+  for (const path of ENTRIES) entries[path] = await card.text(path);
+  const needed = ENTRIES.reduce((sum, path) => sum + size(path), 0) + same.map(size).sort((a, b) => b - a).slice(0, 4).reduce((sum, bytes) => sum + bytes, 0);
+  card.fault = (op, path, bytes) => { if (op === "write" && path === "RFUPDATE/reserve.bin" && bytes.length >= needed) throw new Error("Card full"); };
+  await assert.rejects(installPackage(card, release, zip), /Card full/);
+  card.fault = null;
+  for (const path of ENTRIES) assert.equal(await card.text(path), entries[path], "the installed version still starts: " + path);
+  assert.equal((await pendingTransaction(card)).phase, "ready");
+  await cancelInstallation(card);
+  await installPackage(card, release, zip);
+  await assertInstalled(card);
+  assert.equal(card.probed, needed);
+});
+
 test("an unchanged file damaged during the run is written again from the package", async () => {
   const card = await edgetxCard(MovingCard);
   await card.put(code[0], files[code[0]]);
@@ -332,7 +352,8 @@ test("on a card without the package every file is written straight to its place,
     assert.deepEqual(writes.slice(-ENTRIES.length).sort(), [...ENTRIES].sort());
     for (const path of code) assert.equal(reads(path), 2, "read back at once and in the final check: " + path);
     assert(phases.indexOf("Verifying code and resources") < phases.indexOf("Restoring entry files"));
-    if (Card === MovingCard) assert.equal(card.probed, [...code, ...ENTRIES].reduce((sum, path) => sum + Buffer.byteLength(files[path]), 0), "the space for all of it is probed first");
+    // The entry files twice: a Resume stages them before it copies them into place.
+    if (Card === MovingCard) assert.equal(card.probed, [...code, ...ENTRIES, ...ENTRIES].reduce((sum, path) => sum + Buffer.byteLength(files[path]), 0), "the space for all of it is probed first");
   }
 });
 

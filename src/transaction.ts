@@ -116,11 +116,12 @@ function stagePath(path: string): string {
   return STAGING + "/" + validPath(path);
 }
 
+const WORKERS = 4;
 async function parallel<T>(items: readonly T[], task: (item: T) => Promise<void>): Promise<void> {
   let index = 0;
   let failure: unknown;
   let failed = false;
-  await Promise.all(Array.from({ length: 4 }, async () => {
+  await Promise.all(Array.from({ length: WORKERS }, async () => {
     while (!failed && index < items.length) {
       const item = items[index++];
       try { await task(item); }
@@ -254,6 +255,13 @@ async function capacityProbe(store: CardStore, files: readonly FileRecord[], lis
   if (written !== size) throw new Error("Allocation check failed.");
   await store.remove(RESERVE);
   listener({ phase: "Checking allocation", done: size, total: size });
+}
+
+/** What the final check may need to replace files taken for unchanged: a replacement is written beside
+ * the old file, as many at a time as there are workers. */
+function repairReserve(tx: Transaction): FileRecord[] {
+  const unchanged = new Set(tx.unchanged ?? []);
+  return tx.files.filter((file) => unchanged.has(file.path)).sort((a, b) => b.size - a.size).slice(0, WORKERS);
 }
 
 function previousEntryPaths(policy: PackagePolicy): string[] {
@@ -453,7 +461,9 @@ async function writeDirectly(store: CardStore, tx: Transaction, prepared: Prepar
       done(file.path);
     }));
   };
-  await capacityProbe(store, tx.files.filter((file) => !unchanged.has(file.path)), listener);
+  // The entry files count twice: a Resume stages them before it copies them into place.
+  await capacityProbe(store, [...tx.files.filter((file) => !unchanged.has(file.path)),
+    ...tx.files.filter((file) => isEntry(policy, file.path)), ...repairReserve(tx)], listener);
   await saveState(store, tx, "applying");
   await write("Installing code and resources", prepared.files.filter((file) => !isEntry(policy, file.path)));
   await verifyCode(store, tx, policy, listener, originals);
@@ -487,9 +497,11 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   // Moving takes no new space, staging already proved it. Whether this card lets the browser move
   // is tried on a 1-byte file inside the updater's own folder, on a resume too; if not, what is
   // still staged is copied and the space for that is probed first, as before.
-  // The entry files are always copied, so their space is probed too, before any entry is removed.
+  // The entry files are always copied, so their space is probed too, before any entry is removed;
+  // so is the space the final check needs to replace files (only while the package is at hand).
   if (moving.on) moving.on = await moveWorks(store);
-  await capacityProbe(store, tx.files.filter((file) => where.get(file.path) === "staged" && (!moving.on || isEntry(policy, file.path))), listener);
+  await capacityProbe(store, [...tx.files.filter((file) => where.get(file.path) === "staged" && (!moving.on || isEntry(policy, file.path))),
+    ...(prepared ? repairReserve(tx) : [])], listener);
   // Persist the destructive boundary before removing a single installed entry.
   if (tx.phase === "ready") await saveState(store, tx, "applying");
   await removeEntryFiles(store, policy);

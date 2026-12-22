@@ -106,6 +106,18 @@ test("a written file is read back through the handle that wrote it; its next rea
   });
 });
 
+test("a file moved under another casing of its name is not answered from the handle that wrote it", async () => {
+  const { root } = countingRoot({ "SCRIPTS/x.lua": "x" });
+  const store = new BrowserCardStore(root);
+  await store.operation(async () => {
+    await store.write("RFUPDATE/staging/a.lua", new TextEncoder().encode("new"));
+    await store.move("rfupdate/STAGING/A.lua", "SCRIPTS/a.lua");
+    assert.equal(await store.kind("RFUPDATE/staging/a.lua"), null);
+    assert.equal(await store.size("RFUPDATE/staging/a.lua"), null);
+    assert.equal(await store.kind("SCRIPTS/a.lua"), "file");
+  });
+});
+
 test("a move to another name leaves the kept listing right, and a listed file is removed without opening it", async () => {
   const { root, counts } = countingRoot({ "SCRIPTS/a.lua": "a", "SCRIPTS/x.luac": "x" });
   const store = new BrowserCardStore(root);

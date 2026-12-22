@@ -379,7 +379,8 @@ export class BrowserCardStore implements CardStore {
     // The name already on the card keeps its casing, as write() keeps it. A move renames the source's
     // own handle, so the name it leaves is taken before.
     const name = existing?.name ?? basename(to), left = source.name;
-    this.known?.written.delete(from); this.known?.written.delete(to);
+    const gone = new Set([key(from), key(to)]);
+    for (const path of [...this.known?.written.keys() ?? []]) if (gone.has(key(path))) this.known!.written.delete(path);
     // Both folders list something else once the move is over; after a failed one it is not known
     // what they hold, so both are read again.
     try { await this.rename(source, dir, from, to, existing, name); }

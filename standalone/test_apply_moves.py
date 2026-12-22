@@ -204,6 +204,29 @@ class Moves(unittest.TestCase):
         self.assertLess(self.store.writes.index(CODE[1]), self.store.writes.index(ENTRY), "written before the entries")
         self.assertIn("Replaced after the check: 1 files of the same size with other contents", lines)
 
+    def test_the_space_to_replace_a_file_of_the_same_size_is_checked_before_the_entries_go(self):
+        # One file taken for unchanged is larger than all other files together, and holds other contents.
+        large = "SCRIPTS/RFSUITE/core/lib/large.lua"
+        data = archive(dict(PACKAGE, **{large: "x" * 4_000_000}))
+        release = local_release("edgetx-suite", "local.zip", data)
+        put(self.root, {large: "#" * 4_000_000})
+        before = self.store.read(ENTRY)
+        usage = core.shutil.disk_usage(self.root)
+        with patch.object(core.shutil, "disk_usage", return_value=usage._replace(free=3_900_000)):
+            with self.assertRaisesRegex(ValueError, "Not enough free space"):
+                self.installer.install(release, data)
+        self.assertIsNone(self.store.kind("RFUPDATE"), "refused before the first write")
+        # The space runs out after staging: refused before an entry file is removed.
+        answers = [usage, usage._replace(free=3_900_000)]
+        with patch.object(core.shutil, "disk_usage", side_effect=lambda _: answers.pop(0)):
+            with self.assertRaisesRegex(ValueError, "Not enough free space"):
+                self.installer.install(release, data)
+        self.assertEqual(self.store.read(ENTRY), before, "the installed version still starts")
+        self.assertEqual(self.installer.pending()["phase"], "ready")
+        self.installer.cancel()
+        self.installer.install(release, data)
+        self.assertEqual(self.store.read(large), b"x" * 4_000_000)
+
     def test_an_unchanged_file_damaged_during_the_run_is_written_again_from_the_package(self):
         put(self.root, {CODE[0]: PACKAGE[CODE[0]]})
         original = self.installer.save
@@ -376,6 +399,15 @@ class EmptyCard(unittest.TestCase):
         for path in placed:
             self.assertNotIn(path, self.store.writes)
             self.assertNotIn(f"{STAGING}/{path}", self.store.writes)
+
+    def test_the_entry_files_are_counted_twice_in_the_space_check(self):
+        cluster = core.cluster_size(self.root)
+        once = core.space_needed([len(PACKAGE[path].encode()) for path in CODE + [ENTRY]], cluster)
+        usage = core.shutil.disk_usage(self.root)
+        with patch.object(core.shutil, "disk_usage", return_value=usage._replace(free=once)):
+            with self.assertRaisesRegex(ValueError, "Not enough free space"):
+                self.installer.install(self.release, self.data)
+        self.assertIsNone(self.store.kind("RFUPDATE"))
 
     def test_anything_of_the_package_on_the_card_keeps_the_way_through_staging(self):
         for path in (ENTRY, ENTRY + "c", "SCRIPTS/RFSUITE/core/left.lua"):

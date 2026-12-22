@@ -1406,6 +1406,12 @@ class Installer:
             raise ValueError(f"Not enough free space on the card: {missing} MB more are needed.")
         self.progress(phase, total, total, "")
 
+    def repair_reserve(self, records, unchanged):
+        """What the final check may need to replace files taken for unchanged: a replacement is
+        written as a temporary file while the old one is still there, one at a time."""
+        presumed = set(unchanged)
+        return sorted((record for record in records if record["path"] in presumed), key=lambda record: -record["size"])[:1]
+
     def verify_code(self, tx, policy, contents=None):
         """Every code and resource file, read where it now is. One that was taken for unchanged by
         its size and holds other contents is written from the package here (contents, while the ZIP
@@ -1485,8 +1491,10 @@ class Installer:
         self.check_destinations(tx, policy, stale)
         # Staged files are moved into place, which takes no new space; the entry files are copied
         # (their staged copies are kept until the end), so their space is checked before any of
-        # them is removed, on a resume too.
-        self.check_space([record for record in tx["files"] if entry_file(policy, record["path"])], "Checking allocation")
+        # them is removed, on a resume too. So is the space the final check needs to replace a file
+        # (only while the package is at hand).
+        reserve = self.repair_reserve(tx["files"], tx.get("unchanged", ())) if contents is not None else []
+        self.check_space([record for record in tx["files"] if entry_file(policy, record["path"])] + reserve, "Checking allocation")
         if tx["phase"] == "ready":
             self.save(tx, "applying")
         for path in entries:
@@ -1546,8 +1554,11 @@ class Installer:
         debug(f"Archive: {len(records)} files, {count} protected left out; SHA-256 and size match")
         unchanged = self.unchanged(policy, records)
         kept = set(unchanged)
-        # Before the first card write: staging needs the space of every file it writes.
-        self.check_space([record for record in records if record["path"] not in kept], "Checking free space")
+        # Before the first card write: staging needs the space of every file it writes. The entry files
+        # count twice, since they are copied from staging (after a direct installation by a resume).
+        self.check_space([record for record in records if record["path"] not in kept]
+                         + [record for record in records if entry_file(policy, record["path"])]
+                         + self.repair_reserve(records, unchanged), "Checking free space")
         tx = dict(format=1, phase="staging", release=release, files=records, protectedCount=count)
         if unchanged:
             tx["unchanged"] = unchanged
