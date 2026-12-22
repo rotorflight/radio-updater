@@ -261,7 +261,7 @@
  "action.cancelledPartly": "Abgebrochen. {count} Paket(e) wurden vorher installiert; vom nächsten wurde nichts geschrieben.",
  "action.cancelledPartlyResume": "Nach der aktuellen Datei abgebrochen. {count} Paket(e) wurden vorher installiert; das nächste ist nicht fertig: Installation fortsetzen schließt es ab.",
  "action.cancelledResume": "Nach der aktuellen Datei abgebrochen. Die Installation ist nicht fertig: Installation fortsetzen schließt sie ab.",
- "action.keepOpen": "Lass diese Seite offen und den Bildschirm an, bis es fertig ist. Wird sie vorher geschlossen, wähle die Karte erneut und drücke Installation fortsetzen.",
+ "action.keepOpen": "Lass diese Seite offen und den Bildschirm an, bis es fertig ist. Wird sie vorher geschlossen, wähle die Karte erneut; die Seite zeigt dann, wie es weitergeht.",
  "action.hidden": "Die Seite war ausgeblendet, während die Aktion lief. Auf einem Handy oder Tablet kann sie dadurch anhalten; dann die Karte erneut wählen und fortsetzen.",
  "action.visible": "Die Seite ist wieder sichtbar.",
  "close.question": "Eine Installation läuft. Abbrechen und den Updater schließen?",
@@ -318,5 +318,8 @@
  "step.changedAll": "Alle {total} Dateien sind zu schreiben",
  "state.checking": "Die Installation war schon abgeschlossen. Ihre Dateien werden noch einmal geprüft.",
  "end.unchecked": "Nicht alle Dateien der neuen Version sind bestätigt. Drücke \"Installation fortsetzen\", um sie noch einmal zu prüfen, bevor du den Sender benutzt.",
- "state.unread": "Dieser Vorgang hat auf der Karte noch nichts geändert."
+ "state.unread": "Dieser Vorgang hat auf der Karte noch nichts geändert.",
+ "close.questionDiscard": "Die vorbereiteten Dateien werden entfernt. Den Updater schließen, sobald das fertig ist?",
+ "close.discarding": "Lass die Karte verbunden, bis das Fenster geschlossen ist. Zeigt die Karte später noch eine unterbrochene Installation, drücke Installation fortsetzen oder Vorbereitung abbrechen.",
+ "close.closingDiscard": "Der Updater schließt, sobald die vorbereiteten Dateien entfernt sind…"
 }

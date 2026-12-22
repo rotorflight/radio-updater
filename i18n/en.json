@@ -261,7 +261,7 @@
  "action.cancelledPartly": "Cancelled. {count} package(s) were installed before; nothing of the next one was written.",
  "action.cancelledPartlyResume": "Cancelled after the current file. {count} package(s) were installed before; the next one is not finished: Resume installation finishes it.",
  "action.cancelledResume": "Cancelled after the current file. The installation is not finished: Resume installation finishes it.",
- "action.keepOpen": "Keep this page open and the screen on until it finishes. If it is closed before that, choose the card again and press Resume installation.",
+ "action.keepOpen": "Keep this page open and the screen on until it finishes. If it is closed before that, choose the card again; the page then shows how to go on.",
  "action.hidden": "The page was hidden while the action ran. On a phone or tablet this can stop it; if it did, choose the card again and resume.",
  "action.visible": "The page is in view again.",
  "close.question": "An installation is running. Stop it and close the updater?",
@@ -318,5 +318,8 @@
  "step.changedAll": "All {total} files have to be written",
  "state.checking": "The installation was finished earlier. Its files are being checked again.",
  "end.unchecked": "Not all files of the new version could be confirmed. Press \"Resume installation\" to check them again before you use the radio.",
- "state.unread": "Nothing has been changed on the card by this action yet."
+ "state.unread": "Nothing has been changed on the card by this action yet.",
+ "close.questionDiscard": "The prepared files are being removed. Close the updater as soon as that is done?",
+ "close.discarding": "Leave the card connected until the window is closed. If the card still shows an interrupted installation later, press Resume installation or Cancel preparation.",
+ "close.closingDiscard": "The updater closes as soon as the prepared files are removed…"
 }

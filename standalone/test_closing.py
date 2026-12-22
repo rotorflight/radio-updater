@@ -123,14 +123,21 @@ class Closing(unittest.TestCase):
         release = dict(local_release("lua-scripts", "local.zip", archive(LUA)))
         self.app.pending = dict(phase="applying", release=release)
         with patch.object(self.app, "confirm", return_value=True), patch.object(threading.Thread, "start"):
-            for action in (lambda: self.app.resume(False), self.app.cancel):
+            self.answer = True
+            for action, way in ((lambda: self.app.resume(False), "resume"), (self.app.cancel, "discard")):
                 self.app.busy = False
                 action()  # its thread has not run yet
+                self.app.view.clear()
+                self.app.view.begin("Lua Scripts", "1.0.0", way=way, journal="ready")
                 self.app.close()
                 self.app.stop.clear()
                 self.app.closing = False
                 self.assertIn("press Resume installation", self.questions[-1])
                 self.assertNotIn("Nothing of the current package", self.questions[-1])
+        self.assertIn("It stops after the current file.", self.questions[0])
+        self.assertNotIn("after the current file", self.questions[1], "a discard runs to its end")
+        self.assertIn("as soon as the prepared files are removed", self.app.status.get())
+        self.assertEqual(self.app.view.state["text"], "The software on the card stays as it is.")
         self.assertEqual(len(self.questions), 2)
         self.app.busy = False
 

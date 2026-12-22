@@ -204,6 +204,12 @@ class Window(unittest.TestCase):
             self.assertFalse(late[0], "timed out")
             self.root.update()
 
+    def settle(self, seconds=0.5):
+        """Lets the window system answer."""
+        over = []
+        self.root.after(int(seconds * 1000), lambda: over.append(True))
+        self.wait(lambda: over)
+
     def install(self, before=lambda: None):
         installer = self.app.installer()
 
@@ -268,15 +274,23 @@ class Window(unittest.TestCase):
     def test_after_an_error_the_steps_follow_the_height_of_the_window(self):
         def broken(installer, *_):
             raise OSError("card gone")
-        self.root.geometry("900x1000")
-        self.root.update()
         with patch.object(Installer, "verify_code", broken), patch.object(self.app.view, "short", lambda: short[0]):
             short = [False]
             self.install()
             self.wait(lambda: not self.app.busy)
             self.assertGreater(len(self.app.view.widgets), 1)
-            for short[0], height in ((True, 700), (False, 990)):
+            seen = []
+            self.root.bind("<Configure>", lambda event: seen.append(event.height) if event.widget is self.root else None, add="+")
+            for short[0], height in ((True, 700), (False, 800)):
+                self.settle()
+                before = self.root.winfo_height()
+                seen.clear()
                 self.root.geometry(f"900x{height}")
+                self.settle()
+                after = self.root.winfo_height()
+                print(f"window height {before}, asked for {height}, is {after}, events {seen}, screen {self.root.winfo_screenheight()}", end=" ... ")
+                if after == before:  # a small screen may not let it change, and not every system then sends the event
+                    self.root.event_generate("<Configure>")
                 self.wait(lambda: (len(self.app.view.widgets) == 1) == short[0])
 
     def test_the_outcome_is_still_there_in_another_language(self):

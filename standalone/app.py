@@ -1455,7 +1455,7 @@ class App:
     def cancel(self):
         if self.pending and self.confirm(t("confirm.cancelDesktop")):
             installer, about, phase = self.installer(), self.package_about(self.pending["release"]), self.pending["phase"]
-            installer.written = True
+            installer.written = installer.discarding = True
 
             def discard():
                 self.tell_view("begin", **about, way="discard", journal=phase)
@@ -1479,11 +1479,14 @@ class App:
             messagebox.showinfo(t("app.title"), t("status.wait"))
             return
         if self.busy:
-            written = self.running is not None and self.running.stop is self.stop and self.running.written
+            running = self.running if self.running is not None and self.running.stop is self.stop else None
+            # A discard that has begun to remove files runs to its end.
+            discarding = running is not None and running.discarding
+            question = (("close.questionDiscard", "close.discarding") if discarding else
+                        ("close.question", "close.written" if running is not None and running.written else "close.untouched"))
             self.asking = True
             try:
-                if not messagebox.askyesno(t("app.title"), t("close.question") + "\n\n" + t("close.written" if written else "close.untouched"),
-                                           icon="warning", default="no", parent=self.root):
+                if not messagebox.askyesno(t("app.title"), "\n\n".join(map(t, question)), icon="warning", default="no", parent=self.root):
                     return
             finally:
                 self.asking = False
@@ -1491,7 +1494,7 @@ class App:
                 self.closing = True
                 if self.stop is not None:
                     self.stop_action()
-                self.status.set(t("close.closing"))
+                self.status.set(t("close.closingDiscard" if discarding else "close.closing"))
                 return
         self.root.destroy()
 

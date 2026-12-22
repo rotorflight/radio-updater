@@ -51,7 +51,8 @@ export class RunView {
       if (this.at() !== before) this.draw(); else this.dirty = true;
     });
   }
-  cancelling(): void { this.safely(() => { this.stopping = true; this.draw(); }); }
+  /** Not for a discard: that runs to its end. */
+  cancelling(): void { this.safely(() => { if (this.run?.way === "discard") return; this.stopping = true; this.draw(); }); }
   done(): void { this.safely(() => { if (this.run) { finishRun(this.run); this.stop(); } }); }
   /** `pending`: the journal's phase as read from the card again, null for none, undefined if unreadable. */
   ended(state: "failed" | "stopped", pending: Phase | null | undefined): void {

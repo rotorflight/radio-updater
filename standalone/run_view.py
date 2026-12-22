@@ -87,7 +87,7 @@ class RunView:
 
     @_safely
     def cancelling(self):
-        if self.run and not self.over:
+        if self.run and not self.over and self.run.way != "discard":  # a discard runs to its end
             self.stopping = True
             self.draw()
 

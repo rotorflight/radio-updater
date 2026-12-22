@@ -1230,6 +1230,7 @@ class Installer:
         card; after it, the journal stays and Resume finishes the installation."""
         self.policies, self.store, self.stop = policies, store, stop
         self.phase, self.written = "Checking the card", False
+        self.discarding = False  # removing prepared files: once begun, that runs to its end
         self.journal = None  # the phase of the journal on the card; None before the first is written
         # What an installation in one go did: files added, replaced, unchanged, removed. A Resume does
         # not know what the interrupted run found on the card and leaves None. total: the package's files.
