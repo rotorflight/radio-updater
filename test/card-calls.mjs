@@ -59,7 +59,7 @@ test("through the browser, recognition opens 7 folders on EdgeTX, 3 on Ethos, an
   }
 });
 
-test("an installation opens each folder once per walk it needs, 31 in all with 14 to compare (0.1.5: 1016 and 137; 0.1.6: 33 and 14), and nothing as the wrong kind", async () => {
+test("an installation opens each folder once per walk it needs, 28 in all with 14 to compare (0.1.5: 1016 and 137; 0.1.7: 31 and 14), and nothing as the wrong kind", async () => {
   const zip = zipFiles(fieldSuite), release = localRelease("edgetx-suite", zip, "0.3.1");
   const { root, counts } = countingRoot(fieldCardFiles);
   let phase = "", compared = 0, before = 0;
@@ -69,7 +69,7 @@ test("an installation opens each folder once per walk it needs, 31 in all with 1
     phase = progress.phase; before = counts.getDirectoryHandle;
   });
   assert.equal(compared, 14);
-  assert.equal(counts.getDirectoryHandle, 31);
+  assert.equal(counts.getDirectoryHandle, 28);
   assert.equal(counts.mismatch, 0);
 });
 
@@ -106,6 +106,47 @@ test("removing files leaves the folder's listing usable: it is read from the car
     assert.equal(await store.kind("SCRIPTS/a.luac"), null);
   });
   assert.equal(counts.values, 1);
+});
+
+test("creating, writing and moving files keeps the folder's listing current: it is read from the card once", async () => {
+  const { root, counts } = countingRoot({ "SCRIPTS/a.lua": "a", "RFUPDATE/staging/b.lua": "b", "RFUPDATE/staging/a.lua": "newer" });
+  const store = new BrowserCardStore(root), bytes = new TextEncoder().encode("x");
+  await store.operation(async () => {
+    assert.equal((await store.list("SCRIPTS")).length, 1);
+    assert.equal((await store.list("RFUPDATE/staging")).length, 2);
+    for (let i = 0; i < 20; i++) await store.write("SCRIPTS/new" + i + ".lua", bytes);
+    await store.write("SCRIPTS/sub/c.lua", bytes);
+    await store.move("RFUPDATE/staging/b.lua", "SCRIPTS/b.lua");
+    await store.move("RFUPDATE/staging/a.lua", "SCRIPTS/a.lua");
+    const kept = (await store.list("SCRIPTS")).map((entry) => entry.kind + " " + entry.name).sort();
+    assert.deepEqual(await store.list("RFUPDATE/staging"), []);
+    const before = counts.values;
+    const card = (await new BrowserCardStore(root).list("SCRIPTS")).map((entry) => entry.kind + " " + entry.name).sort();
+    assert.deepEqual(kept, card, "the kept listing is what the card holds");
+    assert(before <= 3, "SCRIPTS and staging once each, and the new folder: " + before);
+  });
+});
+
+test("after a failed move both folders are read from the card again", async () => {
+  const { root } = countingRoot({ "SCRIPTS/a.lua": "a", "RFUPDATE/staging/b.lua": "b" });
+  const store = new BrowserCardStore({ ...root, async getDirectoryHandle(name, options) {
+    const dir = await root.getDirectoryHandle(name, options);
+    if (name !== "RFUPDATE") return dir;
+    return { ...dir, async getDirectoryHandle(inner, more) {
+      const staging = await dir.getDirectoryHandle(inner, more);
+      return { ...staging, async getFileHandle(file, opts) {
+        // The rename takes effect and then reports a failure, as a card can.
+        const handle = await staging.getFileHandle(file, opts), move = handle.move.bind(handle);
+        return { ...handle, name: file, async move(target, to) { await move(target, to); throw new Error("reported as failed"); } };
+      } };
+    } };
+  } });
+  await store.operation(async () => {
+    await store.list("SCRIPTS"); await store.list("RFUPDATE/staging");
+    await assert.rejects(store.move("RFUPDATE/staging/b.lua", "SCRIPTS/b.lua"), /reported as failed/);
+    assert.equal(await store.kind("SCRIPTS/b.lua"), "file");
+    assert.equal(await store.kind("RFUPDATE/staging/b.lua"), null);
+  });
 });
 
 test("a name removed in another casing while its folder is being listed is gone from the kept listing", async () => {

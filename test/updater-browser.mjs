@@ -735,6 +735,23 @@ try {
   check(await read(ethos.page, "scripts/other/main.lua") === "other app", "another Ethos app preserved");
   check(await read(ethos.page, "models/model.bin") === "pilot model", "Ethos model preserved");
   check(ethos.errors.length === 0, "Ethos UI no uncaught errors");
+  // A long log: the page holds the last lines only, asks for the text's height a few times and not
+  // once per line (which laid the whole text out again), and the saved log holds every line.
+  const long = await ethos.page.evaluate(() => {
+    const log = document.getElementById("activity-text"), box = document.getElementById("debug-log");
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    let asked = 0;
+    Object.defineProperty(log, "scrollHeight", { configurable: true, get() { asked++; return height.get.call(this); } });
+    for (let i = 0; i < 1500; i++) box.click(); // each writes one line
+    return new Promise((resolve) => setTimeout(() => resolve({ asked, shown: log.childNodes.length,
+      atEnd: log.scrollTop + log.clientHeight >= height.get.call(log) - 2, note: !document.getElementById("log-earlier").hidden }), 400));
+  });
+  check(long.shown === 500 && long.note, "a long log shows its last 500 lines and says that Save log has them all");
+  check(long.asked > 0 && long.asked < 100 && long.atEnd, "the text's height is not asked for with every line, and the log ends at its last line: " + JSON.stringify(long));
+  const longLog = ethos.page.waitForEvent("download");
+  await ethos.page.locator("#save-log").click();
+  const saved = await readFile(await (await longLog).path(), "utf8");
+  check(saved.split("Debug log o").length - 1 === 1500 && saved.includes("Updater "), "the saved log holds every line, the ones no longer shown too");
   await ethos.context.close();
   console.log(channel + ": " + checks + " UI checks passed (OPFS only).");
 } finally {

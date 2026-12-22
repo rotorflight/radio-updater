@@ -136,6 +136,19 @@ export class BrowserCardStore implements CardStore {
       } else if (key(listed) === key(folder)) listings.delete(listed);
     }
   }
+  /** Our own creation of `name` in `folder`: the listing kept of that folder gains the name instead of
+   * being read from the card again after every file; a listing still being read may have it already. */
+  private added(folder: string, name: string, kind: Kind) {
+    if (!this.known) return;
+    const listings = this.known.listings;
+    for (const [listed, entries] of [...listings]) {
+      if (listed === folder) {
+        const more = entries.then((all) => all.some((entry) => entry.name === name) ? all : [...all, { name, kind }]);
+        more.catch(() => {});
+        listings.set(listed, more);
+      } else if (key(listed) === key(folder)) listings.delete(listed);
+    }
+  }
   /** A retry after InvalidStateError walks from the card root again, as before the cache: everything
    * known below the root folders of the paths the refused call used is dropped, nothing else. */
   private fresh(...paths: string[]): () => void {
@@ -189,7 +202,7 @@ export class BrowserCardStore implements CardStore {
         // getDirectoryHandle({ create }) on a folder that is gone answers NotFoundError: the
         // caller walks again from the card root.
         const made = await traced("create folder " + here, () => outer.getDirectoryHandle(part, { create: true }));
-        this.changed(here);
+        this.added(parent(here), part, "directory");
         return made;
       })();
       if (this.known) {
@@ -308,7 +321,7 @@ export class BrowserCardStore implements CardStore {
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + path);
     const handle = (existing as FileSystemFileHandle | null) ??
       await traced("create file " + path, () => dir.getFileHandle(basename(path), { create: true }));
-    if (!existing) this.changed(path);
+    if (!existing) this.added(parent(path), basename(path), "file");
     try {
       await traced("write " + path + " (" + bytes.length + " bytes)", async () => {
         const output = await handle.createWritable();
@@ -318,6 +331,7 @@ export class BrowserCardStore implements CardStore {
     } catch (error) {
       // getFileHandle({ create }) made an empty file; a failed first write must not leave it behind.
       if (!existing) await traced("remove " + path + " after a failed write", () => dir.removeEntry(handle.name)).catch(() => {});
+      if (!existing) this.changed(path);
       throw error;
     }
   }
@@ -346,10 +360,12 @@ export class BrowserCardStore implements CardStore {
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + to);
     // The name already on the card keeps its casing, as write() keeps it.
     const name = existing?.name ?? basename(to);
-    // Both folders list something else once the move is over, whichever way it ended; a listing
-    // another worker took while it ran is dropped too.
+    // Both folders list something else once the move is over; after a failed one it is not known
+    // what they hold, so both are read again.
     try { await this.rename(source, dir, from, to, existing, name); }
-    finally { this.changed(from); this.changed(to); }
+    catch (error) { this.changed(from); this.changed(to); throw error; }
+    this.removed(parent(from), source.name);
+    this.added(parent(to), name, "file");
   }
 
   private async rename(source: FileSystemHandle, dir: FileSystemDirectoryHandle, from: string, to: string, existing: FileSystemHandle | null, name: string): Promise<void> {

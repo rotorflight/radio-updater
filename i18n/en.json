@@ -84,6 +84,7 @@
  "status.log": "Activity log",
  "status.debugLog": "Debug log: record every step in detail (for a problem report)",
  "status.saveLog": "Save log",
+ "status.logEarlier": "The last 500 lines are shown. \"Save log\" saves all of them.",
  "status.stopped": "Operation stopped.",
  "status.cancelled": "Selection cancelled.",
  "status.cardUnreadable": "Card could not be read: {error}",

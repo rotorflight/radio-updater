@@ -84,6 +84,7 @@
  "status.log": "Aktivitätsprotokoll",
  "status.debugLog": "Debug-Protokoll: jeden Schritt ausführlich aufzeichnen (für eine Fehlermeldung)",
  "status.saveLog": "Protokoll speichern",
+ "status.logEarlier": "Angezeigt werden die letzten 500 Zeilen. „Protokoll speichern“ speichert alle.",
  "status.stopped": "Vorgang abgebrochen.",
  "status.cancelled": "Auswahl abgebrochen.",
  "status.cardUnreadable": "Die Karte konnte nicht gelesen werden: {error}",

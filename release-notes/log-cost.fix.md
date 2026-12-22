@@ -1,0 +1,1 @@
+- The web page no longer slows an installation down with its own activity log: with the debug log on, each new line took longer than the one before, which made up most of the time of a long installation. The page now shows the last 500 lines; "Save log" still saves all of them. A folder is also no longer listed again after every file written into it.

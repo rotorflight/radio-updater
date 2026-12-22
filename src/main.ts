@@ -121,6 +121,11 @@ function discoverDevelopment() {
 }
 // The first lines (version, browser, support) stay when the log is trimmed, so a saved log
 // always says where it came from.
+/** The lines on the page. The whole text is laid out again whenever the page needs its height, which took
+ * about 1 ms per 1000 lines for every new line: most of the time of a long debug run. So the page
+ * holds the last lines only; the saved log holds them all. */
+const shownLines = 500;
+let scrolling = false;
 const activityHead: string[] = [];
 const activityLines: string[] = [];
 let lastPhase = "";
@@ -138,12 +143,16 @@ function logActivity(message: string, head = false) {
   const line = "[" + new Date().toLocaleTimeString() + "] " + message;
   (head ? activityHead : activityLines).push(line);
   const log = el("activity-text");
-  // Long enough for a debug run through a whole suite installation (about 29 000 lines, as the
-  // desktop app keeps them all). Appending keeps a long debug run cheap; the text is rebuilt only
-  // when old lines are dropped.
-  if (activityLines.length > 60_000) { activityLines.splice(0, 10_000); log.textContent = activityHead.concat(activityLines).join("\n") + "\n"; }
-  else log.append(line + "\n");
-  log.scrollTop = log.scrollHeight;
+  // Several debug runs through a whole suite installation (up to about 40 000 lines each).
+  if (activityLines.length > 200_000) activityLines.splice(0, 50_000);
+  log.append(line + "\n");
+  while (log.childNodes.length > shownLines) log.firstChild!.remove();
+  el("log-earlier").hidden = activityHead.length + activityLines.length <= shownLines;
+  // Asking for the height lays the text out: at most ten times a second, not once per line.
+  if (!scrolling) {
+    scrolling = true;
+    window.setTimeout(() => { scrolling = false; log.scrollTop = log.scrollHeight; }, 100);
+  }
   button("save-log").disabled = false;
 }
 
