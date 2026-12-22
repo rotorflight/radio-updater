@@ -306,5 +306,13 @@
  "end.incomplete": "The software on the card is incomplete. Press \"Resume installation\" to finish it before you use the radio.",
  "end.finished": "The new version is in place; only temporary files are left. Press \"Resume installation\" to remove them.",
  "end.none": "There is no unfinished installation on the card. Check the version shown for the card.",
- "end.unreadable": "The card could not be read. Connect it again and choose it; if \"Resume installation\" is offered, press it."
+ "end.unreadable": "The card could not be read. Connect it again and choose it; if \"Resume installation\" is offered, press it.",
+ "reason.noCard": "Choose the radio card first.",
+ "reason.pending": "An installation was interrupted. Resume or cancel it first.",
+ "reason.unknownCard": "The card was not recognised as a radio card.",
+ "reason.otherCard": "The card is an {system} card. Open the {system} tab.",
+ "reason.offline": "The catalogue is offline. Only a local ZIP can be installed.",
+ "reason.nothingTicked": "Tick a package first.",
+ "reason.notReady": "The ticked version is not available right now.",
+ "reason.unsupported": "This browser cannot write to the card."
 }

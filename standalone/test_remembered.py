@@ -8,6 +8,7 @@ from unittest.mock import patch
 import i18n
 from app import App, catalogue_path
 from core import CardStore, Catalogue, recognise
+from development import Branch
 from self_test import EDGE_CARD, populate
 
 
@@ -58,6 +59,57 @@ class Remembered(unittest.TestCase):
         self.app.test_toggle.invoke()
         self.restart()
         self.assertFalse(self.app.include_test.get())
+
+    def test_a_choice_by_hand_ticks_the_package_and_the_reason_stands_beside_the_grey_button(self):
+        reason = lambda: self.app.install_reason["text"]
+        choose = lambda box, value: (box.set(value), box.event_generate("<<ComboboxSelected>>"))
+        self.assertEqual(reason(), "Choose the radio card first.")
+        choose(self.row().languages, "de")
+        self.assertFalse(self.row().checked.get(), "without a card nothing is ticked")
+        with tempfile.TemporaryDirectory() as card:
+            populate(Path(card), EDGE_CARD)
+            self.app.store = CardStore(card)
+            self.app.info = dict(recognise(self.app.store), packages={})
+            self.row().forget()
+            self.app.render()
+            self.assertFalse(self.row().checked.get(), "a remembered language ticks nothing")
+            self.assertEqual((reason(), str(self.app.install_button["state"])), ("Tick a package first.", "disabled"))
+            for box in (self.row().versions, self.row().languages):
+                choose(box, box.get())
+                self.assertTrue(self.row().checked.get())
+                self.row().check.invoke()
+                self.app.render()
+                self.assertFalse(self.row().checked.get(), "a tick taken away stays away on a redraw")
+            choose(self.row().versions, self.row().versions.get())
+            with patch.object(self.app.catalog, "downloadable", return_value=True):
+                self.app.availability()
+                self.assertEqual((reason(), str(self.app.install_button["state"])), ("", "normal"))
+            with patch.object(self.app.catalog, "downloadable", return_value=False):
+                self.app.availability()
+                self.assertEqual((reason(), str(self.app.install_button["state"])), ("The ticked version is not available right now.", "disabled"))
+            self.app.pending = {"phase": "staging"}
+            self.app.availability()
+            self.assertEqual(reason(), "An installation was interrupted. Resume or cancel it first.")
+            self.app.pending = None
+            self.app.choose_tab("Ethos")
+            self.app.availability()
+            self.assertEqual(reason(), "The card is an EdgeTX card. Open the EdgeTX tab.")
+
+    def test_a_development_build_chosen_by_hand_ticks_the_package(self):
+        with tempfile.TemporaryDirectory() as card:
+            populate(Path(card), EDGE_CARD)
+            self.app.store = CardStore(card)
+            self.app.info = dict(recognise(self.app.store), packages={})
+            self.app.development = {"edgetx-suite": [(Branch("master", "a" * 40), None)]}
+            self.app.language_lists = {("edgetx-suite", "a" * 40): ("en",)}
+            self.app.include_test.set(True)
+            self.app.render()
+            row = self.row()
+            self.assertFalse(row.checked.get())
+            row.versions.set(next(iter(row.development)))
+            row.versions.event_generate("<<ComboboxSelected>>")
+            self.assertTrue(row.checked.get())
+            self.assertEqual(str(self.app.install_button["state"]), "normal")
 
     def test_a_language_chosen_by_hand_is_remembered_and_the_card_wins(self):
         self.assertEqual(self.row().selected()["language"], "en")

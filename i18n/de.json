@@ -301,10 +301,18 @@
  "end.checked": "{name} {version}: alle {total} Dateien sind an ihrem Platz und geprüft.",
  "end.next": "Wirf die Karte über das Betriebssystem aus und starte dann den Sender neu.",
  "end.untouched": "Von diesem Paket wurde nichts auf die Karte geschrieben. Du kannst die Installation neu starten.",
- "end.oldWorks": "Deine alte Version funktioniert noch. Drücke \"Installation fortsetzen\", um sie abzuschließen, oder \"Vorbereitung abbrechen\", um die vorbereiteten Dateien zu verwerfen.",
- "end.notReplaced": "Auf der Karte ist noch nichts ersetzt. Drücke \"Installation fortsetzen\", um sie abzuschließen, oder \"Vorbereitung abbrechen\", um die vorbereiteten Dateien zu verwerfen.",
+ "end.oldWorks": "Deine alte Version funktioniert noch. Drücke \"Installation fortsetzen\", um die Installation abzuschließen, oder \"Vorbereitung abbrechen\", um die vorbereiteten Dateien zu verwerfen.",
+ "end.notReplaced": "Auf der Karte ist noch nichts ersetzt. Drücke \"Installation fortsetzen\", um die Installation abzuschließen, oder \"Vorbereitung abbrechen\", um die vorbereiteten Dateien zu verwerfen.",
  "end.incomplete": "Die Software auf der Karte ist unvollständig. Drücke \"Installation fortsetzen\", bevor du den Sender benutzt.",
  "end.finished": "Die neue Version ist eingesetzt, nur temporäre Dateien sind übrig. Drücke \"Installation fortsetzen\", um sie zu entfernen.",
  "end.none": "Auf der Karte ist keine unterbrochene Installation. Prüfe die Version, die für die Karte angezeigt wird.",
- "end.unreadable": "Die Karte war nicht lesbar. Verbinde sie neu und wähle sie; wird \"Installation fortsetzen\" angeboten, drücke es."
+ "end.unreadable": "Die Karte war nicht lesbar. Verbinde sie neu und wähle sie; wird \"Installation fortsetzen\" angeboten, drücke es.",
+ "reason.noCard": "Wähle zuerst die Senderkarte.",
+ "reason.pending": "Eine Installation wurde unterbrochen. Setze sie zuerst fort oder brich sie ab.",
+ "reason.unknownCard": "Die Karte wurde nicht als Senderkarte erkannt.",
+ "reason.otherCard": "Die Karte ist eine {system}-Karte. Öffne den Reiter {system}.",
+ "reason.offline": "Der Katalog ist offline. Nur ein lokales ZIP lässt sich installieren.",
+ "reason.nothingTicked": "Hake zuerst ein Paket an.",
+ "reason.notReady": "Die angehakte Version ist gerade nicht verfügbar.",
+ "reason.unsupported": "Dieser Browser kann nicht auf die Karte schreiben."
 }

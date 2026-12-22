@@ -203,6 +203,25 @@ def preferred_release(visible, installed=None, previous_file=None, remembered=No
     return newest
 
 
+def install_reason(card, tab, pending, offline, ticked, ready):
+    """Why "Install selected packages" cannot be pressed, as a translation key; "" when it can. card:
+    the system of the chosen card, None without one; ticked: a package of the open tab is ticked;
+    ready: at least one of those can be had right now."""
+    if card is None:
+        return "reason.noCard"
+    if pending:
+        return "reason.pending"
+    if card == "unknown":
+        return "reason.unknownCard"
+    if card != tab:
+        return "reason.otherCard"
+    if offline:
+        return "reason.offline"
+    if not ticked:
+        return "reason.nothingTicked"
+    return "" if ready else "reason.notReady"
+
+
 def preselected(installed, previous=None):
     """A package already on the card starts ticked; a choice the pilot made is kept."""
     return bool(installed) if previous is None else previous

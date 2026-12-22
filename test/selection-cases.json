@@ -704,5 +704,97 @@
    "version": "0.3.0",
    "label": "0.3.0 (snapshot)"
   }
+ ],
+ "reasons": [
+  {
+   "card": null,
+   "tab": "EdgeTX",
+   "pending": false,
+   "offline": false,
+   "ticked": false,
+   "ready": false,
+   "reason": "reason.noCard"
+  },
+  {
+   "card": null,
+   "tab": "EdgeTX",
+   "pending": false,
+   "offline": true,
+   "ticked": true,
+   "ready": true,
+   "reason": "reason.noCard"
+  },
+  {
+   "card": "EdgeTX",
+   "tab": "EdgeTX",
+   "pending": true,
+   "offline": false,
+   "ticked": true,
+   "ready": true,
+   "reason": "reason.pending"
+  },
+  {
+   "card": "EdgeTX",
+   "tab": "Ethos",
+   "pending": true,
+   "offline": false,
+   "ticked": false,
+   "ready": false,
+   "reason": "reason.pending"
+  },
+  {
+   "card": "unknown",
+   "tab": "EdgeTX",
+   "pending": false,
+   "offline": false,
+   "ticked": false,
+   "ready": false,
+   "reason": "reason.unknownCard"
+  },
+  {
+   "card": "Ethos",
+   "tab": "EdgeTX",
+   "pending": false,
+   "offline": false,
+   "ticked": false,
+   "ready": false,
+   "reason": "reason.otherCard"
+  },
+  {
+   "card": "EdgeTX",
+   "tab": "EdgeTX",
+   "pending": false,
+   "offline": true,
+   "ticked": true,
+   "ready": true,
+   "reason": "reason.offline"
+  },
+  {
+   "card": "EdgeTX",
+   "tab": "EdgeTX",
+   "pending": false,
+   "offline": false,
+   "ticked": false,
+   "ready": false,
+   "reason": "reason.nothingTicked"
+  },
+  {
+   "card": "Ethos",
+   "tab": "Ethos",
+   "pending": false,
+   "offline": false,
+   "ticked": true,
+   "ready": false,
+   "reason": "reason.notReady"
+  },
+  {
+   "card": "Ethos",
+   "tab": "Ethos",
+   "pending": false,
+   "offline": false,
+   "ticked": true,
+   "ready": true,
+   "reason": ""
+  }
  ]
 }

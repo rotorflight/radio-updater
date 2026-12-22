@@ -26,7 +26,8 @@ def _safely(method):
 
 
 class RunView:
-    def __init__(self, on_shown):
+    def __init__(self, on_shown, short):
+        self.short = short  # whether the window is too short for every step beside what came out of them
         self.on_shown = on_shown  # (steps shown, run over): the window hides or shows its plain status line
         self.run = None
         self.box = self.head = None
@@ -44,6 +45,7 @@ class RunView:
         self.rows.columnconfigure(2, weight=1)
         self.state = ttk.Label(box, style="Panel.TLabel", wraplength=980, justify="left")
         self.outcome = ttk.Label(box, style="Panel.TLabel", wraplength=980, justify="left")
+        box.bind("<Configure>", lambda event: [label.configure(wraplength=max(300, event.width - 4)) for label in (self.state, self.outcome)])
         self.shape, self.second, self.widgets = None, -1, []
         if self.run:
             self.draw()
@@ -148,12 +150,13 @@ class RunView:
         self.title.configure(text=title)
         self._draw_time()
         # The rows are built again only when a step changes; a count changes in place.
-        shape = (run.way, tuple((step["id"], step["state"]) for step in run.steps))
+        steps = [step for step in run.steps if step["state"] in ("failed", "stopped")] if self.over and self.short() else run.steps
+        shape = (run.way, tuple((step["id"], step["state"]) for step in steps))
         if shape != self.shape:
             self.shape, self.widgets = shape, []
             for widget in self.rows.winfo_children():
                 widget.destroy()
-            for i, step in enumerate(run.steps):
+            for i, step in enumerate(steps):
                 state = step["state"]
                 mark = {"failed": "StepFailed.TLabel", "open": "Muted.TLabel"}.get(state, "StepMark.TLabel")
                 ttk.Label(self.rows, text=MARKS[state], style=mark, width=2).grid(row=2 * i, column=0, sticky="w")
@@ -162,7 +165,7 @@ class RunView:
                 note = ttk.Label(self.rows, style="Muted.TLabel")
                 note.grid(row=2 * i, column=2, sticky="w", padx=(16, 0))
                 self.widgets.append((note, ttk.Progressbar(self.rows, mode="determinate") if state == "running" else None))
-        for i, (step, (note, bar)) in enumerate(zip(run.steps, self.widgets)):
+        for i, (step, (note, bar)) in enumerate(zip(steps, self.widgets)):
             if step["state"] in ("running", "failed", "stopped") and step["total"]:
                 note.configure(text=f"{number(step['done'])} / {number(step['total'])}")
             elif step["id"] == "compare" and step["state"] == "done" and run.changed:
@@ -180,7 +183,7 @@ class RunView:
         if not self.stopping and state in ("untouched", "oldWorks", "notReplaced"):
             text += " " + t("state.canCancel")
         self._line(self.state, "" if self.over else text)
-        self._line(self.outcome, "\n".join(t(key, **{name: number(value) if isinstance(value, int) else value for name, value in values.items()})
+        self._line(self.outcome, "" if not self.over else "\n".join(t(key, **{name: number(value) if isinstance(value, int) else value for name, value in values.items()})
                                            for key, values in self.lines))
         self.on_shown(True, self.over)
 

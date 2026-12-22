@@ -237,6 +237,7 @@ try {
   await fallback.page.locator("#ui-language").selectOption("en");
   await fallback.page.waitForFunction(() => document.querySelector("h1").textContent === "Update your radio" &&
     !document.querySelector("#catalog-state").textContent.includes("..."));
+  check(await fallback.page.locator("#install-reason").textContent() === EN["reason.unsupported"], "a browser that cannot write to the card says so beside the button");
   // The activity log is closed until the pilot opens it or an error does.
   check(!(await fallback.page.locator("#activity-log").evaluate((box) => box.open)) && await fallback.page.locator("#activity-text").isHidden(),
     "the activity log starts closed");
@@ -416,6 +417,28 @@ try {
   await tab(edge.page, "EdgeTX").click();
   check(await edge.page.locator('[data-package="lua-scripts"] input[type=checkbox]').isChecked() &&
     await edge.page.locator("#install-selected").isEnabled(), "back on the EdgeTX tab the tick is still there");
+  // While nothing can be installed the reason stands beside the button; a version chosen by hand ticks
+  // its package, a redraw does not.
+  const reason = () => edge.page.locator("#install-reason").evaluate((line) => line.hidden ? "" : line.textContent);
+  const suiteBox = edge.page.locator('[data-package="edgetx-suite"] input[type=checkbox]'), suiteTicked = await suiteBox.isChecked();
+  check(await reason() === "", "no reason is shown while the packages can be installed");
+  if (suiteTicked) await suiteBox.uncheck();
+  await scriptsBox.uncheck();
+  check(await reason() === EN["reason.nothingTicked"] && await edge.page.locator("#install-selected").isDisabled(), "without a tick the page says to tick a package");
+  await tab(edge.page, "Ethos").click();
+  check(await reason() === EN["reason.otherCard"].replaceAll("{system}", "EdgeTX"), "on the other tab the page says which tab the card belongs to");
+  await tab(edge.page, "EdgeTX").click();
+  check(!await scriptsBox.isChecked(), "a redraw ticks nothing");
+  const scriptsVersion = edge.page.locator('[data-package="lua-scripts"] select[data-field=version]'), kept = await scriptsVersion.inputValue();
+  const others = await scriptsVersion.locator("option:not([disabled])").evaluateAll((options) => options.map((option) => option.value));
+  await scriptsVersion.selectOption(others.find((value) => value !== kept));
+  check(await scriptsBox.isChecked() && await reason() === "" && await edge.page.locator("#install-selected").isEnabled(), "a version chosen by hand ticks its package");
+  await scriptsBox.uncheck();
+  await tab(edge.page, "Ethos").click(); await tab(edge.page, "EdgeTX").click();
+  check(!await scriptsBox.isChecked(), "a tick taken away stays away until the next choice by hand");
+  await scriptsVersion.selectOption(kept);
+  check(await scriptsBox.isChecked(), "the next choice by hand ticks it again");
+  if (suiteTicked) await suiteBox.check();
   // The status of an action sits right below the tab rows and stays at the top of the window while
   // it runs, with Cancel beside it and the notice to keep the page open.
   await edge.page.evaluate(() => window.scrollTo(0, 0));

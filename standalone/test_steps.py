@@ -215,6 +215,25 @@ class Window(unittest.TestCase):
         self.assertIn("The software on the card is incomplete. Press \"Resume installation\"", self.app.view.outcome["text"])
         self.assertIn("card gone", self.app.status.get())
 
+    def test_after_an_error_in_the_smallest_window_the_outcome_and_the_way_to_resume_are_in_view(self):
+        self.root.geometry("900x700")
+        self.root.update()
+
+        def broken(installer, *_):
+            raise OSError(22, "The device is not ready", "RFUPDATE/staging/SCRIPTS/RFSUITE/core/widgets/dashboard/roll_icons/dark/" + "flight_tuning_" * 5 + "icon.png")
+        with patch.object(Installer, "verify_code", broken):
+            self.install()
+            self.wait(lambda: not self.app.busy)
+        self.root.update()
+        outcome, page = self.app.view.outcome, self.app.page_layout.master.master.master
+        self.assertGreaterEqual(outcome.winfo_height(), outcome.winfo_reqheight())
+        self.assertLessEqual(outcome.winfo_rooty() + outcome.winfo_height(), page.winfo_rooty())
+        self.assertGreaterEqual(page.winfo_height(), 100, "the scrolling page with Resume keeps room")
+        self.app.view.clear()
+        self.root.update()
+        self.assertTrue(self.app.intro.winfo_ismapped())
+        self.assertLess(self.app.intro.winfo_rooty(), self.app.first_tab_row.winfo_rooty())
+
     def test_the_outcome_is_still_there_in_another_language(self):
         self.install()
         self.wait(lambda: not self.app.busy)

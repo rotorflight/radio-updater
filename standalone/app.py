@@ -12,7 +12,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, preferred_release,
+from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
                   changelog_page, notes_for, release_page,
                   preselected, recognise, visible_releases, version_label as release_label)
 import steps
@@ -175,8 +175,8 @@ class PackageRow:
         self.versions, self.languages = [ttk.Combobox(self.frame, state="readonly", width=26) for _ in range(2)]
         self.version_label = ttk.Label(self.frame, text=t("packages.version"), style="Panel.TLabel")
         self.language_label = ttk.Label(self.frame, text=t("packages.language"), style="Panel.TLabel")
-        self.versions.bind("<<ComboboxSelected>>", lambda _event: self.change_version())
-        self.languages.bind("<<ComboboxSelected>>", lambda _event: self.language_chosen())
+        self.versions.bind("<<ComboboxSelected>>", lambda _event: (self.change_version(), self.chosen_by_hand()))
+        self.languages.bind("<<ComboboxSelected>>", lambda _event: (self.language_chosen(), self.chosen_by_hand()))
         self.footer = ttk.Frame(self.frame, style="Row.TFrame")
         ttk.Label(self.footer, textvariable=self.metadata, style="Muted.TLabel").pack(side="left")
         self.download = ttk.Button(self.footer, text=t("packages.download"), command=lambda: app.save_zip(self))
@@ -187,6 +187,13 @@ class PackageRow:
     def ticked(self):
         self.touched = True
         self.changed()
+
+    def chosen_by_hand(self):
+        """A version, a development build or a language the pilot chose is meant to be installed: it
+        ticks the package once a card is chosen. Nothing else does; the tick can be taken away again."""
+        if self.app.compatible(self.policy["id"]):
+            self.checked.set(True)
+            self.ticked()
 
     def forget(self):
         """A new card: the choice goes back to the rule, as on the web page."""
@@ -390,9 +397,13 @@ class App:
         area.pack(fill="both", expand=True)
         page = ttk.Frame(page_holder, padding=(22, 0, 22, 8))
         page.pack(fill="both", expand=True)
-        ttk.Label(top, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
-        ttk.Label(top, text=t("intro.text"),
+        self.intro = ttk.Frame(top)
+        self.intro.pack(fill="x")
+        ttk.Label(self.intro, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
+        ttk.Label(self.intro, text=t("intro.text"),
                   style="PageMuted.TLabel").pack(anchor="w", pady=(0, 12))
+        self.top_first = ttk.Frame(top)  # keeps the place of the intro
+        self.top_first.pack()
         # Filled by the start-up check when a newer updater is published.
         self.update_notice = ttk.Label(top, style="Notice.TLabel", cursor="hand2")
         self.update_url = None
@@ -431,7 +442,8 @@ class App:
         # kept, with what came out of it, when the window is rebuilt in another language.
         self.run_head = ttk.Frame(line, style="Panel.TFrame")
         self.run_box = ttk.Frame(action, style="Panel.TFrame")
-        self.view = getattr(self, "view", None) or RunView(self.show_run)
+        self.view = getattr(self, "view", None) or RunView(self.show_run, self.short_window)
+        action.bind("<Configure>", lambda event: self.status_label.configure(wraplength=max(300, event.width - 40)))
         self.view.attach(self.run_head, self.run_box)
         layout = ttk.Frame(page)
         layout.pack(fill="x")
@@ -523,6 +535,9 @@ class App:
         actions.pack(fill="x", pady=(8, 0))
         self.install_button = ttk.Button(actions, text=t("packages.install"), command=self.install, style="Primary.TButton")
         self.install_button.pack(side="right")
+        # Why the install button is grey, beside it (the web page's install-reason).
+        self.install_reason = ttk.Label(actions, style="Muted.TLabel", wraplength=330, justify="right")
+        self.install_reason.pack(side="right", padx=(8, 10))
         self.clear_button = ttk.Button(actions, text=t("packages.clearCache"), command=self.clear_cache)
         self.clear_button.pack(side="left")
         # Install from a local ZIP.
@@ -772,6 +787,14 @@ class App:
             self.status_label.grid_remove()
         else:
             self.status_label.grid(row=1 if shown else 0, column=0, columnspan=2 if shown else 1, sticky="ew", pady=(0, 4))
+        # A short window needs the room: Resume is on the scrolling page below the steps.
+        if shown and self.short_window():
+            self.intro.pack_forget()
+        elif not self.intro.winfo_manager():
+            self.intro.pack(fill="x", side="top", before=self.top_first)
+
+    def short_window(self):
+        return self.root.winfo_height() < 860
 
     def tell_view(self, method, *args, **values):
         """From the thread of the action: the step display is drawn by the window's own."""
@@ -1152,10 +1175,12 @@ class App:
         state(self.test_toggle, enabled)
         for tab in (*self.tab_buttons.values(), *self.source_buttons.values()):
             state(tab, enabled)
-        state(self.install_button, ready and any(
-            row.checked.get() and self.compatible(row.policy["id"]) and row.on_tab() and (
-                row.selected_development() or (row.selected() and self.catalog.downloadable(row.selected())))
-            for row in self.rows))
+        ticked = [row for row in self.rows if row.checked.get() and self.compatible(row.policy["id"]) and row.on_tab()]
+        reason = install_reason(self.info["system"] if self.store is not None and self.info else None, self.system_tab.get(),
+                                self.pending is not None, False, bool(ticked), any(
+            row.selected_development() or (row.selected() and self.catalog.downloadable(row.selected())) for row in ticked))
+        state(self.install_button, enabled and not reason)
+        self.install_reason.configure(text=t(reason, system=self.info["system"] if self.info else "") if enabled and reason else "")
         state(self.local_button, ready and self.local_ready())
         state(self.resume_button, enabled and self.pending is not None)
         state(self.repair_button, enabled and self.pending is not None and self.pending["phase"] != "complete")

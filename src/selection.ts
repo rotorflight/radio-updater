@@ -59,6 +59,20 @@ export function preferredRelease(visible: Release[], installed?: Installed | nul
     visible.find((release) => release.tag === newest?.tag && release.language === remembered) ?? newest;
 }
 
+/** Why "Install selected packages" cannot be pressed, as a translation key; "" when it can. `card`: the
+ * system of the chosen card, null without one; `ticked`: a package of the open tab is ticked; `ready`:
+ * at least one of those can be had right now. */
+export function installReason({ card, tab, pending, offline, ticked, ready }:
+    { card: string | null; tab: string; pending: boolean; offline: boolean; ticked: boolean; ready: boolean }): string {
+  if (card === null) return "reason.noCard";
+  if (pending) return "reason.pending";
+  if (card === "unknown") return "reason.unknownCard";
+  if (card !== tab) return "reason.otherCard";
+  if (offline) return "reason.offline";
+  if (!ticked) return "reason.nothingTicked";
+  return ready ? "" : "reason.notReady";
+}
+
 /** A package already on the card starts ticked; a choice the pilot made is kept. */
 export function preselected(installed: unknown, previous?: boolean): boolean {
   return previous ?? !!installed;

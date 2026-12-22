@@ -4,7 +4,7 @@ import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from 
 import { capabilities, environment } from "./capabilities.js";
 import { bestBuild, type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
 import { edgetxAdvice, edgetxLevel, type EdgetxLevel, policies, policyFor } from "./policies.js";
-import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
+import { emptyHint, installReason, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 import { SourceMissing } from "./transaction.js";
@@ -329,8 +329,13 @@ function updateAvailability() {
   button("switch-ethos").disabled = busy;
   // A card chosen during an action still opens its own tab (selectTab is not a click).
   for (const tab of [...tabButtons(), ...rowButtons("source-tabs")]) tab.disabled = busy;
-  button("install-selected").disabled = busy || catalogueSource === "bundled-metadata" || !!session?.pending ||
-    ![...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id));
+  const ticked = [...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id));
+  const reason = !service.supported ? "reason.unsupported" : installReason({ card: session?.card.system ?? null, tab: systemTab, pending: !!session?.pending,
+    offline: catalogueSource === "bundled-metadata", ticked, ready: ticked });
+  button("install-selected").disabled = busy || !!reason;
+  // Why it is grey, beside it; while an action runs its steps say so. Guarded for an older cached page.
+  const why = document.getElementById("install-reason");
+  if (why) { why.hidden = busy || !reason; why.textContent = reason ? t(reason, { system: session?.card.system ?? "" }) : ""; }
   const pending = session?.pending;
   const remoteAvailable = catalogueSource !== "bundled-metadata" && !!pending && pending.release.channel !== "local" &&
     catalogue?.releases.some((release) => release.sha256 === pending.release.sha256 && release.packageId === pending.release.packageId);
@@ -426,8 +431,14 @@ function renderPackages() {
     for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0], { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") })));
     if (includeTest) for (const entry of developmentOptions(id)) versions.append(entry);
     versions.value = preferred.tag;
-    versions.addEventListener("change", changeVersion); languages.addEventListener("change", () => {
-      changeLanguage();
+    // A version or language chosen by hand is meant to be installed: it ticks the package, where the
+    // pilot could tick it. Nothing else does; the pilot can take the tick away again.
+    const chosen = () => {
+      if (!compatible(id)) return;
+      choice.checked = checkbox.checked = true; updateAvailability();
+    };
+    versions.addEventListener("change", () => { changeVersion(); chosen(); }); languages.addEventListener("change", () => {
+      changeLanguage(); chosen();
       packageLanguages[id] = languages.value;
       try { localStorage.setItem(LANGUAGES_KEY, JSON.stringify(packageLanguages)); } catch { /* not remembered */ }
     });

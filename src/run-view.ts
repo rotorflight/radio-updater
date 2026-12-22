@@ -124,7 +124,7 @@ export class RunView {
     text.textContent = this.stopping ? t("action.cancelling") : t("state." + state) +
       (["untouched", "oldWorks", "notReplaced"].includes(state) ? " " + t("state.canCancel") : "");
     const outcome = document.getElementById("run-outcome")!;
-    outcome.hidden = !this.outcome.length;
+    outcome.hidden = this.endedAt === null || !this.outcome.length;
     outcome.textContent = this.outcome.map(([key, values]) =>
       t(key, Object.fromEntries(Object.entries(values ?? {}).map(([name, value]) => [name, typeof value === "number" ? number(value) : value])))).join("\n");
     this.show(true);
