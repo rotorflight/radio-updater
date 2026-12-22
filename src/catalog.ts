@@ -5,6 +5,7 @@ import { validPath } from "./paths.js";
 import { MAX_ARCHIVE_BYTES } from "./zip.js";
 import { validateNotes } from "./release-notes.js";
 import { debug, traced } from "./trace.js";
+import type { ZipCache } from "./zip-cache.js";
 
 const channels: readonly Channel[] = ["release", "candidate", "snapshot", "local"];
 /** The version recorded for a local ZIP whose own files name none. */
@@ -97,7 +98,8 @@ export async function assertArchive(release: Release, bytes: Uint8Array): Promis
   if (bytes.byteLength !== release.size || await sha256(bytes) !== release.sha256) throw new Error("Archive size or SHA-256 does not match the selected release.");
 }
 
-export async function readResponse(response: Response, maxBytes: number): Promise<Uint8Array> {
+/** `received` is called for every piece that arrives, so the caller can tell a stalled download. */
+export async function readResponse(response: Response, maxBytes: number, received: () => void = () => {}): Promise<Uint8Array> {
   if (!response.ok || !response.body) throw new Error("Download failed: HTTP " + response.status);
   const length = response.headers.get("content-length");
   if (length && Number(length) > maxBytes) throw new Error("Download exceeds its allowed size.");
@@ -108,6 +110,7 @@ export async function readResponse(response: Response, maxBytes: number): Promis
     for (;;) {
       const item = await reader.read();
       if (item.done) break;
+      received();
       size += item.value.length;
       if (size > maxBytes) throw new Error("Download exceeds its allowed size.");
       parts.push(item.value);
@@ -134,15 +137,61 @@ export async function checkGithubDigest(release: Release): Promise<"github" | "c
   return "github";
 }
 
-export async function downloadRelease(release: Release, base: URL): Promise<{ bytes: Uint8Array; verifiedBy: "github" | "catalogue" }> {
+/** Pauses before the second and the third try of a download, in milliseconds. */
+const retryPauses = [1_000, 3_000];
+/** A download that delivers nothing for this long counts as a lost connection. */
+const stalledAfterMs = 60_000;
+
+export interface DownloadOptions {
+  /** The kept ZIPs; without it every download goes to the network. */
+  cache?: ZipCache;
+  /** Called before a lost download is tried again; an error it throws ends the download. */
+  retrying?: (error: unknown, attempt: number, tries: number) => void;
+  /** Called when a kept ZIP is used instead of a download. */
+  kept?: () => void;
+  /** For tests: the pauses between the tries. */
+  pauses?: readonly number[];
+}
+
+/** One download; again after a lost connection only. The browser reports that as a TypeError, the
+ * stall as an abort (both a DOMException or TypeError); an HTTP answer, a wrong size and a wrong
+ * SHA-256 are errors of their own and end it at once. */
+async function fetchArchive(url: URL, release: Release, { retrying, pauses = retryPauses }: DownloadOptions): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    const stalled = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new DOMException("No data for " + stalledAfterMs / 1000 + " s", "TimeoutError")), stalledAfterMs); };
+    alive();
+    try { return await readResponse(await fetch(url, { signal: stalled.signal }), release.size, alive); }
+    catch (error) {
+      if (!(error instanceof TypeError || error instanceof DOMException) || attempt > pauses.length) throw error;
+      retrying?.(error, attempt + 1, pauses.length + 1);
+      await new Promise((resolve) => setTimeout(resolve, pauses[attempt - 1]));
+    } finally { clearTimeout(timer); }
+  }
+}
+
+/** The kept ZIP of a release, only if its size and SHA-256 match the release again. */
+export async function keptArchive(release: Release, cache: ZipCache): Promise<Uint8Array | null> {
+  const bytes = await cache.get(release);
+  if (!bytes) return null;
+  try { await assertArchive(release, bytes); return bytes; }
+  catch { debug("The kept " + release.asset + " does not match its SHA-256 any more and is dropped"); await cache.drop(release); return null; }
+}
+
+export async function downloadRelease(release: Release, base: URL, options: DownloadOptions = {}): Promise<{ bytes: Uint8Array; verifiedBy: "github" | "catalogue" }> {
   validateRelease(release);
   if (release.channel === "local") throw new Error("Choose a local ZIP.");
   const url = new URL(release.file, base);
   if (url.origin !== base.origin || !url.href.startsWith(base.href)) throw new Error("Package must be hosted with the catalogue.");
-  const bytes = await traced("download " + release.asset, async () => readResponse(await fetch(url), release.size));
+  let bytes = options.cache ? await keptArchive(release, options.cache) : null;
+  const kept = !!bytes;
+  if (kept) options.kept?.();
+  bytes ??= await traced("download " + release.asset, () => fetchArchive(url, release, options));
   await assertArchive(release, bytes);
-  debug("Download " + release.asset + ": " + bytes.length + " bytes; size and SHA-256 match the catalogue");
+  debug((kept ? "Kept " : "Download ") + release.asset + ": " + bytes.length + " bytes; size and SHA-256 match the catalogue");
   const verifiedBy = await traced("GitHub digest of " + release.asset, () => checkGithubDigest(release));
   debug("GitHub digest: " + (verifiedBy === "github" ? "matches" : "not published or not reachable"));
+  if (!kept) await options.cache?.put(release, bytes);
   return { bytes, verifiedBy };
 }

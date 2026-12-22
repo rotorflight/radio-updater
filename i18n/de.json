@@ -269,5 +269,9 @@
  "close.untouched": "Auf die Karte wurde noch nichts geschrieben.",
  "close.written": "Sie hält nach der aktuellen Datei an und ist dann nicht fertig. Lass die Karte verbunden, bis das Fenster geschlossen ist. Zum Abschließen startest du den Updater später neu, wählst die Karte und drückst Installation fortsetzen.",
  "close.closing": "Der Updater schließt nach der aktuellen Datei…",
- "error.cardCheck": "Die Karte ist vielleicht beschädigt. Wenn das wieder passiert, kopiere ihre Dateien auf den Computer und lass sie vom Betriebssystem prüfen. Windows: Rechtsklick auf das Laufwerk, Eigenschaften, Tools, Prüfen. macOS: Festplattendienstprogramm, Erste Hilfe. Linux: fsck auf der ausgehängten Karte."
+ "error.cardCheck": "Die Karte ist vielleicht beschädigt. Wenn das wieder passiert, kopiere ihre Dateien auf den Computer und lass sie vom Betriebssystem prüfen. Windows: Rechtsklick auf das Laufwerk, Eigenschaften, Tools, Prüfen. macOS: Festplattendienstprogramm, Erste Hilfe. Linux: fsck auf der ausgehängten Karte.",
+ "packages.clearCache": "Zwischenspeicher leeren",
+ "status.cacheCleared": "Die heruntergeladenen ZIPs wurden aus dem Zwischenspeicher entfernt.",
+ "status.downloadRetry": "Beim Herunterladen von {asset} brach die Verbindung ab ({error}). Neuer Versuch, {attempt} von {tries}.",
+ "status.fromCache": "{asset} wurde schon heruntergeladen und die SHA-256 stimmt noch; es wird nicht erneut heruntergeladen."
 }

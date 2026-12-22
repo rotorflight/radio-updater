@@ -310,6 +310,7 @@ function updateAvailability() {
   showActionBar();
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
+  button("clear-cache").disabled = busy;
   input("include-test").disabled = busy;
   select("ui-language").disabled = busy;
   button("switch-ethos").disabled = busy;
@@ -420,7 +421,7 @@ function renderPackages() {
     changeVersion();
     download.addEventListener("click", () => void runAction(async () => {
       progress({ phase: t("status.downloading"), done: 0, total: 1 });
-      const { bytes, verifiedBy } = await service.download(choice.release, base);
+      const { bytes, verifiedBy } = await downloadZip(choice.release);
       const url = URL.createObjectURL(new Blob([arrayBuffer(bytes)], { type: "application/zip" }));
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = choice.release.asset; anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
@@ -558,6 +559,19 @@ async function loadCatalogue() {
   renderPackages();
 }
 
+/** Every download of the page: a lost connection and a kept ZIP are named in the log. Cancel ends it
+ * before the next try. */
+function downloadZip(release: Release, signal?: AbortSignal, written = false) {
+  const asset = release.asset;
+  return service.download(release, base, {
+    kept: () => logActivity(t("status.fromCache", { asset })),
+    retrying: (error, attempt, tries) => {
+      logActivity(t("status.downloadRetry", { asset, error: errorText(error), attempt, tries }));
+      if (signal?.aborted) throw new Cancelled(t("status.downloadingAsset", { asset }), written);
+    }
+  });
+}
+
 async function installSelected(signal: AbortSignal) {
   const selected = [...choices].filter(([id, choice]) => compatible(id) && onTab(id) && choice.checked).map(([, choice]) => choice.release);
   if (!selected.length) throw new Error(t("error.selectPackage"));
@@ -567,7 +581,7 @@ async function installSelected(signal: AbortSignal) {
   for (const release of selected) {
     if (signal.aborted) throw new Cancelled(t("status.downloadingAsset", { asset: release.asset }), false);
     progress({ phase: t("status.downloadingAsset", { asset: release.asset }), done: 0, total: 1 });
-    const { bytes, verifiedBy } = await service.download(release, base);
+    const { bytes, verifiedBy } = await downloadZip(release, signal);
     // A download is not interrupted; Cancel takes effect once it is done, before the card is touched.
     if (signal.aborted) throw new Cancelled(t("status.downloadingAsset", { asset: release.asset }), false);
     verified.push(release.asset + " (" + t(verifiedBy === "github" ? catalogueSource === "github" ? "verify.shortGithub" : "verify.shortBoth" : "verify.shortCatalogue") + ")");
@@ -631,24 +645,25 @@ async function resume(signal: AbortSignal, file?: File) {
   const tx = session?.pending;
   if (!tx) throw new Error(t("error.noInterrupted"));
   let bytes: Uint8Array | undefined;
+  // The ZIP the journal names: the one kept from its download, also when the catalogue is offline or
+  // no longer has it; else the release again. Both are checked by the SHA-256 in the journal.
+  const original = catalogue?.releases.find((release) => release.packageId === tx.release.packageId && release.sha256 === tx.release.sha256);
+  const again = async () => {
+    const kept = await service.keptZip(tx.release);
+    if (kept) { logActivity(t("status.fromCache", { asset: tx.release.asset })); return kept; }
+    if (!original || catalogueSource === "bundled-metadata") return null;
+    logActivity(t("recovery.downloading", { asset: original.asset }));
+    return (await downloadZip(original, signal, true)).bytes;
+  };
   if (file) {
     if (file.size !== tx.release.size) throw new Error(t("error.exactOriginal"));
     bytes = new Uint8Array(await file.arrayBuffer());
   } else if (tx.phase === "staging") {
-    const original = catalogue?.releases.find((release) => release.packageId === tx.release.packageId && release.sha256 === tx.release.sha256);
-    if (!original) throw new Error(t("error.originalUnavailable"));
-    const downloaded = await service.download(original, base); bytes = downloaded.bytes;
+    bytes = await again() ?? undefined;
+    if (!bytes) throw new Error(t("error.originalUnavailable"));
   }
-  // A file neither staged nor in place: the release ZIP is downloaded again and checked by its
-  // digest, as the desktop app does. Only a ZIP this catalogue does not have is asked for.
-  const recover = async () => {
-    const original = catalogue?.releases.find((release) => release.packageId === tx.release.packageId && release.sha256 === tx.release.sha256);
-    if (!original || catalogueSource === "bundled-metadata") return null;
-    logActivity(t("recovery.downloading", { asset: original.asset }));
-    return (await service.download(original, base)).bytes;
-  };
   if (signal.aborted) throw new Cancelled(t("status.downloading"), true);
-  try { await service.resume(bytes, progress, recover, signal); }
+  try { await service.resume(bytes, progress, again, signal); }
   catch (error) {
     // Neither on the card nor to be had again: only the pilot's own copy of the ZIP helps.
     if (error instanceof SourceMissing && !file) throw new Error(t("error.originalUnavailable"));
@@ -675,6 +690,7 @@ button("choose-card").addEventListener("click", () => void runAction(async (sign
   }
 }, true));
 button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
+button("clear-cache").addEventListener("click", () => void runAction(async () => { await service.clearZips(); result(t("status.cacheCleared")); }));
 input("include-test").addEventListener("change", () => {
   try { localStorage.setItem(INCLUDE_TEST_KEY, input("include-test").checked ? "1" : "0"); } catch { /* not remembered */ }
   if (input("include-test").checked) discoverDevelopment();

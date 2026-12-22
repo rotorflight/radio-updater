@@ -19,6 +19,7 @@ import theme
 import detect
 import ethos_usb
 from card_fault import may_be_card_fault
+from zip_cache import ZipCache
 import update_check
 import i18n
 from i18n import t
@@ -513,6 +514,8 @@ class App:
         actions.pack(fill="x", pady=(8, 0))
         self.install_button = ttk.Button(actions, text=t("packages.install"), command=self.install, style="Primary.TButton")
         self.install_button.pack(side="right")
+        self.clear_button = ttk.Button(actions, text=t("packages.clearCache"), command=self.clear_cache)
+        self.clear_button.pack(side="left")
         # Install from a local ZIP.
         self.local = ttk.Frame(self.source_body, style="Panel.TFrame")
         ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(8, 0))
@@ -1087,6 +1090,7 @@ class App:
         state(self.switch_ethos, enabled)
         self.found.configure(state="readonly" if enabled else "disabled")
         state(self.refresh_button, enabled)
+        state(self.clear_button, enabled and self.catalog.zips is not None)
         state(self.development_button, enabled)
         state(self.test_toggle, enabled)
         for tab in (*self.tab_buttons.values(), *self.source_buttons.values()):
@@ -1159,7 +1163,7 @@ class App:
                 check_stop()
                 if release:
                     self.report(t("status.downloading"), 0, 1, release["asset"])
-                    packages.append((release, self.catalog.download(release)))
+                    packages.append((release, self.catalog.download(release, check_stop)))
                 else:
                     self.events.put(("log", t("development.building", branch=branch.name, commit=branch.commit[:7])))
                     built, data = download_and_build(policies, package, branch, language, report)
@@ -1185,6 +1189,15 @@ class App:
             self.worker(run, lambda _result: self.status.set(t("status.complete")), stop=installer.stop)
 
         self.worker(fetch_all, install_all, stop=stop)
+
+    def clear_cache(self):
+        try:
+            self.catalog.zips.clear()
+        except OSError as error:
+            messagebox.showerror(t("packages.clearCache"), str(error))
+            return
+        self.status.set(t("status.cacheCleared"))
+        self.log_line(t("status.cacheCleared"))
 
     def save_zip(self, row):
         release = row.selected()
@@ -1278,7 +1291,9 @@ class App:
                        and self.catalog.downloadable(release)), None)
         source = original.get("sourceBuild")
         rebuild = source and source["builder"] == DEVELOPMENT_BUILDER and tx["phase"] == "staging"
-        if repair or (tx["phase"] == "staging" and remote is None and not rebuild):
+        # The kept ZIP finishes the staging too when the catalogue is offline or no longer has the release.
+        kept_zip = self.catalog.kept(original) if tx["phase"] == "staging" and remote is None and not repair and not rebuild else None
+        if repair or (tx["phase"] == "staging" and remote is None and not rebuild and kept_zip is None):
             path = filedialog.askopenfilename(title=t("confirm.chooseOriginal"), filetypes=[("ZIP archive", "*.zip")])
             if not path:
                 return
@@ -1292,12 +1307,16 @@ class App:
                 # Only asked for when a file is neither staged nor in place: the release again from
                 # its source, or the development build's kept ZIP; both are checked against the
                 # SHA-256 in the journal. Otherwise the pilot is asked for the file, as before.
+                kept = self.catalog.kept(original)
+                if kept is not None:
+                    return kept
                 if remote is not None:
                     self.events.put(("log", t("recovery.downloading", asset=original["asset"])))
-                    return self.catalog.download(remote)
+                    return self.catalog.download(remote, installer.check_cancel)
                 return cached_development_zip(original)
 
             def run():
+                installer.written = True  # an unfinished installation is on the card already
                 if path:
                     data = read_zip(path)
                 elif rebuild:
@@ -1306,7 +1325,7 @@ class App:
                         _, data = download_and_build(self.catalog.policies, original["packageId"],
                             Branch(source["branch"], source["commit"]), source["language"], self.report)
                 elif tx["phase"] == "staging":
-                    data = self.catalog.download(remote)
+                    data = kept_zip if kept_zip is not None else self.catalog.download(remote, installer.check_cancel)
                 else:
                     data = None
                 try:
@@ -1386,6 +1405,7 @@ def single_instance():
 def main():
     hosted = next((arg.split("=", 1)[1] for arg in sys.argv[1:] if arg.startswith("--catalog-url=")), os.environ.get("ROTORFLIGHT_CATALOG_URL"))
     catalogue = Catalogue(catalogue_path(), hosted)
+    catalogue.zips = ZipCache()
     i18n.load()
     root = tk.Tk()
     try:

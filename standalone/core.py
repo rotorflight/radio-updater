@@ -1,19 +1,24 @@
 """Native installer using the reviewed catalogue and web-compatible journal."""
 import hashlib
+import http.client
 import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import ssl
 import stat
 import tempfile
+import time
+from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit, urljoin
 from urllib.request import Request, urlopen
 import zipfile
 import zlib
 
 from diagnostics import debug, is_verbose, note, traced
+from i18n import t
 
 MAX_ARCHIVE = 128 * 1024 * 1024
 MAX_FILES = 20_000
@@ -379,6 +384,7 @@ class Catalogue:
         self.notes = validate_notes(source.get("notes"))
         self.source = "Bundled packages" if (self.directory / "packages").is_dir() else "Offline catalogue"
         self.urls = {}
+        self.zips = None  # the ZIPs kept from earlier downloads (zip_cache.ZipCache), set by the app
 
     def refresh(self):
         try:
@@ -463,19 +469,39 @@ class Catalogue:
         return release["file"] in self.urls or (
             self.source == "Bundled packages" and (self.directory / release["file"]).is_file())
 
-    def download(self, release):
+    def kept(self, release):
+        """The kept ZIP of a release, only if its size and SHA-256 match the release again."""
+        data = self.zips.get(release) if self.zips else None
+        if data is None:
+            return None
+        try:
+            assert_archive(release, data)
+        except ValueError:
+            debug(f"The kept {release['asset']} does not match its SHA-256 any more and is dropped")
+            self.zips.drop(release)
+            return None
+        note(t("status.fromCache", asset=release["asset"]))
+        return data
+
+    def download(self, release, retrying=lambda *_: None):
+        """The verified ZIP of a release: the kept one or a download. `retrying` is called before a
+        lost download is tried again; an error it raises ends the download."""
         release_metadata(release)
         if not self.downloadable(release):
             raise ValueError("Refresh GitHub releases or choose the original local ZIP.")
-        if release["file"] in self.urls:
-            data = traced(f"download {release['asset']}", lambda: fetch(self.urls[release["file"]], release["size"], timeout=120))
+        remote = release["file"] in self.urls
+        kept = self.kept(release) if remote else None
+        if kept is not None:
+            data = kept
+        elif remote:
+            data = traced(f"download {release['asset']}", lambda: fetch_archive(self.urls[release["file"]], release, retrying))
         else:
             def bundled():
                 with (self.directory / release["file"]).open("rb") as handle:
                     return handle.read(release["size"] + 1)
             data = traced(f"read the bundled {release['asset']}", bundled)
         assert_archive(release, data)
-        debug(f"Download {release['asset']}: {len(data)} bytes; size and SHA-256 match the catalogue")
+        debug(f"{'Kept' if kept is not None else 'Download'} {release['asset']}: {len(data)} bytes; size and SHA-256 match the catalogue")
         if self.source == "Hosted catalogue" and "githubAssetId" in release:
             policy = self.policies[release["packageId"]]
             address = f"https://api.github.com/repos/{policy['repository']}/releases/assets/{release['githubAssetId']}"
@@ -488,6 +514,8 @@ class Catalogue:
                     (official.get("digest") and official["digest"] != "sha256:" + release["sha256"])):
                 raise ValueError("GitHub release metadata differs from the hosted catalogue.")
             debug("GitHub digest: " + ("matches" if official is not None and official.get("digest") else "not published or not reachable"))
+        if remote and kept is None and self.zips:
+            self.zips.put(release, data)
         return data
 
 
@@ -502,9 +530,37 @@ def fetch(url, limit, timeout=20):
         if urlsplit(response.geturl()).scheme != "https":
             raise ValueError("Download redirected outside HTTPS.")
         data = response.read(limit + 1)
+        declared = response.headers.get("Content-Length") if getattr(response, "headers", None) else None
     if len(data) > limit:
         raise ValueError("Download exceeds its allowed size.")
+    # read() returns what it has when the connection ends early, without an error.
+    if declared and declared.isdigit() and len(data) < int(declared):
+        raise ConnectionError(f"the connection ended after {len(data)} of {declared} bytes")
     return data
+
+
+RETRY_PAUSES = (1, 3)  # seconds before the second and the third try of a download
+
+
+def connection_lost(error):
+    """Whether a download ended because of the network: no answer, a broken or a stalled connection.
+    An HTTP answer, a refused certificate, a wrong size and a wrong SHA-256 are not."""
+    if isinstance(error, HTTPError) or isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError):
+        return False
+    return isinstance(error, (OSError, http.client.HTTPException))
+
+
+def fetch_archive(url, release, retrying=lambda *_: None):
+    """One release ZIP, tried again after a lost connection only (the web page's fetchArchive)."""
+    for attempt in range(1, len(RETRY_PAUSES) + 2):
+        try:
+            return fetch(url, release["size"], timeout=120)
+        except Exception as error:
+            if not connection_lost(error) or attempt > len(RETRY_PAUSES):
+                raise
+            note(t("status.downloadRetry", asset=release["asset"], error=error, attempt=attempt + 1, tries=len(RETRY_PAUSES) + 1))
+            retrying()
+            time.sleep(RETRY_PAUSES[attempt - 1])
 
 
 def assert_archive(release, data):

@@ -251,6 +251,21 @@ try {
   await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).click();
   const download = await downloaded;
   check(await sha256(await readFile(await download.path())) === byId("lua-scripts").sha256, "unsupported-browser download matches official digest");
+  // Kept by the browser: the second time no package is requested, until the cache is cleared.
+  const zipRequests = [];
+  fallback.page.on("request", (request) => { if (request.url().includes("/packages/")) zipRequests.push(request.url()); });
+  const downloadAgain = async () => {
+    const saved = fallback.page.waitForEvent("download");
+    await scriptsRow.getByRole("button", { name: "Download verified ZIP" }).click();
+    const digest = await sha256(await readFile(await (await saved).path()));
+    await fallback.page.waitForFunction(() => !document.querySelector("#clear-cache").disabled);
+    return digest;
+  };
+  check(await downloadAgain() === byId("lua-scripts").sha256 && zipRequests.length === 0 &&
+    (await fallback.page.locator("#activity-text").textContent()).includes("its SHA-256 still matches"), "a ZIP downloaded before is taken from the browser's cache, checked again");
+  await fallback.page.locator("#clear-cache").click();
+  await fallback.page.waitForFunction((text) => document.querySelector("#result").textContent === text, EN["status.cacheCleared"]);
+  check(await downloadAgain() === byId("lua-scripts").sha256 && zipRequests.length === 1, "Clear cache removes it, and the next download asks the server again");
   await fallback.context.close();
 
   // One online visit is enough to open offline: a fresh profile, no reload before going offline.

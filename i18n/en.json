@@ -269,5 +269,9 @@
  "close.untouched": "Nothing has been written to the card yet.",
  "close.written": "It stops after the current file and is then not finished. Leave the card connected until the window is closed. To finish later, start the updater, choose the card and press Resume installation.",
  "close.closing": "The updater closes after the current file…",
- "error.cardCheck": "The card may be damaged. If this happens again, copy its files to the computer and have the operating system check it. Windows: right-click the drive, Properties, Tools, Check. macOS: Disk Utility, First Aid. Linux: fsck on the unmounted card."
+ "error.cardCheck": "The card may be damaged. If this happens again, copy its files to the computer and have the operating system check it. Windows: right-click the drive, Properties, Tools, Check. macOS: Disk Utility, First Aid. Linux: fsck on the unmounted card.",
+ "packages.clearCache": "Clear cache",
+ "status.cacheCleared": "The downloaded ZIPs were removed from the cache.",
+ "status.downloadRetry": "The connection was lost while downloading {asset} ({error}). Trying again, {attempt} of {tries}.",
+ "status.fromCache": "{asset} was downloaded before and its SHA-256 still matches; it is not downloaded again."
 }

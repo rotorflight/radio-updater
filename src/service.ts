@@ -1,10 +1,11 @@
 import type { CardInfo, Catalog, ProgressListener, Release, Transaction } from "./model.js";
-import { downloadRelease, validateCatalog } from "./catalog.js";
+import { type DownloadOptions, downloadRelease, keptArchive, validateCatalog } from "./catalog.js";
 import { BrowserCardStore } from "./browser-store.js";
 import { arrayBuffer } from "./hash.js";
 import { recognise } from "./recognise.js";
 import { Cancelled } from "./store.js";
 import { note, traced } from "./trace.js";
+import { ZipCache } from "./zip-cache.js";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "./transaction.js";
 
 export type CatalogueSource = "github" | "hosted" | "bundled" | "bundled-metadata";
@@ -25,6 +26,7 @@ declare global { interface Window { desktopUpdater?: DesktopUpdater } }
 export class UpdaterService {
   private store: BrowserCardStore | null = null;
   private native = window.desktopUpdater;
+  private readonly zips = new ZipCache();
   readonly supported = !!this.native || typeof window.showDirectoryPicker === "function";
   readonly desktop = !!this.native;
 
@@ -76,8 +78,12 @@ export class UpdaterService {
     return { catalogue: validateCatalog(await response.json()), source: offline ? "bundled-metadata" : "hosted" };
   }
 
-  async download(release: Release, base: URL) {
-    if (!this.native) return downloadRelease(release, base);
+  /** The kept ZIP of a release that the catalogue may no longer offer, checked by its SHA-256. */
+  keptZip(release: Release) { return keptArchive(release, this.zips); }
+  clearZips() { return this.zips.clear(); }
+
+  async download(release: Release, base: URL, options: Pick<DownloadOptions, "retrying" | "kept"> = {}) {
+    if (!this.native) return downloadRelease(release, base, { ...options, cache: this.zips });
     const result = await this.native.download(release);
     return { bytes: new Uint8Array(result.bytes), verifiedBy: result.verifiedBy };
   }
