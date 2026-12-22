@@ -172,7 +172,7 @@ class PackageRow:
         self.version_label = ttk.Label(self.frame, text=t("packages.version"), style="Panel.TLabel")
         self.language_label = ttk.Label(self.frame, text=t("packages.language"), style="Panel.TLabel")
         self.versions.bind("<<ComboboxSelected>>", lambda _event: self.change_version())
-        self.languages.bind("<<ComboboxSelected>>", lambda _event: self.change_language())
+        self.languages.bind("<<ComboboxSelected>>", lambda _event: self.language_chosen())
         self.footer = ttk.Frame(self.frame, style="Row.TFrame")
         ttk.Label(self.footer, textvariable=self.metadata, style="Muted.TLabel").pack(side="left")
         self.download = ttk.Button(self.footer, text=t("packages.download"), command=lambda: app.save_zip(self))
@@ -234,7 +234,7 @@ class PackageRow:
         self.labels = {release_label(entries[0], self.words): tag for tag, entries in self.groups.items()}
         self.versions["values"] = tuple(self.labels) + tuple(self.development)
         preferred = preferred_release(self.visible, {"version": installed[0], "language": installed[1]} if installed else None,
-                                      old["file"] if old else None)
+                                      old["file"] if old else None, self.remembered_languages().get(self.policy["id"]))
         # A development build stays chosen while it is offered (the same commit, or the same branch).
         branch = next((label for label, row in self.development.items() if kept and row.name == kept.name), None)
         self.versions.set(branch or (release_label(preferred, self.words) if preferred else next(iter(self.development))))
@@ -264,6 +264,17 @@ class PackageRow:
         self.languages["values"] = tuple(self.language_codes)
         self.languages.set(everything if chosen == "all" else chosen)
         self.change_language()
+
+    def language_chosen(self):
+        """The pilot chose a language by hand: remembered for this package (the web page: updater.packageLanguages)."""
+        self.change_language()
+        i18n.store_setting("packageLanguages", {**self.remembered_languages(),
+            self.policy["id"]: self.language_codes.get(self.languages.get(), self.languages.get())})
+
+    @staticmethod
+    def remembered_languages():
+        stored = i18n.setting("packageLanguages")
+        return stored if isinstance(stored, dict) else {}
 
     def change_language(self):
         release = self.selected()
@@ -481,7 +492,8 @@ class App:
         self.source_body = ttk.Frame(packages, style="Panel.TFrame")
         self.source_body.pack(fill="x")
         self.download = ttk.Frame(self.source_body, style="Panel.TFrame")
-        self.include_test = tk.BooleanVar(value=False)
+        # Remembered in the settings file (the web page: updater.includeTest).
+        self.include_test = tk.BooleanVar(value=i18n.setting("includeTest") is True)
         self.test_toggle = ttk.Checkbutton(self.download, text=t("packages.includeTest"),
                                            variable=self.include_test, command=self.toggle_test)
         self.test_toggle.pack(anchor="w", pady=(8, 2))
@@ -511,16 +523,20 @@ class App:
         self.show_source()
         # The activity log; the status itself is below the tabs, and the page gets the room.
         status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
-        ttk.Label(status, text=t("status.log"), style="Strong.TLabel").pack(anchor="w", pady=(0, 4))
-        self.log = tk.Text(status, height=4, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
+        # Closed until the pilot opens it or something goes wrong, as on the web page.
+        self.log_toggle = ttk.Button(status, style="Link.TButton", command=lambda: self.open_log(not self.log_open))
+        self.log_toggle.pack(anchor="w")
+        self.log_body = ttk.Frame(status, style="Panel.TFrame")
+        self.open_log(getattr(self, "log_open", False))
+        self.log = tk.Text(self.log_body, height=4, state="disabled", wrap="word", background=theme.SUNKEN, foreground=theme.TEXT,
                            relief="flat", highlightthickness=1, highlightbackground=theme.LINE, font=("Consolas", 9) if sys.platform == "win32" else ("Menlo", 10) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9))
         # Packed from the bottom first, so a short window shrinks the log and never hides the button.
         # The debug log, off by default and remembered in the settings file (the web page: updater.debugLog).
         self.debug_log = tk.BooleanVar(value=i18n.setting("debugLog") is True)
         diagnostics.set_verbose(self.debug_log.get())
-        self.debug_toggle = ttk.Checkbutton(status, text=t("status.debugLog"), variable=self.debug_log, command=self.toggle_debug)
+        self.debug_toggle = ttk.Checkbutton(self.log_body, text=t("status.debugLog"), variable=self.debug_log, command=self.toggle_debug)
         self.debug_toggle.pack(side="bottom", anchor="w", pady=(4, 0))
-        ttk.Button(status, text=t("status.saveLog"), command=self.save_log).pack(side="bottom", anchor="w", pady=(6, 0))
+        ttk.Button(self.log_body, text=t("status.saveLog"), command=self.save_log).pack(side="bottom", anchor="w", pady=(6, 0))
         self.log.pack(fill="both", expand=True)
         ttk.Label(bottom, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(4, 8))
         self.render()
@@ -529,6 +545,8 @@ class App:
             root.after(200, self.refresh)
             root.after(400, self.check_for_update)
             root.after(300, lambda: self.scan(choose_single=True))
+            if self.include_test.get():
+                self.discover_development()
         elif getattr(self, "newer", None):
             self.show_update(self.newer)
 
@@ -598,6 +616,7 @@ class App:
         self.render()
 
     def toggle_test(self):
+        i18n.store_setting("includeTest", self.include_test.get())
         if self.include_test.get():
             self.discover_development()
         self.render()
@@ -698,6 +717,14 @@ class App:
         diagnostics.set_verbose(self.debug_log.get())
         i18n.store_setting("debugLog", self.debug_log.get())
         self.log_line("Debug log " + ("on" if self.debug_log.get() else "off"))
+
+    def open_log(self, shown):
+        self.log_open = shown
+        self.log_toggle.configure(text=("▾ " if shown else "▸ ") + t("status.log"))
+        if shown:
+            self.log_body.pack(fill="both", expand=True, pady=(4, 0))
+        else:
+            self.log_body.pack_forget()
 
     def log_line(self, text):
         self.log.configure(state="normal")
@@ -819,6 +846,7 @@ class App:
                         self.log_line(message)
                         self.inspect()
                     elif event == "error":
+                        self.open_log(True)  # it shows what led to the error
                         self.status.set(value)
                         self.log_line(value)
                         messagebox.showerror(t("app.title"), value)
@@ -959,6 +987,7 @@ class App:
             if self.pending:
                 diagnostics.note(f"Unfinished installation found: {self.pending['phase']}")
         except Exception as error:
+            self.open_log(True)
             self.status.set(str(error))
             self.log_line(str(error))
             self.store, self.info, self.pending = None, None, None

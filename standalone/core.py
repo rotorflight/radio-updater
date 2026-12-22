@@ -182,17 +182,20 @@ def version_label(release, words=None):
     return release["version"] + (f" ({words[channel]})" if channel in ("candidate", "snapshot") else "")
 
 
-def preferred_release(visible, installed=None, previous_file=None):
-    """The kept choice, else the installed version and language, else the installed language, else English."""
+def preferred_release(visible, installed=None, previous_file=None, remembered=None):
+    """The kept choice, else the installed version and language, else the installed language, else the
+    newest version in the language the pilot once chose for this package (`remembered`), else in English.
+    A version without the remembered language is not passed over for an older one that has it."""
+    newest = next((r for r in visible if r.get("language") in ("en", "all")), visible[0] if visible else None)
     version, language = (installed or {}).get("version"), (installed or {}).get("language")
     for test in (lambda r: previous_file is not None and r.get("file") == previous_file,
                  lambda r: r.get("version") == version and r.get("language") == language,
                  lambda r: r.get("language") == language,
-                 lambda r: r.get("language") in ("en", "all")):
+                 lambda r: r.get("tag") == newest.get("tag") and r.get("language") == remembered):
         found = next((r for r in visible if test(r)), None)
         if found:
             return found
-    return visible[0] if visible else None
+    return newest
 
 
 def preselected(installed, previous=None):

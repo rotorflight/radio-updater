@@ -8,7 +8,7 @@ const { cases, labels } = JSON.parse(await readFile(new URL("./selection-cases.j
 for (const c of cases) test("selection: " + c.name, () => {
   const visible = visibleReleases(c.releases, c.includeTest);
   assert.deepEqual(visible.map((release) => release.file), c.visible);
-  assert.equal(preferredRelease(visible, c.installed)?.file ?? null, c.preferred);
+  assert.equal(preferredRelease(visible, c.installed, undefined, c.remembered)?.file ?? null, c.preferred);
   assert.equal(emptyHint(c.releases, c.includeTest), c.hint);
 });
 

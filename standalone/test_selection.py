@@ -14,7 +14,7 @@ class Selection(unittest.TestCase):
             with self.subTest(case["name"]):
                 visible = visible_releases(case["releases"], case["includeTest"])
                 self.assertEqual([r["file"] for r in visible], case["visible"])
-                chosen = preferred_release(visible, case["installed"])
+                chosen = preferred_release(visible, case["installed"], remembered=case.get("remembered"))
                 self.assertEqual(chosen["file"] if chosen else None, case["preferred"])
                 self.assertEqual(empty_hint(case["releases"], case["includeTest"]), case["hint"])
 

@@ -218,6 +218,9 @@ try {
   await tab(fallback.page, "EdgeTX").click();
   check((await scriptsRow.locator(".development-note a").getAttribute("href")).length > 0 &&
     (await scriptsRow.locator(".development-note").textContent()).includes("desktop app"), "the row points to the desktop app");
+  await fallback.page.reload();
+  await fallback.page.waitForFunction(() => document.querySelector('[data-package="lua-scripts"] option[data-development]')?.textContent.startsWith("master ("));
+  check(await fallback.page.locator("#include-test").isChecked(), "Include test versions is remembered, and master and the branches are looked up again");
   await fallback.page.locator("#include-test").uncheck();
   check(await fallback.page.locator("option[data-development]").count() === 0 && await fallback.page.locator(".development-note").count() === 0,
     "without the box no development entry is listed");
@@ -233,6 +236,10 @@ try {
   await fallback.page.locator("#ui-language").selectOption("en");
   await fallback.page.waitForFunction(() => document.querySelector("h1").textContent === "Update your radio" &&
     !document.querySelector("#catalog-state").textContent.includes("..."));
+  // The activity log is closed until the pilot opens it or an error does.
+  check(!(await fallback.page.locator("#activity-log").evaluate((box) => box.open)) && await fallback.page.locator("#activity-text").isHidden(),
+    "the activity log starts closed");
+  await fallback.page.locator("#activity-log summary").click();
   const log = fallback.page.waitForEvent("download");
   await fallback.page.locator("#save-log").click();
   check((await readFile(await (await log).path(), "utf8")).match(/Hosted catalogue|Gehosteter Katalog/) !== null, "activity log can be saved");
@@ -275,7 +282,11 @@ try {
     const luaRelease = byId("lua-scripts");
     const quietRelease = catalog.releases.find((release) => release.packageId === "lua-scripts" && release.channel === "release" && release.tag !== luaRelease.tag);
     const markup = '<img src=x onerror="window.notesRan=1"><script>window.notesRan=2</script>\n## Changes\n- [a link](https://example.org/)';
-    const trimmed = { ...catalog, releases: catalog.releases.filter((release) => release.packageId !== "ethos-suite"),
+    // And the suite's newest release in two languages, whatever languages the build's catalogue holds.
+    const suiteRelease = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.language === "en" && release.tag === byId("edgetx-suite").tag);
+    const german = (text) => text.replace(/en\.zip$/, "de.zip");
+    const trimmed = { ...catalog, releases: [...catalog.releases.filter((release) => release.packageId !== "ethos-suite" && !(release.packageId === "edgetx-suite" && release.language !== "en")),
+        { ...suiteRelease, language: "de", asset: german(suiteRelease.asset), file: german(suiteRelease.file) }],
       notes: [ { packageId: "lua-scripts", tag: luaRelease.tag, body: markup }, { packageId: "lua-scripts", tag: quietRelease.tag, body: "" } ] };
     await writeFile(path.join(copy, "catalog.json"), JSON.stringify(trimmed));
     const site = await serveSite(0, copy);
@@ -306,6 +317,16 @@ try {
       await page.locator('[data-package="lua-scripts"] select[data-field=version]').selectOption(quietRelease.tag);
       check((await page.locator('[data-package="lua-scripts"] .notes-text').textContent()) === "This release has no release notes.",
         "another version shows its own notes; a release without notes says so");
+      // The language chosen by hand is remembered for its package.
+      await page.locator("#include-test").setChecked(suiteRelease.channel !== "release");
+      const suiteLanguage = page.locator('[data-package="edgetx-suite"] select[data-field=language]');
+      check(await suiteLanguage.inputValue() === "en" && await page.evaluate(() => localStorage.getItem("updater.packageLanguages")) === null,
+        "without a choice a package starts in English, and nothing is stored");
+      await suiteLanguage.selectOption("de");
+      await page.reload();
+      await suiteLanguage.waitFor();
+      check(await suiteLanguage.inputValue() === "de" && await page.evaluate(() => localStorage.getItem("updater.packageLanguages")) === '{"edgetx-suite":"de"}',
+        "the language chosen by hand is remembered for its package");
       await page.locator("#tab-ethos").click();
       await page.locator("#include-test").check();
       const ethosRow = page.locator('[data-package="ethos-suite"]');
@@ -325,6 +346,7 @@ try {
   } finally { await rm(copy, { recursive: true, force: true }); }
 
   const edge = await newContext();
+  await edge.page.locator("#activity-log summary").click();
   await seed(edge.page, {
     "RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n",
     "MODELS/model.yml": "pilot's model",
@@ -709,6 +731,7 @@ try {
   await edge.context.close();
 
   const ethos = await newContext();
+  await ethos.page.locator("#activity-log summary").click();
   await seed(ethos.page, { "sdcard.cpuid": "marker", "scripts/rfsuite/main.lua": "local version = {major=0, minor=1, revision=0}", "scripts/other/main.lua": "other app", "models/model.bin": "pilot model" });
   await tab(ethos.page, "Ethos").click();
   await ethos.page.locator("#switch-ethos").click();

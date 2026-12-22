@@ -488,6 +488,204 @@
    ],
    "preferred": "y2",
    "hint": ""
+  },
+  {
+   "name": "the language chosen before is offered",
+   "releases": [
+    {
+     "file": "a",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "b",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "c",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "en",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "d",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "fr",
+     "published": "2025-06-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": null,
+   "remembered": "de",
+   "visible": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "preferred": "b",
+   "hint": ""
+  },
+  {
+   "name": "the card's language wins over the one chosen before",
+   "releases": [
+    {
+     "file": "a",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "b",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "c",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "en",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "d",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "fr",
+     "published": "2025-06-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.0.0",
+    "language": "en"
+   },
+   "remembered": "de",
+   "visible": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "preferred": "a",
+   "hint": ""
+  },
+  {
+   "name": "a card that names no language leaves the one chosen before",
+   "releases": [
+    {
+     "file": "a",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "b",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "c",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "en",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "d",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "fr",
+     "published": "2025-06-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.0.0",
+    "language": null
+   },
+   "remembered": "de",
+   "visible": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "preferred": "b",
+   "hint": ""
+  },
+  {
+   "name": "the newest version is not passed over for the language chosen before",
+   "releases": [
+    {
+     "file": "a",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "b",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "v2.2.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "c",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "en",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "d",
+     "channel": "release",
+     "version": "2.1.0",
+     "tag": "v2.1.0",
+     "language": "fr",
+     "published": "2025-06-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": null,
+   "remembered": "fr",
+   "visible": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "preferred": "a",
+   "hint": ""
   }
  ],
  "labels": [

@@ -48,12 +48,15 @@ export function versionLabel(release: Pick<Release, "channel" | "version">, word
   return release.version + (release.channel === "candidate" ? " (" + words.candidate + ")" : release.channel === "snapshot" ? " (" + words.snapshot + ")" : "");
 }
 
-/** The kept choice, else the installed version and language, else the installed language, else English. */
-export function preferredRelease(visible: Release[], installed?: Installed | null, previousFile?: string): Release | undefined {
+/** The kept choice, else the installed version and language, else the installed language, else the
+ * newest version in the language the pilot once chose for this package (`remembered`), else in English.
+ * A version without the remembered language is not passed over for an older one that has it. */
+export function preferredRelease(visible: Release[], installed?: Installed | null, previousFile?: string, remembered?: string | null): Release | undefined {
+  const newest = visible.find((release) => release.language === "en" || release.language === "all") ?? visible[0];
   return visible.find((release) => release.file === previousFile) ??
     visible.find((release) => release.version === installed?.version && release.language === installed?.language) ??
     visible.find((release) => release.language === installed?.language) ??
-    visible.find((release) => release.language === "en" || release.language === "all") ?? visible[0];
+    visible.find((release) => release.tag === newest?.tag && release.language === remembered) ?? newest;
 }
 
 /** A package already on the card starts ticked; a choice the pilot made is kept. */

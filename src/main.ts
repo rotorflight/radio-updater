@@ -29,6 +29,15 @@ let session: CardSession | null = null;
 // click during start-up cannot swallow that first load.
 let busy = true;
 let catalogueFailed = false;
+// Remembered between visits, as the desktop app keeps them in its settings file: "Include test
+// versions", and per package the language the pilot chose by hand.
+const INCLUDE_TEST_KEY = "updater.includeTest", LANGUAGES_KEY = "updater.packageLanguages";
+const packageLanguages: Record<string, string> = (() => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(LANGUAGES_KEY) ?? "{}");
+    return Object.fromEntries(Object.entries(stored && typeof stored === "object" ? stored : {}).filter(([, value]) => typeof value === "string")) as Record<string, string>;
+  } catch { return {}; }
+})();
 const choices = new Map<PackageId, { release: Release; checked: boolean }>();
 // The radio system whose steps and packages are shown: the recognised card's, else the last one
 // chosen, else EdgeTX simply as the first in alphabetical order. The same rule as the desktop app.
@@ -168,6 +177,8 @@ function result(message: string, error = false) {
   const box = el("result"); box.hidden = !message; box.textContent = message;
   box.classList.toggle("error", error);
   if (message) logActivity(message);
+  // The log is closed until something goes wrong; it then shows what led to it.
+  if (message && error) el<HTMLDetailsElement>("activity-log").open = true;
 }
 function progress(event: Progress) {
   if (!reported) { reported = true; showActionBar(); }
@@ -365,7 +376,7 @@ function renderPackages() {
       list.append(row); continue;
     }
     const previous = choices.get(id);
-    const preferred = preferredRelease(available, installed, previous?.release.file)!;
+    const preferred = preferredRelease(available, installed, previous?.release.file, packageLanguages[id])!;
     let choice = { release: preferred, checked: preselected(installed, previous?.checked) };
     choices.set(id, choice);
     checkbox.checked = choice.checked;
@@ -396,7 +407,11 @@ function renderPackages() {
     for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0], { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") })));
     if (includeTest) for (const entry of developmentOptions(id)) versions.append(entry);
     versions.value = preferred.tag;
-    versions.addEventListener("change", changeVersion); languages.addEventListener("change", changeLanguage);
+    versions.addEventListener("change", changeVersion); languages.addEventListener("change", () => {
+      changeLanguage();
+      packageLanguages[id] = languages.value;
+      try { localStorage.setItem(LANGUAGES_KEY, JSON.stringify(packageLanguages)); } catch { /* not remembered */ }
+    });
     changeVersion();
     download.addEventListener("click", () => void runAction(async () => {
       progress({ phase: t("status.downloading"), done: 0, total: 1 });
@@ -654,7 +669,11 @@ button("choose-card").addEventListener("click", () => void runAction(async (sign
   }
 }, true));
 button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
-input("include-test").addEventListener("change", () => { if (input("include-test").checked) discoverDevelopment(); renderPackages(); });
+input("include-test").addEventListener("change", () => {
+  try { localStorage.setItem(INCLUDE_TEST_KEY, input("include-test").checked ? "1" : "0"); } catch { /* not remembered */ }
+  if (input("include-test").checked) discoverDevelopment();
+  renderPackages();
+});
 button("install-selected").addEventListener("click", () => void runAction(installSelected, true));
 el<HTMLFormElement>("local-form").addEventListener("submit", (event) => { event.preventDefault(); void runAction(installLocal, true); });
 button("resume").addEventListener("click", () => void runAction((signal) => resume(signal), true));
@@ -763,6 +782,8 @@ button("switch-ethos").addEventListener("click", () => void runAction(async () =
     button("choose-card").focus();
   }
 }));
+// Opened at its last line, by the pilot or by an error.
+el("activity-log").addEventListener("toggle", () => { const log = el("activity-text"); log.scrollTop = log.scrollHeight; });
 button("save-log").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([activityHead.concat(activityLines).join("\n") + "\n"], { type: "text/plain" }));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = "rotorflight-updater-log.txt"; anchor.click();
@@ -789,6 +810,8 @@ showSteps();
 void ethosUsbState().then(showEthosState).catch(() => {});
 watchEthos(showEthosState);
 el("progress-label").textContent = t("status.ready");
+try { input("include-test").checked = localStorage.getItem(INCLUDE_TEST_KEY) === "1"; } catch { input("include-test").checked = false; }
+if (input("include-test").checked) discoverDevelopment();
 showCard(); renderPackages();
 busy = false;
 // Diagnostics come after the page is usable: nothing here may leave the buttons disabled.
