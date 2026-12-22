@@ -415,7 +415,7 @@ try {
   check(locks.held >= 1 && locks.released === locks.held, "the screen is kept on while the action runs (Screen Wake Lock) and let go after");
   const installLog = await edge.page.locator("#activity-text").textContent();
   check(installLog.includes("Removing temporary files") && /Verifying installation took \d+\.\d s/.test(installLog) &&
-    /files are already on the card unchanged/.test(installLog), "the log names each phase with the time it took, the unchanged files and the cleanup");
+    /files are on the card in the same size/.test(installLog), "the log names each phase with the time it took, the unchanged files and the cleanup");
   check(installed.includes("Installed " + (quick ? "1" : "2") + " package"), "selected actual EdgeTX packages installed through the UI");
   check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes(byId("lua-scripts").version), "Lua scripts release read back");
   check(await read(edge.page, "SCRIPTS/RF2/settings.lua") === "pilot RF2 settings", "pilot settings preserved");
@@ -510,8 +510,14 @@ try {
   check(moved > 0, "staged files are moved into place in the browser (FileSystemHandle.move)");
   await cardSelected(edge.page, "EdgeTX");
   check(await edge.page.locator("#recovery").isVisible() && await edge.page.locator("#cancel").isHidden(), "applying transaction displayed as recovery-only");
+  // rf2.lua names another version in the same size, so the interrupted run had left it to its final
+  // check: only the ZIP has the new one, and this ZIP is in no catalogue.
   await edge.page.locator("#resume").click();
-  check((await waitOperation(edge.page)).includes("Recovery") && await edge.page.locator("#recovery").isHidden(), "UI resumes interrupted application without download");
+  await assert.rejects(waitOperation(edge.page), /Original ZIP unavailable in the catalogue\. Choose the original file\./);
+  check(await edge.page.locator("#recovery").isVisible() && !(await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.1.0"),
+    "Resume without the ZIP asks for it and changes nothing");
+  await edge.page.locator("#repair-file").setInputFiles({ name: "fixture.zip", mimeType: "application/zip", buffer: Buffer.from(fixture) });
+  check((await waitOperation(edge.page)).includes("Recovery") && await edge.page.locator("#recovery").isHidden(), "UI finishes the interrupted application with the ZIP");
   check((await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.1.0"), "recovered package version verified");
 
   // A FAT card under Windows refused a file call with InvalidStateError for a moment after the file
@@ -595,7 +601,7 @@ try {
     (await (async () => { const v = "sha256:" + "a".repeat(64); await edge.page.locator("#local-sha").fill(v);
       const got = await edge.page.locator("#local-sha").inputValue(); await edge.page.locator("#local-sha").fill(""); return got === v; })()),
     "a SHA-256 pasted with GitHub's sha256: prefix is not cut off by the field");
-  const localBytes = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.2.0"' });
+  const localBytes = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.2.0" -- longer, so it is written' });
   await edge.page.locator("#debug-log").check();
   let local = await installLocal(localBytes, await sha256(localBytes));
   await edge.page.locator("#debug-log").uncheck();
@@ -743,15 +749,18 @@ try {
     let asked = 0;
     Object.defineProperty(log, "scrollHeight", { configurable: true, get() { asked++; return height.get.call(this); } });
     for (let i = 0; i < 1500; i++) box.click(); // each writes one line
-    return new Promise((resolve) => setTimeout(() => resolve({ asked, shown: log.childNodes.length,
+    return new Promise((resolve) => setTimeout(() => resolve({ asked, shown: log.childNodes.length, text: log.textContent,
       atEnd: log.scrollTop + log.clientHeight >= height.get.call(log) - 2, note: !document.getElementById("log-earlier").hidden }), 400));
   });
   check(long.shown === 500 && long.note, "a long log shows its last 500 lines and says that Save log has them all");
-  check(long.asked > 0 && long.asked < 100 && long.atEnd, "the text's height is not asked for with every line, and the log ends at its last line: " + JSON.stringify(long));
+  check(long.asked > 0 && long.asked < 100 && long.atEnd, "the text's height is not asked for with every line, and the log ends at its last line: " + long.asked);
   const longLog = ethos.page.waitForEvent("download");
   await ethos.page.locator("#save-log").click();
   const saved = await readFile(await (await longLog).path(), "utf8");
-  check(saved.split("Debug log o").length - 1 === 1500 && saved.includes("Updater "), "the saved log holds every line, the ones no longer shown too");
+  const toggles = saved.split("\n").flatMap((line) => / Debug log (on|off)$/.exec(line)?.[1] ?? []);
+  check(toggles.length === 1500 && toggles.every((state, i) => state === (i % 2 ? "off" : "on")) && saved.includes("Updater "),
+    "the saved log holds every line in its order, the ones no longer shown too");
+  check(long.text.split("\n").length === 501 && saved.endsWith(long.text), "the lines shown are the last ones of the saved log");
   await ethos.context.close();
   console.log(channel + ": " + checks + " UI checks passed (OPFS only).");
 } finally {

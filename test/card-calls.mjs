@@ -59,7 +59,7 @@ test("through the browser, recognition opens 7 folders on EdgeTX, 3 on Ethos, an
   }
 });
 
-test("an installation opens each folder once per walk it needs, 28 in all with 14 to compare (0.1.5: 1016 and 137; 0.1.7: 31 and 14), and nothing as the wrong kind", async () => {
+test("an installation opens each folder once per walk it needs, 27 in all with 14 to compare (0.1.5: 1016 and 137; 0.1.7: 31 and 14), and nothing as the wrong kind", async () => {
   const zip = zipFiles(fieldSuite), release = localRelease("edgetx-suite", zip, "0.3.1");
   const { root, counts } = countingRoot(fieldCardFiles);
   let phase = "", compared = 0, before = 0;
@@ -69,7 +69,7 @@ test("an installation opens each folder once per walk it needs, 28 in all with 1
     phase = progress.phase; before = counts.getDirectoryHandle;
   });
   assert.equal(compared, 14);
-  assert.equal(counts.getDirectoryHandle, 28);
+  assert.equal(counts.getDirectoryHandle, 27);
   assert.equal(counts.mismatch, 0);
 });
 
@@ -85,15 +85,40 @@ test("before an installation the card is checked once, from the root listing and
   assert.deepEqual(phases, [0, 1], "not checked again after staging");
 });
 
-test("to compare, a file is opened once, and one of another size is not read", async () => {
-  const { root, counts } = countingRoot({ "SCRIPTS/a.lua": "same", "SCRIPTS/b.lua": "longer than asked" });
+test("a written file is read back through the handle that wrote it; its next read asks the card by name", async () => {
+  const { root, counts } = countingRoot({ "SCRIPTS/a.lua": "old" });
+  const store = new BrowserCardStore(root), bytes = new TextEncoder().encode("new");
+  const text = async (path) => new TextDecoder().decode(await store.read(path));
+  await store.operation(async () => {
+    await store.write("SCRIPTS/a.lua", bytes);
+    const opened = counts.getFileHandle;
+    assert.equal(await text("SCRIPTS/a.lua"), "new");
+    assert.equal(counts.getFileHandle, opened, "read back without a lookup");
+    assert.equal(await text("SCRIPTS/a.lua"), "new");
+    assert.equal(counts.getFileHandle, opened + 1, "looked up by its name");
+    await store.write("RFUPDATE/staging/SCRIPTS/b.lua", bytes);
+    const staged = counts.getFileHandle;
+    await store.read("RFUPDATE/staging/SCRIPTS/b.lua");
+    await store.move("RFUPDATE/staging/SCRIPTS/b.lua", "SCRIPTS/b.lua");
+    assert(counts.getFileHandle <= staged + 1, "a staged file is moved through the same handle");
+    assert.equal(await text("SCRIPTS/b.lua"), "new");
+    assert.equal(await store.read("RFUPDATE/staging/SCRIPTS/b.lua"), null);
+  });
+});
+
+test("a move to another name leaves the kept listing right, and a listed file is removed without opening it", async () => {
+  const { root, counts } = countingRoot({ "SCRIPTS/a.lua": "a", "SCRIPTS/x.luac": "x" });
   const store = new BrowserCardStore(root);
   await store.operation(async () => {
-    assert.equal(new TextDecoder().decode(await store.readSized("SCRIPTS/a.lua", 4)), "same");
-    assert.equal(await store.readSized("SCRIPTS/b.lua", 4), null);
-    assert.equal(await store.readSized("SCRIPTS/none.lua", 4), null);
+    await store.list("SCRIPTS");
+    await store.move("SCRIPTS/a.lua", "SCRIPTS/b.lua");
+    assert.equal(await store.kind("SCRIPTS/a.lua"), null);
+    assert.equal(await store.kind("SCRIPTS/b.lua"), "file");
+    const opened = counts.getFileHandle;
+    await store.remove("SCRIPTS/x.luac");
+    assert.equal(counts.getFileHandle, opened);
+    assert.deepEqual((await store.list("SCRIPTS")).map((entry) => entry.name), ["b.lua"]);
   });
-  assert.equal(counts.getFileHandle, 3, "one lookup per file (0.1.6: two, for the size and for the bytes)");
 });
 
 test("removing files leaves the folder's listing usable: it is read from the card once", async () => {

@@ -236,7 +236,7 @@
  "phase.Checking free space": "Checking free space",
  "phase.Removing temporary files": "Removing temporary files",
  "status.phaseTook": "{phase} took {seconds} s",
- "status.unchanged": "{count} of {total} files are already on the card unchanged and are not written again",
+ "status.unchanged": "{count} of {total} files are on the card in the same size; they are checked at the end and replaced if they differ",
  "update.newBuild": "A newer version of the updater is available.",
  "update.reload": "Reload",
  "development.languagesUnavailable": "The languages of this commit could not be looked up. Refresh to try again.",

@@ -7,6 +7,7 @@ import { edgetxAdvice, edgetxLevel, type EdgetxLevel, policies, policyFor } from
 import { emptyHint, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
+import { SourceMissing } from "./transaction.js";
 import { debug, note, setTraceSink, setVerbose } from "./trace.js";
 import { Cancelled, cancelledKey } from "./store.js";
 import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branches.js";
@@ -147,7 +148,9 @@ function logActivity(message: string, head = false) {
   if (activityLines.length > 200_000) activityLines.splice(0, 50_000);
   log.append(line + "\n");
   while (log.childNodes.length > shownLines) log.firstChild!.remove();
-  el("log-earlier").hidden = activityHead.length + activityLines.length <= shownLines;
+  // Guarded: a page opened from an older cached index.html has no such line.
+  const earlier = document.getElementById("log-earlier");
+  if (earlier) earlier.hidden = activityHead.length + activityLines.length <= shownLines;
   // Asking for the height lays the text out: at most ten times a second, not once per line.
   if (!scrolling) {
     scrolling = true;
@@ -624,7 +627,12 @@ async function resume(signal: AbortSignal, file?: File) {
     return (await service.download(original, base)).bytes;
   };
   if (signal.aborted) throw new Cancelled(t("status.downloading"), true);
-  await service.resume(bytes, progress, recover, signal);
+  try { await service.resume(bytes, progress, recover, signal); }
+  catch (error) {
+    // Neither on the card nor to be had again: only the pilot's own copy of the ZIP helps.
+    if (error instanceof SourceMissing && !file) throw new Error(t("error.originalUnavailable"));
+    throw error;
+  }
   await refreshCard(); finishProgress(t("status.recovered")); result(t("status.recoveredText"));
 }
 

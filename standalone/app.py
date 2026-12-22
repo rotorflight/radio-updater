@@ -12,7 +12,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, preferred_release,
+from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, preferred_release,
                   changelog_page, notes_for, release_page,
                   preselected, recognise, visible_releases, version_label as release_label)
 import theme
@@ -1251,7 +1251,13 @@ class App:
                     data = self.catalog.download(remote)
                 else:
                     data = None
-                installer.resume(data, recover=recover)
+                try:
+                    installer.resume(data, recover=recover)
+                except SourceMissing:
+                    # Neither on the card nor to be had again: only the pilot's own copy of the ZIP helps.
+                    if path:
+                        raise
+                    raise ValueError(t("error.originalUnavailable")) from None
                 drop_development_zip(original)
             self.worker(run, stop=installer.stop)
 

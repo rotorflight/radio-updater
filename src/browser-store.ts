@@ -83,7 +83,12 @@ interface Known {
   depth: number;
   folders: Map<string, Promise<FileSystemDirectoryHandle | null>>;
   listings: Map<string, Promise<Entry[]>>;
+  /** Handles of files this operation wrote, used again to read them back (and to move a staged one),
+   * so a written file is not looked up a second time. Outside staging a handle serves one read: the
+   * final check opens every file by its name. */
+  written: Map<string, FileSystemFileHandle>;
 }
+const inStaging = (path: string) => within(path, "RFUPDATE/staging");
 
 export class BrowserCardStore implements CardStore {
   readonly label: string;
@@ -99,7 +104,7 @@ export class BrowserCardStore implements CardStore {
       this.known.depth++;
       try { return await work(); } finally { this.known.depth--; }
     }
-    this.known = { depth: 1, folders: new Map(), listings: new Map() };
+    this.known = { depth: 1, folders: new Map(), listings: new Map(), written: new Map() };
     try { return await work(); } finally { this.known = null; }
   }
 
@@ -107,8 +112,8 @@ export class BrowserCardStore implements CardStore {
    * holds it: after our own removal of a folder, or when its handle turned out to be out of date. */
   private forget(path: string) {
     if (!this.known) return;
-    if (!path) { this.known.folders.clear(); this.known.listings.clear(); return; }
-    for (const map of [this.known.folders, this.known.listings]) {
+    if (!path) { this.known.folders.clear(); this.known.listings.clear(); this.known.written.clear(); return; }
+    for (const map of [this.known.folders, this.known.listings, this.known.written]) {
       for (const cached of [...map.keys()]) if (within(cached, path)) map.delete(cached);
     }
     this.changed(path);
@@ -239,6 +244,11 @@ export class BrowserCardStore implements CardStore {
 
   private async handle(path: string, preferred: Kind = "file"): Promise<FileSystemHandle | null> {
     validPath(path);
+    const written = this.known?.written.get(path);
+    if (written) {
+      if (!inStaging(path)) this.known!.written.delete(path);
+      return written;
+    }
     const dir = await this.directory(parent(path));
     return dir ? this.lookupIn(dir, parent(path), basename(path), path, preferred) : null;
   }
@@ -280,25 +290,29 @@ export class BrowserCardStore implements CardStore {
     return [...await listing];
   }
 
-  async read(path: string): Promise<Uint8Array | null> { return this.readFile(path); }
-  async readSized(path: string, size: number): Promise<Uint8Array | null> { return this.readFile(path, size); }
-
   /** The handle, the File and its bytes all come from the one attempt: a File is never read twice. */
-  private async readFile(path: string, size?: number): Promise<Uint8Array | null> {
+  async read(path: string): Promise<Uint8Array | null> {
     return settle("read", path, async () => {
-      const handle = await this.handle(path);
-      if (!handle) return null;
-      if (handle.kind !== "file") {
-        if (size !== undefined) return null;
-        throw new Error("Expected a file: " + path);
+      const own = !!this.known?.written.has(path);
+      try { return await this.readOnce(path); }
+      catch (error) {
+        // The file we wrote is no longer where its handle points: ask the card by name.
+        if (!own || !isMissing(error)) throw error;
+        this.known?.written.delete(path); this.changed(path);
+        return this.readOnce(path);
       }
-      return traced("read " + path, async () => {
-        const file = await (handle as FileSystemFileHandle).getFile();
-        if (size !== undefined && file.size !== size) return null;
-        if (file.size > 256 * 1024 * 1024) throw new Error("Unsupported file read: " + path);
-        return new Uint8Array(await file.arrayBuffer());
-      });
     }, undefined, this.fresh(path));
+  }
+
+  private async readOnce(path: string): Promise<Uint8Array | null> {
+    const handle = await this.handle(path);
+    if (!handle) return null;
+    if (handle.kind !== "file") throw new Error("Expected a file: " + path);
+    return traced("read " + path, async () => {
+      const file = await (handle as FileSystemFileHandle).getFile();
+      if (file.size > 256 * 1024 * 1024) throw new Error("Unsupported file read: " + path);
+      return new Uint8Array(await file.arrayBuffer());
+    });
   }
 
   async size(path: string): Promise<number | null> {
@@ -322,6 +336,7 @@ export class BrowserCardStore implements CardStore {
     const handle = (existing as FileSystemFileHandle | null) ??
       await traced("create file " + path, () => dir.getFileHandle(basename(path), { create: true }));
     if (!existing) this.added(parent(path), basename(path), "file");
+    this.known?.written.delete(path);
     try {
       await traced("write " + path + " (" + bytes.length + " bytes)", async () => {
         const output = await handle.createWritable();
@@ -334,6 +349,7 @@ export class BrowserCardStore implements CardStore {
       if (!existing) this.changed(path);
       throw error;
     }
+    this.known?.written.set(path, handle);
   }
 
   /** Chromium has move() on a file handle (FileSystemFileHandle.prototype); elsewhere the installer copies. */
@@ -356,19 +372,23 @@ export class BrowserCardStore implements CardStore {
     const source = await this.handle(from);
     if (!source || source.kind !== "file") throw new Error("Missing file to move: " + from);
     const dir = (await this.directory(parent(to), true))!;
-    const existing = await this.lookupIn(dir, parent(to), basename(to), to, "file");
+    // What is at the destination is only named, not opened, where its folder is listed.
+    const listing = this.known?.listings.get(parent(to));
+    const existing = listing ? entryIn(await listing, basename(to)) : await this.lookupIn(dir, parent(to), basename(to), to, "file");
     if (existing && existing.kind !== "file") throw new Error("A directory blocks a file: " + to);
-    // The name already on the card keeps its casing, as write() keeps it.
-    const name = existing?.name ?? basename(to);
+    // The name already on the card keeps its casing, as write() keeps it. A move renames the source's
+    // own handle, so the name it leaves is taken before.
+    const name = existing?.name ?? basename(to), left = source.name;
+    this.known?.written.delete(from); this.known?.written.delete(to);
     // Both folders list something else once the move is over; after a failed one it is not known
     // what they hold, so both are read again.
     try { await this.rename(source, dir, from, to, existing, name); }
     catch (error) { this.changed(from); this.changed(to); throw error; }
-    this.removed(parent(from), source.name);
+    this.removed(parent(from), left);
     this.added(parent(to), name, "file");
   }
 
-  private async rename(source: FileSystemHandle, dir: FileSystemDirectoryHandle, from: string, to: string, existing: FileSystemHandle | null, name: string): Promise<void> {
+  private async rename(source: FileSystemHandle, dir: FileSystemDirectoryHandle, from: string, to: string, existing: Pick<Entry, "name"> | null | undefined, name: string): Promise<void> {
     const move = () => (source as FileSystemHandle & { move(parent: FileSystemDirectoryHandle, name: string): Promise<void> }).move(dir, name);
     try { await traced("move " + from + " to " + to, move); }
     catch (error) {
@@ -421,7 +441,9 @@ export class BrowserCardStore implements CardStore {
 
   private async removeOnce(path: string, recursive: boolean, expected: Kind): Promise<void> {
     const dir = await this.directory(parent(path));
-    const handle = dir && await this.lookupIn(dir, parent(path), basename(path), path, expected);
+    // In a listed folder the name and the kind are known: nothing is opened to remove it.
+    const listing = this.known?.listings.get(parent(path));
+    const handle = dir && (listing ? entryIn(await listing, basename(path)) : await this.lookupIn(dir, parent(path), basename(path), path, expected));
     if (!dir || !handle) return;
     // A folder is emptied entry by entry and then removed on its own: on Android, Chrome's
     // removeEntry with { recursive: true } through the system's storage access was seen not to
@@ -431,7 +453,7 @@ export class BrowserCardStore implements CardStore {
     }
     await traced("remove " + path, () => dir.removeEntry(handle.name));
     // What was known below a removed folder goes with it; the folder that held it only loses the name.
-    if (this.known) for (const map of [this.known.folders, this.known.listings]) {
+    if (this.known) for (const map of [this.known.folders, this.known.listings, this.known.written]) {
       for (const cached of [...map.keys()]) if (within(cached, path)) map.delete(cached);
     }
     this.removed(parent(path), handle.name);

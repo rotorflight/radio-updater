@@ -1,4 +1,4 @@
-import type { CardStore, FileRecord, PackagePolicy, Phase, PreparedPackage, ProgressListener, Release, Transaction } from "./model.js";
+import type { CardStore, FileRecord, PackagePolicy, Phase, PreparedFile, PreparedPackage, ProgressListener, Release, Transaction } from "./model.js";
 import { validateRelease } from "./catalog.js";
 import { decoder, encoder, isHash, sha256 } from "./hash.js";
 import { basename, checkUniquePaths, key, parent, validPath, within } from "./paths.js";
@@ -37,7 +37,8 @@ function validateTransaction(value: unknown): Transaction {
   if (total > maxTotalBytes) throw new Error("Unsupported updater state size.");
   checkUniquePaths(tx.files.map((file) => file.path));
   validatePackagePaths(policy, tx.files.map((file) => file.path));
-  // Files the card already held byte for byte: neither staged nor moved, verified in place.
+  // Files taken for unchanged when the installation was planned (the card held one of the same
+  // size): neither staged nor moved, verified in place.
   if (tx.unchanged !== undefined) {
     const paths = new Set(tx.files.map((file) => file.path));
     if (!Array.isArray(tx.unchanged) || new Set(tx.unchanged).size !== tx.unchanged.length ||
@@ -154,18 +155,14 @@ function samePlan(tx: Transaction, prepared: PreparedPackage): boolean {
   });
 }
 
-/** Whether the card holds the record's bytes at path; the size is asked first, so a file of another size is never read. */
+/** Whether the card holds a file of the record's size at path. Its bytes are not read here: the final
+ * check reads every file, and replaces one that has the size and other contents. */
 async function holds(store: CardStore, path: string, record: FileRecord): Promise<boolean> {
-  if (store.readSized) {
-    const bytes = await store.readSized(path, record.size);
-    return !!bytes && bytes.length === record.size && await sha256(bytes) === record.sha256;
-  }
-  if (store.size && await store.size(path) !== record.size) return false;
-  return matchesFile(store, path, record);
+  return store.size ? await store.size(path) === record.size : matchesFile(store, path, record);
 }
 
-/** The files the card already holds byte for byte. Entry files are always staged: the installation
- * removes them before it restores them, last. One listing per folder, then only equal sizes are read. */
+/** The files taken for unchanged, by name and size. Entry files are always written: the installation
+ * removes them before it restores them, last. One listing per folder, then one size per file. */
 async function findUnchanged(store: CardStore, policy: PackagePolicy, files: readonly FileRecord[], listener: ProgressListener): Promise<string[]> {
   const folders = new Map<string, Promise<Set<string>>>();
   const listing = (folder: string): Promise<Set<string>> => {
@@ -214,10 +211,10 @@ async function locateAll(store: CardStore, tx: Transaction, listener: ProgressLi
   return where;
 }
 
-/** Puts what is not on the card yet into staging and says where every file now is, each one verified
- * by this action: the caller applies from that answer and does not read the files again. `fresh`: a
- * new installation, which has just compared the card and has nothing in staging; a resume looks at
- * every file, since the card may have changed since the interruption. */
+/** Puts what is not on the card yet into staging and says where every file now is; the caller applies
+ * from that answer. What is staged was read back. `fresh`: a new installation, which has nothing in
+ * staging and leaves the files taken for unchanged to the final check; a resume reads every file,
+ * since the card may have changed since the interruption. */
 async function stage(store: CardStore, tx: Transaction, prepared: PreparedPackage, listener: ProgressListener, fresh = false): Promise<Map<string, Location>> {
   if (!samePlan(tx, prepared)) throw new Error("Choose exactly the original package ZIP to resume staging.");
   const unchanged = new Set(tx.unchanged ?? []);
@@ -319,12 +316,12 @@ async function checkDestinations(store: CardStore, policy: PackagePolicy, tx: Tr
 async function prune(store: CardStore, policy: PackagePolicy, stale: readonly string[], listener: ProgressListener) {
   const done = progressCounter("Removing obsolete package files", stale.length, listener);
   debug("Obsolete package files: " + stale.length);
-  for (const path of stale) {
-    if (!isAllowed(policy, path)) throw new Error("Refusing to remove an unowned file: " + path);
+  for (const path of stale) if (!isAllowed(policy, path)) throw new Error("Refusing to remove an unowned file: " + path);
+  await parallel(stale, async (path) => {
     await store.remove(path);
     debug("remove obsolete " + path);
     done(path);
-  }
+  });
   for (const tree of policy.replaceTrees) await pruneEmpty(store, tree, policy);
 }
 
@@ -412,6 +409,59 @@ async function cleanup(store: CardStore, listener: ProgressListener): Promise<vo
   if ((await store.list(WORKSPACE)).length === 0) await store.remove(WORKSPACE, false, "directory");
 }
 
+/** Every code and resource file, read where it now is. One that was taken for unchanged by its size
+ * and holds other contents is written from the package here (`originals`, while the ZIP is at hand)
+ * and read back; any other mismatch stops the installation before the entry files return. */
+async function verifyCode(store: CardStore, tx: Transaction, policy: PackagePolicy, listener: ProgressListener, originals?: ReadonlyMap<string, PreparedFile>) {
+  const files = tx.files.filter((file) => !isEntry(policy, file.path)), presumed = new Set(tx.unchanged ?? []);
+  const progress = progressCounter("Verifying code and resources", files.length, listener);
+  let replaced = 0;
+  await phaseStep("Verifying code and resources", files.length, () => parallel(files, async (file) => {
+    const original = presumed.has(file.path) ? originals?.get(file.path) : undefined;
+    if (!original) await requireFile(store, file.path, file);
+    else if (!await matchesFile(store, file.path, file)) {
+      await writeVerified(store, file.path, original.bytes, file);
+      replaced++;
+      debug("replace " + file.path + ": same size, other contents");
+    }
+    progress(file.path);
+  }));
+  if (replaced) note("Replaced after the check: " + replaced + " files of the same size with other contents");
+}
+
+/** Whether the card holds nothing of this package yet: no entry file, nothing in the folders it owns. */
+async function nothingInstalled(store: CardStore, policy: PackagePolicy): Promise<boolean> {
+  for (const path of previousEntryPaths(policy)) if (await store.kind(path)) return false;
+  for (const tree of policy.replaceTrees) if ((await listFiles(store, tree)).some((path) => !protectedPath(policy, path))) return false;
+  return true;
+}
+
+/** A card without this package: there is no working installation to keep until the new one is
+ * complete, so every file is written straight to its place instead of to staging first. The journal
+ * says "applying" before the first of them; Resume after an interruption keeps what is in place and
+ * needs the original ZIP for the rest. */
+async function writeDirectly(store: CardStore, tx: Transaction, prepared: PreparedPackage, policy: PackagePolicy, listener: ProgressListener) {
+  debug("Nothing of this package is on the card: files are written straight to their place");
+  await checkDestinations(store, policy, tx, []);
+  const originals = new Map(prepared.files.map((file) => [file.path, file])), unchanged = new Set(tx.unchanged ?? []);
+  const write = (phase: string, files: readonly PreparedFile[]) => {
+    const done = progressCounter(phase, files.length, listener);
+    return phaseStep(phase, files.length, () => parallel(files, async (file) => {
+      if (!isAllowed(policy, file.path)) throw new Error("Refusing to install outside the package.");
+      if (unchanged.has(file.path)) debug("place " + file.path + ": skipped, already in place");
+      else { await writeVerified(store, file.path, file.bytes, file); debug("place " + file.path + ": written (" + file.size + " bytes)"); }
+      done(file.path);
+    }));
+  };
+  await capacityProbe(store, tx.files.filter((file) => !unchanged.has(file.path)), listener);
+  await saveState(store, tx, "applying");
+  await write("Installing code and resources", prepared.files.filter((file) => !isEntry(policy, file.path)));
+  await verifyCode(store, tx, policy, listener, originals);
+  const entries = prepared.files.filter((file) => isEntry(policy, file.path));
+  await write("Restoring entry files", entries);
+  await finish(store, tx, listener, entries);
+}
+
 /** `files`: what this action has not verified in place yet; every file when it starts here. */
 async function finish(store: CardStore, tx: Transaction, listener: ProgressListener, files: readonly FileRecord[] = tx.files) {
   await verifyFiles(store, files, (file) => file.path, "Verifying installation", listener);
@@ -421,8 +471,9 @@ async function finish(store: CardStore, tx: Transaction, listener: ProgressListe
 }
 
 /** The card was checked at the start of this action. `located`: where this action's staging left
- * every file, verified; without it (a resume from the journal alone) every file is looked for. */
-async function apply(store: CardStore, tx: Transaction, listener: ProgressListener, located?: Map<string, Location>) {
+ * every file; without it (a resume from the journal alone) every file is looked for. `prepared`: the
+ * package, while its ZIP is at hand. */
+async function apply(store: CardStore, tx: Transaction, listener: ProgressListener, located?: Map<string, Location>, prepared?: PreparedPackage) {
   const policy = policyFor(tx.release.packageId);
   if (tx.phase === "complete") { await finish(store, tx, listener); return; }
   if (tx.phase !== "ready" && tx.phase !== "applying") throw new Error("The package has not been fully staged.");
@@ -446,7 +497,7 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
   await placeGroup(store, tx, policy, where, moving, listener);
   // Every code and resource file, the unchanged ones too, is verified where it now is before the
   // entries that start them return. Only the entries, copied after this, are then left to verify.
-  await verifyFiles(store, tx.files.filter((file) => !isEntry(policy, file.path)), (file) => file.path, "Verifying code and resources", listener);
+  await verifyCode(store, tx, policy, listener, prepared && new Map(prepared.files.map((file) => [file.path, file])));
   await copyEntries(store, tx, policy, listener);
   await finish(store, tx, listener, tx.files.filter((file) => isEntry(policy, file.path)));
 }
@@ -471,7 +522,9 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
     // The last moment nothing is on the card yet.
     if (options.signal?.aborted) throw new Cancelled(guard.run.phase, false);
     await saveState(store, tx, "staging", guard.run);
-    await apply(store, tx, report, await stage(store, tx, prepared, report, true));
+    const policy = policyFor(release.packageId);
+    if (await nothingInstalled(store, policy)) await writeDirectly(store, tx, prepared, policy, report);
+    else await apply(store, tx, report, await stage(store, tx, prepared, report, true), prepared);
   });
 }
 

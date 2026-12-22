@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installPackage, resumeInstallation, cancelInstallation, pendingTransaction } from "../dist/app/transaction.js";
+import { setTraceSink } from "../dist/app/trace.js";
 import { MemoryCard, MovingCard, zipFiles, localRelease, suiteFiles, edgetxCard } from "./fixtures.mjs";
 
 // Staged files are moved into place where the store can rename, files the card already holds are
@@ -241,14 +242,14 @@ function countReads(card) {
   return (path) => card.reads.get(path) ?? 0;
 }
 
-test("in one run an unchanged file is read twice, to compare and in the final check (0.1.6: six times)", async () => {
+test("in one run an unchanged file is read once, in the final check (0.1.6: six times, 0.1.7: twice)", async () => {
   for (const Card of [MovingCard, MemoryCard]) {
     const card = await edgetxCard(Card);
     const same = code.slice(0, 5), fresh = code.slice(5);
     for (const path of same) await card.put(path, files[path]);
     const reads = countReads(card);
     await installPackage(card, release, zip);
-    assert.deepEqual(same.map(reads), same.map(() => 2), Card.name);
+    assert.deepEqual(same.map(reads), same.map(() => 1), Card.name);
     // Written and read back in staging, then read at its place after the last write there.
     for (const path of fresh) assert(reads(STAGING + path) >= 1 && reads(path) >= 1, path);
     if (Card === MovingCard) for (const path of fresh) assert.deepEqual([reads(STAGING + path), reads(path)], [1, 1], path);
@@ -269,20 +270,100 @@ test("a resume reads every file again, whatever the interrupted run had verified
   assert.equal(reads(code[0]), 2, "located, and checked at the end");
 });
 
-test("an unchanged file damaged during the run is found by the final check, before the entries return", async () => {
+test("a file of the same size with other contents is replaced by the final check, before the entries return", async () => {
+  for (const Card of [MovingCard, MemoryCard]) {
+    const card = await edgetxCard(Card);
+    await card.put(code[0], files[code[0]]);
+    await card.put(code[1], files[code[1]].replace(/./g, "#"));
+    const lines = [];
+    card.operations = [];
+    setTraceSink((line) => lines.push(line));
+    try { await installPackage(card, release, zip); } finally { setTraceSink(null); }
+    await assertInstalled(card);
+    const writes = contentWrites(card).map(([, path]) => path);
+    assert(!writes.includes(STAGING + code[1]) && !writes.includes(code[0]));
+    assert(writes.indexOf(code[1]) >= 0 && writes.indexOf(code[1]) < writes.indexOf(ENTRIES[0]), "written before the entries");
+    assert(lines.includes("Replaced after the check: 1 files of the same size with other contents"));
+  }
+});
+
+test("an unchanged file damaged during the run is written again from the package", async () => {
   const card = await edgetxCard(MovingCard);
   await card.put(code[0], files[code[0]]);
   card.fault = async (op, path) => {
-    if (op === "write" && path === "RFUPDATE/transaction.json" && (await card.text(path) ?? "").includes('"phase":"staging"') &&
-        (await card.kind(STAGING + code.at(-1)))) await card.put(code[0], "edited meanwhile");
+    if (op === "write" && path === "RFUPDATE/transaction.json" && (await card.text(path) ?? "").includes('"phase":"ready"')) await card.put(code[0], "edited meanwhile");
   };
-  await assert.rejects(installPackage(card, release, zip), /File verification failed/);
+  await installPackage(card, release, zip);
+  card.fault = null;
+  await assertInstalled(card);
+});
+
+test("an interruption before the final check: Resume finds the file of the same size and asks for the ZIP", async () => {
+  const card = await edgetxCard(MovingCard);
+  await card.put(code[0], files[code[0]].replace(/./g, "#"));
+  await interruptAfter(card, 2, 1);
+  await assert.rejects(resumeInstallation(card), /File verification failed/);
+  await resumeInstallation(card, undefined, () => {}, async () => zip);
+  await assertInstalled(card);
+});
+
+/** An EdgeTX card without this package; a file of a folder the package only adds to is there. */
+async function emptyCard(Card) {
+  const card = new Card();
+  await card.put("RADIO/radio.yml", "semver: 2.12.6\nboard: tx16s\n");
+  await card.put("MODELS/model.yml", "pilot model");
+  await card.put("SCRIPTS/TOOLS/other.lua", "other tool");
+  card.operations = [];
+  return card;
+}
+
+test("on a card without the package every file is written straight to its place, the entries last", async () => {
+  for (const Card of [MovingCard, MemoryCard]) {
+    const card = await emptyCard(Card), phases = [];
+    const reads = countReads(card);
+    await installPackage(card, release, zip, ({ phase }) => { if (!phases.includes(phase)) phases.push(phase); });
+    card.read = Object.getPrototypeOf(card).read;
+    for (const path of [...code, ...ENTRIES]) assert.equal(await card.text(path), files[path], path);
+    assert.equal(await card.kind("RFUPDATE"), null);
+    const writes = contentWrites(card).map(([, path]) => path);
+    assert(!writes.some((path) => path.startsWith("RFUPDATE/")), "nothing goes through staging");
+    assert(!card.operations.some(([op]) => op === "move"));
+    assert.deepEqual([...writes].sort(), [...code, ...ENTRIES].sort(), "each file is written once");
+    assert.deepEqual(writes.slice(-ENTRIES.length).sort(), [...ENTRIES].sort());
+    for (const path of code) assert.equal(reads(path), 2, "read back at once and in the final check: " + path);
+    assert(phases.indexOf("Verifying code and resources") < phases.indexOf("Restoring entry files"));
+    if (Card === MovingCard) assert.equal(card.probed, [...code, ...ENTRIES].reduce((sum, path) => sum + Buffer.byteLength(files[path]), 0), "the space for all of it is probed first");
+  }
+});
+
+test("a direct installation that is interrupted is finished with the ZIP, and keeps what is in place", async () => {
+  const card = await emptyCard(MovingCard);
+  let written = 0;
+  card.fault = (op, path) => { if (op === "write" && code.includes(path) && ++written > 4) throw new Error("Card removed"); };
+  await assert.rejects(installPackage(card, release, zip), /Card removed/);
   card.fault = null;
   assert.equal((await pendingTransaction(card)).phase, "applying");
-  for (const path of ENTRIES) assert.equal(await card.kind(path), null, "nothing starts the unverified code");
+  for (const path of ENTRIES) assert.equal(await card.kind(path), null, "nothing starts the incomplete package");
+  await assert.rejects(cancelInstallation(card), /Resume/);
   await assert.rejects(resumeInstallation(card), /File verification failed/);
-  await resumeInstallation(card, zip);
-  await assertInstalled(card);
+  const placed = [];
+  for (const path of code) if (await card.kind(path)) placed.push(path);
+  assert(placed.length > 0);
+  card.operations = [];
+  await resumeInstallation(card, undefined, () => {}, async () => zip);
+  for (const path of [...code, ...ENTRIES]) assert.equal(await card.text(path), files[path], path);
+  assert.equal(await card.kind("RFUPDATE"), null);
+  const writes = contentWrites(card).map(([, path]) => path);
+  assert(!placed.some((path) => writes.includes(path) || writes.includes(STAGING + path)), "files in place are not written again");
+});
+
+test("anything of the package on the card keeps the way through staging", async () => {
+  for (const path of [ENTRIES[0], ENTRIES[0] + "c", "SCRIPTS/RFSUITE/core/left.lua"]) {
+    const card = await emptyCard(MovingCard);
+    await card.put(path, "left over");
+    await installPackage(card, release, zip);
+    assert(contentWrites(card).some(([, written]) => written.startsWith(STAGING)), path);
+  }
 });
 
 test("an interrupted cleanup resumes", async () => {

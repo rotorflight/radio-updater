@@ -67,6 +67,7 @@ export class MemoryCard {
     if (await this.kind(path) === "directory") throw new Error("Not a file.");
     return this.files.get(path.toLowerCase())?.bytes.slice() ?? null;
   }
+  async size(path) { return this.files.get(path.toLowerCase())?.bytes.length ?? null; }
   async write(path, bytes) {
     await this.fault?.("write", path, bytes);
     this.operations.push(["write", path]);

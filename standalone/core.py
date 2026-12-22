@@ -1158,8 +1158,8 @@ class Installer:
             raise ValueError("Unsupported updater state size.")
         policy = policy_for_release(self.policies, release)
         validate_package_paths(policy, [record["path"] for record in tx["files"]])
-        # Files the card already held byte for byte when the installation was planned: they are
-        # neither staged nor moved, and verified in place like every other file.
+        # Files taken for unchanged when the installation was planned (the card held one of the same
+        # size): they are neither staged nor moved, and verified in place like every other file.
         unchanged = tx.get("unchanged", [])
         paths = {record["path"] for record in tx["files"]}
         if (not isinstance(unchanged, list) or len(set(unchanged)) != len(unchanged)
@@ -1221,9 +1221,9 @@ class Installer:
         return data is not None and len(data) == record["size"] and sha(data) == record["sha256"]
 
     def holds(self, path, record):
-        """Whether the card holds the record's bytes at path; the size is asked first, so a file
-        of another size is never read."""
-        return self.store.size(path) == record["size"] and self.matches(path, record)
+        """Whether the card holds a file of the record's size at path. Its bytes are not read here:
+        the final check reads every file, and replaces one that has the size and other contents."""
+        return self.store.size(path) == record["size"]
 
     def verify(self, path, record):
         if not self.matches(path, record):
@@ -1243,7 +1243,7 @@ class Installer:
         traced(f"{phase}: {len(records)} files", run)
 
     def unchanged(self, policy, records):
-        """The files the card already holds byte for byte. Entry files are always staged: the
+        """The files taken for unchanged, by name and size. Entry files are always written: the
         installation removes them before it restores them, last."""
         found = []
         folders = {}
@@ -1281,11 +1281,10 @@ class Installer:
         raise SourceMissing(f"File verification failed: {STAGING}/{path}")
 
     def stage(self, tx, records, contents, fresh=False):
-        """Put what is not on the card yet into staging and return where every file now is, each one
-        verified by this action: the caller applies from that answer and does not read the files
-        again. fresh: a new installation, which has just compared the card and has nothing in
-        staging; a resume looks at every file, since the card may have changed since the
-        interruption."""
+        """Put what is not on the card yet into staging and return where every file now is; the
+        caller applies from that answer. What is staged was read back. fresh: a new installation,
+        which has nothing in staging and leaves the files taken for unchanged to the final check; a
+        resume reads every file, since the card may have changed since the interruption."""
         if {rec["path"]: rec for rec in records} != {rec["path"]: rec for rec in tx["files"]}:
             raise ValueError("Choose exactly the original package ZIP to resume staging.")
         unchanged = set(tx.get("unchanged", ()))
@@ -1407,9 +1406,62 @@ class Installer:
             raise ValueError(f"Not enough free space on the card: {missing} MB more are needed.")
         self.progress(phase, total, total, "")
 
-    def apply(self, tx, where=None):
+    def verify_code(self, tx, policy, contents=None):
+        """Every code and resource file, read where it now is. One that was taken for unchanged by
+        its size and holds other contents is written from the package here (contents, while the ZIP
+        is at hand) and read back; any other mismatch stops the installation before the entry files
+        return."""
+        presumed = set(tx.get("unchanged", ()))
+        replaced = []
+
+        def check(record):
+            path = record["path"]
+            if contents is None or path not in presumed:
+                self.verify(path, record)
+            elif not self.matches(path, record):
+                self.write(path, contents[path], record)
+                replaced.append(path)
+                debug(f"replace {path}: same size, other contents")
+        self.group([record for record in tx["files"] if not entry_file(policy, record["path"])],
+                   "Verifying code and resources", check)
+        if replaced:
+            note(f"Replaced after the check: {len(replaced)} files of the same size with other contents")
+
+    def nothing_installed(self, policy):
+        """Whether the card holds nothing of this package yet: no entry file, nothing in the folders it owns."""
+        if any(self.store.kind(entry + suffix) for entry in policy["entryFiles"] for suffix in ("", "c", ".crswap", "c.crswap")):
+            return False
+        return all(protected(policy, path) for tree in policy["replaceTrees"] for path in self.files_in(tree))
+
+    def write_directly(self, tx, policy, contents):
+        """A card without this package: there is no working installation to keep until the new one
+        is complete, so every file is written straight to its place instead of to staging first. The
+        journal says "applying" before the first of them; Resume after an interruption keeps what is
+        in place and needs the original ZIP for the rest."""
+        debug("Nothing of this package is on the card: files are written straight to their place")
+        self.check_destinations(tx, policy, [])
+        unchanged = set(tx.get("unchanged", ()))
+
+        def write(record):
+            path = record["path"]
+            if not permitted(policy, path):
+                raise ValueError(f"Refusing to install outside the package: {path}")
+            if path in unchanged:
+                debug(f"place {path}: skipped, already in place")
+                return
+            self.write(path, contents[path], record)
+            debug(f"place {path}: written ({record['size']} bytes)")
+        self.save(tx, "applying")
+        self.group([record for record in tx["files"] if not entry_file(policy, record["path"])], "Installing code and resources", write)
+        self.verify_code(tx, policy, contents)
+        starts = [record for record in tx["files"] if entry_file(policy, record["path"])]
+        self.group(starts, "Restoring entry files", write)
+        self.finish(tx, starts)
+
+    def apply(self, tx, where=None, contents=None):
         """The card was checked at the start of this action. where: where this action's staging left
-        every file, verified; without it (a resume from the journal alone) every file is looked for."""
+        every file; without it (a resume from the journal alone) every file is looked for. contents:
+        the package's files, while its ZIP is at hand."""
         policy = policy_for_release(self.policies, tx["release"])
         if tx["phase"] == "complete":
             self.finish(tx)
@@ -1479,7 +1531,7 @@ class Installer:
         self.group(code, "Installing code and resources", place)
         # Every code and resource file, the unchanged ones too, is verified where it now is before
         # the entries that start them return. Only the entries, copied after this, are then left.
-        self.group(code, "Verifying code and resources", lambda record: self.verify(record["path"], record))
+        self.verify_code(tx, policy, contents)
         starts = [record for record in tx["files"] if entry_file(policy, record["path"])]
         self.group(starts, "Restoring entry files", copy)
         self.finish(tx, starts)
@@ -1501,7 +1553,10 @@ class Installer:
             tx["unchanged"] = unchanged
         self.check_cancel()  # the last moment nothing is on the card yet
         self.save(tx, "staging")
-        self.apply(tx, self.stage(tx, records, contents, fresh=True))
+        if self.nothing_installed(policy):
+            self.write_directly(tx, policy, contents)
+        else:
+            self.apply(tx, self.stage(tx, records, contents, fresh=True), contents)
 
     def resume(self, data=None, recover=None):
         """Finish an interrupted installation. `recover`, if given, returns the original ZIP again

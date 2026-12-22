@@ -4,10 +4,12 @@ import json
 import os
 from unittest.mock import patch
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
 import core
+import diagnostics
 from core import STAGING, CardStore, Catalogue, Installer, local_release
 from self_test import CATALOGUE, EDGE_CARD, SUITE, FaultStore, archive, populate
 
@@ -168,13 +170,13 @@ class Moves(unittest.TestCase):
         self.addCleanup(setattr, self.store, "read", original)
         return reads
 
-    def test_in_one_run_an_unchanged_file_is_read_twice(self):
-        """To compare and in the final check (0.1.6: six times)."""
+    def test_in_one_run_an_unchanged_file_is_read_once(self):
+        """In the final check (0.1.6: six times, 0.1.7: twice)."""
         same, fresh = CODE[:5], CODE[5:]
         put(self.root, {path: PACKAGE[path] for path in same})
         reads = self.count_reads()
         self.installer.install(self.release, self.data)
-        self.assertEqual([reads.get(path) for path in same], [2] * len(same))
+        self.assertEqual([reads.get(path) for path in same], [1] * len(same))
         # Written and read back in staging, then read at its place after the move.
         self.assertEqual([(reads.get(f"{STAGING}/{path}"), reads.get(path)) for path in fresh], [(1, 1)] * len(fresh))
         self.assert_installed()
@@ -190,7 +192,19 @@ class Moves(unittest.TestCase):
             self.assertGreaterEqual(reads.get(path, 0), 1, path)
         self.assert_installed()
 
-    def test_an_unchanged_file_damaged_during_the_run_is_found_before_the_entries_return(self):
+    def test_a_file_of_the_same_size_with_other_contents_is_replaced_by_the_final_check(self):
+        put(self.root, {CODE[0]: PACKAGE[CODE[0]], CODE[1]: "#" * len(PACKAGE[CODE[1]].encode())})
+        lines = []
+        diagnostics.set_sink(lines.append)
+        self.addCleanup(diagnostics.set_sink, None)
+        self.installer.install(self.release, self.data)
+        self.assert_installed()
+        self.assertNotIn(f"{STAGING}/{CODE[1]}", self.store.writes)
+        self.assertNotIn(CODE[0], self.store.writes)
+        self.assertLess(self.store.writes.index(CODE[1]), self.store.writes.index(ENTRY), "written before the entries")
+        self.assertIn("Replaced after the check: 1 files of the same size with other contents", lines)
+
+    def test_an_unchanged_file_damaged_during_the_run_is_written_again_from_the_package(self):
         put(self.root, {CODE[0]: PACKAGE[CODE[0]]})
         original = self.installer.save
 
@@ -199,14 +213,20 @@ class Moves(unittest.TestCase):
             if phase == "ready":
                 (self.root / CODE[0]).write_bytes(b"edited meanwhile")
         self.installer.save = save
-        with self.assertRaisesRegex(ValueError, "File verification failed"):
-            self.installer.install(self.release, self.data)
+        self.installer.install(self.release, self.data)
         self.installer.save = original
+        self.assert_installed()
+
+    def test_resume_finds_a_file_of_the_same_size_and_asks_for_the_zip(self):
+        put(self.root, {CODE[0]: "#" * len(PACKAGE[CODE[0]].encode())})
+        self.store.fault = lambda path: path == CODE[3]
+        with self.assertRaises(OSError):
+            self.installer.install(self.release, self.data)
+        self.store.fault = None
         self.assertEqual(self.installer.pending()["phase"], "applying")
-        self.assertIsNone(self.store.kind(ENTRY), "nothing starts the unverified code")
         with self.assertRaisesRegex(ValueError, "File verification failed"):
             self.installer.resume()
-        self.installer.resume(self.data)
+        self.installer.resume(recover=lambda: self.data)
         self.assert_installed()
 
     def test_entry_files_are_never_left_unstaged(self):
@@ -304,6 +324,69 @@ class Moves(unittest.TestCase):
         phases = self.phases()
         self.assertLess(phases.index("Verifying code and resources"), len(phases))
         self.assertNotIn("Restoring entry files", phases)
+
+
+class EmptyCard(unittest.TestCase):
+    """A card without the package: every file is written straight to its place."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        put(self.root, {"RADIO/radio.yml": "semver: 2.12.6\nboard: tx16s\n", "MODELS/model.yml": "pilot model", "SCRIPTS/TOOLS/other.lua": "other tool"})
+        self.store = FaultStore(self.root)
+        self.events = []
+        self.installer = Installer(Catalogue(CATALOGUE).policies, self.store, lambda *event: self.events.append(event))
+        self.data = archive(PACKAGE)
+        self.release = local_release("edgetx-suite", "local.zip", self.data)
+
+    def assert_installed(self):
+        for path in CODE + [ENTRY]:
+            self.assertEqual(self.store.read(path), PACKAGE[path].encode(), path)
+        self.assertIsNone(self.store.kind("RFUPDATE"))
+        self.assertEqual(self.store.read("SCRIPTS/TOOLS/other.lua"), b"other tool")
+
+    def content(self):
+        return [path for path in self.store.writes if not path.startswith("RFUPDATE/transaction.json")]
+
+    def test_every_file_is_written_once_to_its_place_the_entries_last(self):
+        self.installer.install(self.release, self.data)
+        self.assert_installed()
+        self.assertEqual(sorted(self.content()), sorted(CODE + [ENTRY]))
+        self.assertEqual(self.content()[-1], ENTRY)
+        self.assertEqual(self.store.moves, [])
+        phases = list(dict.fromkeys(event[0] for event in self.events))
+        self.assertLess(phases.index("Verifying code and resources"), phases.index("Restoring entry files"))
+
+    def test_an_interruption_is_finished_with_the_zip_and_keeps_what_is_in_place(self):
+        self.store.fault = lambda path: path == CODE[4]
+        with self.assertRaises(OSError):
+            self.installer.install(self.release, self.data)
+        self.store.fault = None
+        self.assertEqual(self.installer.pending()["phase"], "applying")
+        self.assertIsNone(self.store.kind(ENTRY), "nothing starts the incomplete package")
+        with self.assertRaisesRegex(ValueError, "modified"):
+            self.installer.cancel()
+        with self.assertRaisesRegex(ValueError, "File verification failed"):
+            self.installer.resume()
+        placed = [path for path in CODE if self.store.kind(path)]
+        self.assertTrue(placed)
+        self.store.writes.clear()
+        self.installer.resume(recover=lambda: self.data)
+        self.assert_installed()
+        for path in placed:
+            self.assertNotIn(path, self.store.writes)
+            self.assertNotIn(f"{STAGING}/{path}", self.store.writes)
+
+    def test_anything_of_the_package_on_the_card_keeps_the_way_through_staging(self):
+        for path in (ENTRY, ENTRY + "c", "SCRIPTS/RFSUITE/core/left.lua"):
+            with self.subTest(path=path):
+                put(self.root, {path: "left over"})
+                self.store.writes.clear()
+                self.installer.install(self.release, self.data)
+                self.assertTrue(any(written.startswith(STAGING) for written in self.store.writes))
+                self.assert_installed()
+                shutil.rmtree(self.root / "SCRIPTS/RFSUITE")
+                (self.root / ENTRY).unlink()
 
 
 def junction(link, target):

@@ -236,7 +236,7 @@
  "phase.Checking free space": "Freier Speicher wird geprüft",
  "phase.Removing temporary files": "Temporäre Dateien werden entfernt",
  "status.phaseTook": "{phase} dauerte {seconds} s",
- "status.unchanged": "{count} von {total} Dateien sind schon unverändert auf der Karte und werden nicht neu geschrieben",
+ "status.unchanged": "{count} von {total} Dateien sind in gleicher Größe auf der Karte; sie werden am Ende geprüft und ersetzt, falls sie abweichen",
  "update.newBuild": "Eine neuere Version des Updaters ist verfügbar.",
  "update.reload": "Neu laden",
  "development.languagesUnavailable": "Die Sprachen dieses Commits konnten nicht ermittelt werden. Zum erneuten Versuch aktualisieren.",
