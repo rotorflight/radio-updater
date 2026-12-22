@@ -126,5 +126,16 @@ export interface Progress {
   done: number;
   total: number;
   detail?: string;
+  /** The phase of the journal on the card as this event is reported; null before the first is written. */
+  journal?: Phase | null;
+  /** What the finished installation did, with its last event. */
+  summary?: RunSummary;
 }
+/** `total`: the package's files, each checked in place. The other counts are those of an installation
+ * that ran in one go; a Resume does not know what the interrupted run found on the card. */
+export interface RunSummary {
+  total: number;
+  counts?: { added: number; replaced: number; unchanged: number; removed: number };
+}
+export type RunCounts = NonNullable<RunSummary["counts"]>;
 export type ProgressListener = (progress: Progress) => void;

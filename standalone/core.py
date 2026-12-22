@@ -1197,6 +1197,10 @@ class Installer:
         card; after it, the journal stays and Resume finishes the installation."""
         self.policies, self.store, self.stop = policies, store, stop
         self.phase, self.written = "Checking the card", False
+        self.journal = None  # the phase of the journal on the card; None before the first is written
+        # What an installation in one go did: files added, replaced, unchanged, removed. A Resume does
+        # not know what the interrupted run found on the card and leaves None. total: the package's files.
+        self.counts, self.total = None, 0
 
         def report(phase, done, total, detail):
             self.phase = phase
@@ -1266,7 +1270,7 @@ class Installer:
         self.store.write(STATE, data)
         if self.store.read(STATE) != data:
             raise ValueError("Updater state verification failed.")
-        tx["phase"] = phase
+        tx["phase"] = self.journal = phase
         debug(f"Journal: phase {phase} ({len(tx['files'])} files)")
 
     def policy(self, release):
@@ -1301,19 +1305,26 @@ class Installer:
         self.store.write(path, data)
         self.verify(path, record)
 
-    def group(self, records, phase, action):
-        self.progress(phase, 0, len(records), "")
+    def group(self, records, phase, action, counted=lambda _record: True):
+        """counted: the files this step has work with; the others are passed over without a report."""
+        total = sum(1 for record in records if counted(record))
+        self.progress(phase, 0, total, "")
 
         def run():
-            for i, record in enumerate(records, 1):
+            done = 0
+            for record in records:
+                counts = counted(record)
                 action(record)
-                self.progress(phase, i, len(records), record["path"])
+                if counts:
+                    done += 1
+                    self.progress(phase, done, total, record["path"])
         traced(f"{phase}: {len(records)} files", run)
 
     def unchanged(self, policy, records):
-        """The files taken for unchanged, by name and size. Entry files are always written: the
-        installation removes them before it restores them, last."""
-        found = []
+        """The files taken for unchanged, by name and size, and how many of the package's names the
+        card holds at all. Entry files are always written: the installation removes them before it
+        restores them, last."""
+        found, present = [], []
         folders = {}
 
         def compare(record):
@@ -1324,14 +1335,15 @@ class Installer:
                     folders[folder.lower()] = {name.lower() for name, kind in self.store.list(folder) if kind == "file"}
                 except (OSError, ValueError):
                     folders[folder.lower()] = set()
-            if (not entry_file(policy, path) and path.rsplit("/", 1)[-1].lower() in folders[folder.lower()]
-                    and self.holds(path, record)):
-                found.append(path)
+            if path.rsplit("/", 1)[-1].lower() in folders[folder.lower()]:
+                present.append(path)
+                if not entry_file(policy, path) and self.holds(path, record):
+                    found.append(path)
 
         self.group(records, "Comparing with the card", compare)
         self.progress("Unchanged files", len(found), len(records), "")
         debug(f"Unchanged: {len(found)} of {len(records)} files")
-        return found
+        return found, len(present)
 
     def source(self, tx, record):
         """Where a file of the package is right now: "staged" (verified in staging) or "placed"
@@ -1376,7 +1388,7 @@ class Installer:
             where[path] = "staged"
             debug(f"stage {path}: written ({record['size']} bytes)")
 
-        self.group(records, "Staging package", stage_file)
+        self.group(records, "Staging package", stage_file, lambda record: not (fresh and record["path"] in unchanged))
         if tx["phase"] == "staging":
             self.save(tx, "ready")
         return where
@@ -1497,6 +1509,9 @@ class Installer:
                 debug(f"replace {path}: same size, other contents")
         self.group([record for record in tx["files"] if not entry_file(policy, record["path"])],
                    "Verifying code and resources", check)
+        if self.counts:
+            self.counts["unchanged"] -= len(replaced)
+            self.counts["replaced"] += len(replaced)
         if replaced:
             note(f"Replaced after the check: {len(replaced)} files of the same size with other contents")
 
@@ -1525,7 +1540,8 @@ class Installer:
             self.write(path, contents[path], record)
             debug(f"place {path}: written ({record['size']} bytes)")
         self.save(tx, "applying")
-        self.group([record for record in tx["files"] if not entry_file(policy, record["path"])], "Installing code and resources", write)
+        self.group([record for record in tx["files"] if not entry_file(policy, record["path"])], "Installing code and resources", write,
+                   lambda record: record["path"] not in unchanged)
         self.verify_code(tx, policy, contents)
         starts = [record for record in tx["files"] if entry_file(policy, record["path"])]
         self.group(starts, "Restoring entry files", write)
@@ -1571,11 +1587,15 @@ class Installer:
             if self.store.kind(path) is not None:
                 raise ValueError(f"Could not remove the previous entry: {path}")
         debug(f"Obsolete package files: {len(stale)}")
-        for path in stale:
+        self.progress("Removing obsolete package files", 0, len(stale), "")
+        for i, path in enumerate(stale, 1):
             if not permitted(policy, path):
                 raise ValueError(f"Refusing to remove an unowned file: {path}")
             self.store.remove(path)
             debug(f"remove obsolete {path}")
+            self.progress("Removing obsolete package files", i, len(stale), path)
+        if self.counts:
+            self.counts["removed"] = len(stale)
         for tree in policy["replaceTrees"]:
             self.prune_empty(tree, policy)
 
@@ -1603,7 +1623,7 @@ class Installer:
                 debug(f"restore entry {path}: already in place")
 
         code = [record for record in tx["files"] if not entry_file(policy, record["path"])]
-        self.group(code, "Installing code and resources", place)
+        self.group(code, "Installing code and resources", place, lambda record: where[record["path"]] == "staged")
         # Every code and resource file, the unchanged ones too, is verified where it now is before
         # the entries that start them return. Only the entries, copied after this, are then left.
         self.verify_code(tx, policy, contents)
@@ -1613,13 +1633,16 @@ class Installer:
 
     def install(self, release, data):
         self.written = False  # one Installer may install several packages, one after the other
+        self.journal, self.counts = None, None
         debug(f"Install {release['packageId']} {release['version']} ({release['asset']}, {len(data)} bytes)")
         policy = self.policy(release)
         if self.pending():
             raise ValueError("Finish or cancel the existing updater transaction first.")
         records, contents, count = traced("reading the archive", lambda: prepare(policy, release, data))
         debug(f"Archive: {len(records)} files, {count} protected left out; SHA-256 and size match")
-        unchanged = self.unchanged(policy, records)
+        unchanged, present = self.unchanged(policy, records)
+        self.total = len(records)
+        self.counts = dict(added=len(records) - present, replaced=present - len(unchanged), unchanged=len(unchanged), removed=0)
         kept = set(unchanged)
         # Before the first card write: staging needs the space of every file it writes. The entry files
         # count twice, since they are copied from staging (after a direct installation by a resume).
@@ -1644,6 +1667,7 @@ class Installer:
         if not tx:
             raise ValueError("There is no interrupted installation.")
         self.written = True  # the journal is on the card: a stop leaves it there, as it was found
+        self.journal, self.counts, self.total = tx["phase"], None, len(tx["files"])
         debug(f"Resume: journal phase {tx['phase']}, {len(tx['files'])} files, {'with' if data is not None else 'without'} the ZIP")
         policy = self.policy(tx["release"])
         if tx["phase"] == "staging" and data is None and recover is not None:
@@ -1674,7 +1698,7 @@ class Installer:
         tx = self.pending()
         if not tx:
             raise ValueError("There is no interrupted installation.")
-        self.written = True
+        self.written, self.journal = True, tx["phase"]
         self.policy(tx["release"])
         if tx["phase"] not in ("staging", "ready"):
             raise ValueError("The existing installation has been modified. Resume the update.")
