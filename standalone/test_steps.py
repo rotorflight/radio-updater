@@ -252,6 +252,36 @@ class Window(unittest.TestCase):
         self.assertIn("edgetx-suite", self.app.info["packages"])
         self.assertIsNone(self.app.pending)
 
+    def test_a_display_that_cannot_even_be_taken_away_leaves_the_window_working(self):
+        self.install()
+        self.wait(lambda: not self.app.busy)
+        self.app.view.on_shown = lambda *_: (_ for _ in ()).throw(tk.TclError("no room"))
+        self.app.worker(lambda: None)
+        self.wait(lambda: not self.app.busy)
+        self.assertIsNone(self.app.pending)
+
+    def test_cancel_pressed_as_the_download_ends_installs_nothing(self):
+        row = next(row for row in self.app.rows if row.policy["id"] == "lua-scripts")
+        before = {path for path in Path(self.card.name).rglob("*")}
+        put, pressed = self.app.events.put, []
+
+        def late(event):
+            if event[0] == "done" and not pressed:
+                pressed.append(True)
+                self.app.stop.set()
+            put(event)
+        with patch.object(self.app, "confirm", return_value=True), patch.object(self.app.events, "put", late), \
+                patch.object(self.app.catalog, "downloadable", return_value=True), \
+                patch.object(self.app.catalog, "download", return_value=b"never installed"), \
+                patch.object(Installer, "install", side_effect=AssertionError("installed after Cancel")):
+            for other in self.app.rows:
+                other.checked.set(other is row)
+            self.app.install()
+            self.wait(lambda: pressed and not self.app.busy)
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.app.status.get(), "Cancelled. Nothing was written to the card.")
+        self.assertEqual({path for path in Path(self.card.name).rglob("*")}, before)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

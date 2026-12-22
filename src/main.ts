@@ -194,7 +194,7 @@ function beginPackage(release: Release, index = 1, count = 1, source: "download"
 }
 function progress(event: Progress) {
   view.progress(event);
-  if (!reported) { reported = true; showActionBar(); if (action) window.addEventListener("beforeunload", askBeforeClosing); }
+  if (!reported) { reported = true; showActionBar(); guardClosing(); }
   if (lastPhase !== event.phase) {
     closePhase();
     logActivity(event.phase === "Unchanged files" ? t("status.unchanged", { count: event.done, total: event.total }) : phase(event.phase));
@@ -231,6 +231,7 @@ function showActionBar() {
   if (keepOpen) keepOpen.hidden = !busy || !action;
 }
 
+function guardClosing() { if (action) window.addEventListener("beforeunload", askBeforeClosing); }
 /** While an installation runs the browser asks before the page is closed or reloaded. Its question has
  * the browser's own words; what happens to the card stands beside the progress (action.keepOpen). */
 function askBeforeClosing(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ""; }
@@ -323,7 +324,8 @@ function updateAvailability() {
   showActionBar();
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
-  button("clear-cache").disabled = busy;
+  const clear = document.getElementById("clear-cache") as HTMLButtonElement | null; // not in an older cached page
+  if (clear) clear.disabled = busy;
   input("include-test").disabled = busy;
   select("ui-language").disabled = busy;
   button("switch-ethos").disabled = busy;
@@ -525,14 +527,16 @@ async function cardAfter() {
   catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
 }
 
-/** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on. */
-async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = false) {
+/** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on.
+ * `keepOutcome`: what the last action left in the status bar stays there. */
+async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = false, keepOutcome = false) {
   if (busy) return;
   busy = true; action = onCard ? new AbortController() : null; installedNow = 0; reported = false;
-  view.clear();
+  if (!keepOutcome) view.clear();
   // Never what an earlier action left there: the status says that this one is under way.
   if (onCard) { el("progress-label").textContent = t("action.working"); el("progress-file").textContent = ""; el<HTMLProgressElement>("progress").hidden = true; }
-  updateAvailability(); result("");
+  updateAvailability();
+  if (!keepOutcome) result("");
   if (onCard) void keepAwake(true);
   try { await work(action?.signal ?? new AbortController().signal); closePhase(); }
   catch (error) {
@@ -592,12 +596,11 @@ async function loadCatalogue() {
  * before the next try. */
 function downloadZip(release: Release, signal?: AbortSignal, written = false) {
   const asset = release.asset;
+  const stopped = () => { if (signal?.aborted) throw new Cancelled(t("status.downloadingAsset", { asset }), written); };
   return service.download(release, base, {
     kept: () => logActivity(t("status.fromCache", { asset })),
-    retrying: (error, attempt, tries) => {
-      logActivity(t("status.downloadRetry", { asset, error: errorText(error), attempt, tries }));
-      if (signal?.aborted) throw new Cancelled(t("status.downloadingAsset", { asset }), written);
-    }
+    retrying: (error, attempt, tries) => { logActivity(t("status.downloadRetry", { asset, error: errorText(error), attempt, tries })); stopped(); },
+    resuming: stopped
   });
 }
 
@@ -689,6 +692,7 @@ async function resume(signal: AbortSignal, file?: File) {
   };
   view.begin({ name: policyFor(tx.release.packageId).name, version: tx.release.version === UNKNOWN_VERSION ? "" : tx.release.version,
     way: "resume", installed: installedOn(tx.release.packageId), journal: tx.phase });
+  guardClosing(); // before the first report: the ZIP may have to be downloaded first
   if (file) {
     if (file.size !== tx.release.size) throw new Error(t("error.exactOriginal"));
     bytes = new Uint8Array(await file.arrayBuffer());
@@ -724,7 +728,7 @@ button("choose-card").addEventListener("click", () => void runAction(async (sign
   }
 }, true));
 button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
-button("clear-cache").addEventListener("click", () => void runAction(async () => { await service.clearZips(); result(t("status.cacheCleared")); }));
+document.getElementById("clear-cache")?.addEventListener("click", () => void runAction(async () => { await service.clearZips(); result(t("status.cacheCleared")); }));
 input("include-test").addEventListener("change", () => {
   try { localStorage.setItem(INCLUDE_TEST_KEY, input("include-test").checked ? "1" : "0"); } catch { /* not remembered */ }
   if (input("include-test").checked) discoverDevelopment();
@@ -861,7 +865,7 @@ languageSelect.addEventListener("change", () => void runAction(async () => {
   showEthosState(ethosState);
   void ethosUsbState().then(showEthosState).catch(() => {});
   if (ready) el("progress-label").textContent = t("status.ready");
-}).then(() => { languageSelect.value = language(); }));
+}, false, true).then(() => { languageSelect.value = language(); }));
 translatePage();
 showTabs();
 showCapabilities();

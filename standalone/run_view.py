@@ -18,10 +18,7 @@ def _safely(method):
             return method(self, *args, **values)
         except Exception as error:
             debug(f"The step display failed: {error!r}")
-            try:
-                self.clear()
-            except Exception:
-                pass
+            self.clear()
     return call
 
 
@@ -47,6 +44,10 @@ class RunView:
         self.outcome = ttk.Label(box, style="Panel.TLabel", wraplength=980, justify="left")
         box.bind("<Configure>", lambda event: [label.configure(wraplength=max(300, event.width - 4)) for label in (self.state, self.outcome)])
         self.shape, self.second, self.widgets = None, -1, []
+        self.redraw()
+
+    @_safely
+    def redraw(self):
         if self.run:
             self.draw()
 
@@ -113,9 +114,13 @@ class RunView:
             self.draw()
 
     def clear(self):
+        """Never raises: it is called from the window's event loop and from the start of an action."""
         shown, self.run = self.run is not None, None
         if shown:
-            self.on_shown(False, False)
+            try:
+                self.on_shown(False, False)
+            except Exception as error:
+                debug(f"The plain status line could not be shown: {error!r}")
 
     @_safely
     def tick(self):

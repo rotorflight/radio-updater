@@ -70,6 +70,14 @@ class Downloads(unittest.TestCase):
             self.download(ConnectionResetError(), DATA, retrying=stop)
         self.assertEqual((self.calls, self.slept), (1, []))
 
+    def test_cancel_during_the_pause_ends_the_download_too(self):
+        def stop():
+            if self.slept:
+                raise Cancelled("Downloading", False)
+        with self.assertRaises(Cancelled):
+            self.download(ConnectionResetError(), DATA, retrying=stop)
+        self.assertEqual((self.calls, len(self.slept)), (1, 1))
+
     def test_a_connection_that_ends_early_is_a_lost_connection(self):
         class Response(io.BytesIO):
             headers = {"Content-Length": "10"}

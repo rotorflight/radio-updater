@@ -43,10 +43,12 @@ export class RunView {
   progress(event: Progress): void {
     this.safely(() => {
       if (!this.run || this.endedAt !== null) return;
+      const before = this.at();
       observe(this.run, event);
       if (event.journal) this.began = true;
       if (event.summary) this.summarise(event.summary);
-      this.dirty = true;
+      // A new step or state of the card is shown at once, a count at the next look.
+      if (this.at() !== before) this.draw(); else this.dirty = true;
     });
   }
   cancelling(): void { this.safely(() => { this.stopping = true; this.draw(); }); }
@@ -80,6 +82,7 @@ export class RunView {
     if (box) box.hidden = !on;
     document.getElementById("action-bar")?.classList.toggle("steps", on && !!box);
   }
+  private at(): string { return cardState(this.run!) + this.run!.steps.map((step) => step.id + step.state).join(" "); }
   private elapsed(): number { return (this.endedAt ?? performance.now()) - this.startedAt; }
   private tick(): void {
     if (this.dirty) this.draw();

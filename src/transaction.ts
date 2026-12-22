@@ -137,7 +137,8 @@ const phaseStep = <T>(phase: string, count: number, work: () => Promise<T>) => t
 function progressCounter(phase: string, total: number, listener: ProgressListener) {
   let done = 0;
   listener({ phase, done, total });
-  return (detail?: string) => listener({ phase, done: ++done, total, detail });
+  // A file the step only passes over reports too, uncounted: every report is a point where Cancel stops.
+  return (detail?: string, counted = true) => listener({ phase, done: counted ? ++done : done, total, detail });
 }
 async function verifyFiles(store: CardStore, files: readonly FileRecord[], path: (file: FileRecord) => string, phase: string, listener: ProgressListener) {
   const progress = progressCounter(phase, files.length, listener);
@@ -244,7 +245,7 @@ async function stage(store: CardStore, tx: Transaction, prepared: PreparedPackag
       where.set(file.path, "staged");
       debug("stage " + file.path + ": written (" + file.size + " bytes)");
     }
-    if (!left(file)) progress(file.path);
+    progress(file.path, !left(file));
   }));
   if (tx.phase === "staging") await saveState(store, tx, "ready");
   return where;
@@ -406,7 +407,7 @@ async function placeGroup(store: CardStore, tx: Transaction, policy: PackagePoli
       }
       if (where.get(file.path) === "staged") debug("place " + file.path + ": " + (await copyFile(store, file) ? "copied" : "already in place"));
     }
-    if (staged.has(file.path)) done(file.path);
+    done(file.path, staged.has(file.path));
   }));
 }
 
@@ -489,7 +490,7 @@ async function writeDirectly(store: CardStore, tx: Transaction, prepared: Prepar
       if (!isAllowed(policy, file.path)) throw new Error("Refusing to install outside the package.");
       if (unchanged.has(file.path)) debug("place " + file.path + ": skipped, already in place");
       else { await writeVerified(store, file.path, file.bytes, file); debug("place " + file.path + ": written (" + file.size + " bytes)"); }
-      if (!unchanged.has(file.path)) done(file.path);
+      done(file.path, !unchanged.has(file.path));
     }));
   };
   // The entry files count twice: a Resume stages them before it copies them into place.

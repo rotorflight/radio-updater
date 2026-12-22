@@ -503,8 +503,8 @@ class Catalogue:
         return data
 
     def download(self, release, retrying=lambda *_: None):
-        """The verified ZIP of a release: the kept one or a download. `retrying` is called before a
-        lost download is tried again; an error it raises ends the download."""
+        """The verified ZIP of a release: the kept one or a download. `retrying` is called before and
+        after the pause before a lost download is tried again; an error it raises ends the download."""
         release_metadata(release)
         if not self.downloadable(release):
             raise ValueError("Refresh GitHub releases or choose the original local ZIP.")
@@ -580,6 +580,7 @@ def fetch_archive(url, release, retrying=lambda *_: None):
             note(t("status.downloadRetry", asset=release["asset"], error=error, attempt=attempt + 1, tries=len(RETRY_PAUSES) + 1))
             retrying()
             time.sleep(RETRY_PAUSES[attempt - 1])
+            retrying()  # Cancel may have been pressed during the pause
 
 
 def assert_archive(release, data):
@@ -1325,7 +1326,8 @@ class Installer:
         self.verify(path, record)
 
     def group(self, records, phase, action, counted=lambda _record: True):
-        """counted: the files this step has work with; the others are passed over without a report."""
+        """counted: the files this step has work with; the others report uncounted, since
+        every report is a point where Cancel stops."""
         total = sum(1 for record in records if counted(record))
         self.progress(phase, 0, total, "")
 
@@ -1334,9 +1336,8 @@ class Installer:
             for record in records:
                 counts = counted(record)
                 action(record)
-                if counts:
-                    done += 1
-                    self.progress(phase, done, total, record["path"])
+                done += counts
+                self.progress(phase, done, total, record["path"])
         traced(f"{phase}: {len(records)} files", run)
 
     def unchanged(self, policy, records):

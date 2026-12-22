@@ -147,6 +147,8 @@ export interface DownloadOptions {
   cache?: ZipCache;
   /** Called before a lost download is tried again; an error it throws ends the download. */
   retrying?: (error: unknown, attempt: number, tries: number) => void;
+  /** Called after the pause, right before the next try; an error it throws ends the download. */
+  resuming?: () => void;
   /** Called when a kept ZIP is used instead of a download. */
   kept?: () => void;
   /** For tests: the pauses between the tries. */
@@ -156,7 +158,7 @@ export interface DownloadOptions {
 /** One download; again after a lost connection only. The browser reports that as a TypeError, the
  * stall as an abort (both a DOMException or TypeError); an HTTP answer, a wrong size and a wrong
  * SHA-256 are errors of their own and end it at once. */
-async function fetchArchive(url: URL, release: Release, { retrying, pauses = retryPauses }: DownloadOptions): Promise<Uint8Array> {
+async function fetchArchive(url: URL, release: Release, { retrying, resuming, pauses = retryPauses }: DownloadOptions): Promise<Uint8Array> {
   for (let attempt = 1; ; attempt++) {
     const stalled = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -167,6 +169,7 @@ async function fetchArchive(url: URL, release: Release, { retrying, pauses = ret
       if (!(error instanceof TypeError || error instanceof DOMException) || attempt > pauses.length) throw error;
       retrying?.(error, attempt + 1, pauses.length + 1);
       await new Promise((resolve) => setTimeout(resolve, pauses[attempt - 1]));
+      resuming?.();
     } finally { clearTimeout(timer); }
   }
 }

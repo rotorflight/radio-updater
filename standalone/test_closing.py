@@ -112,7 +112,7 @@ class Closing(unittest.TestCase):
         installer = self.app.installer()
         self.app.worker(lambda: gate.wait(10), stop=installer.stop)
         self.app.close()
-        self.assertIn("Nothing has been written to the card yet.", self.questions[0])
+        self.assertIn("Nothing of the current package has been written to the card yet.", self.questions[0])
         gate.set()
         self.wait(lambda: not self.app.busy)
 

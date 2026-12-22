@@ -59,6 +59,9 @@ test("Cancel ends a download before its next try", async () => {
   const run = await served([dropped, whole], () => downloadRelease(release, base, { ...options, retrying: () => { throw new Error("stopped"); } }));
   assert.equal(run.value.message, "stopped");
   assert.equal(run.calls, 1);
+  const late = await served([dropped, whole], () => downloadRelease(release, base, { ...options, resuming: () => { throw new Error("stopped in the pause"); } }));
+  assert.equal(late.value.message, "stopped in the pause");
+  assert.equal(late.calls, 1);
 });
 
 test("a kept ZIP is used only while its SHA-256 matches; the last one per package stays", async () => {

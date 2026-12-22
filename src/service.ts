@@ -82,7 +82,7 @@ export class UpdaterService {
   keptZip(release: Release) { return keptArchive(release, this.zips); }
   clearZips() { return this.zips.clear(); }
 
-  async download(release: Release, base: URL, options: Pick<DownloadOptions, "retrying" | "kept"> = {}) {
+  async download(release: Release, base: URL, options: Pick<DownloadOptions, "retrying" | "resuming" | "kept"> = {}) {
     if (!this.native) return downloadRelease(release, base, { ...options, cache: this.zips });
     const result = await this.native.download(release);
     return { bytes: new Uint8Array(result.bytes), verifiedBy: result.verifiedBy };

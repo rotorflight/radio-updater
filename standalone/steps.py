@@ -49,7 +49,7 @@ class Run:
                      "staging": ["locate", "prepare", "place", "verify", "finish"]}.get(journal, ["locate", "place", "verify", "finish"])
         self.way, self.installed, self.journal = way, installed, journal
         self.steps = [_step(name) for name in ([source] if source else []) + names]
-        self.changed = None  # from the comparison: (files that are new or changed, of all)
+        self.changed = None  # from the comparison: (files that have to be written, of all)
 
     def enter(self, name):
         """The run is at this step now: those before it are done, those after it are still to come."""

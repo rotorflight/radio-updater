@@ -1262,6 +1262,9 @@ class App:
             return packages
 
         def install_all(packages):
+            if stop.is_set():  # pressed after the last download, before the window heard of its end
+                self.worker(check_stop, stop=stop)
+                return
             # Ethos sources may leave translation markers; the pilot decides, as in the dialog.
             packages = [(release, data, entry) for (release, data), entry in zip(packages, about) if confirm_translation_warnings(release, self.root)
                         or self.log_line(t("development.cancelled"))]
@@ -1273,6 +1276,7 @@ class App:
             def run():
                 for i, (release, data, entry) in enumerate(packages, 1):
                     self.tell_view("begin", **entry, source="build" if release.get("sourceBuild") else "download", index=i, count=len(packages))
+                    self.tell_view("enter", "compare")
                     install_kept(installer, release, data)
                     self.tell_view("summary", installer.total, installer.counts)
                     # As on the web page: each package is unticked as soon as it is installed,

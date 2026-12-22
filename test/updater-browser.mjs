@@ -479,6 +479,11 @@ try {
   check(ended.steps.length >= 6 && ended.steps.every((row) => row.startsWith("step done ")) && ended.steps[0].endsWith(" download"), "every step is ticked at the end");
   check(/ files new, .* replaced, .* unchanged, .* removed\./.test(ended.outcome) && /^Took \d+:\d\d$/.test(ended.time) && /package \d of \d|\d/.test(ended.title),
     "at the end the summary names the files and the time: " + ended.outcome);
+  await edge.page.locator("#ui-language").selectOption("de");
+  await edge.page.waitForFunction(() => /Dateien neu/.test(document.querySelector("#run-outcome").textContent) && !document.querySelector("#ui-language").disabled);
+  check(await edge.page.locator("#action-bar").isVisible() && await edge.page.locator("#result").isVisible(), "the outcome is still there in another language");
+  await edge.page.locator("#ui-language").selectOption("en");
+  await edge.page.waitForFunction(() => / files new/.test(document.querySelector("#run-outcome").textContent) && !document.querySelector("#ui-language").disabled);
   const seen = await edge.page.evaluate(() => window.stepTexts);
   check(seen.some((text) => text.includes("prepare") || text.includes("place")) && seen.length > 3, "the steps moved on while the installation ran");
   const locks = await edge.page.evaluate(() => window.wakeLocks);
