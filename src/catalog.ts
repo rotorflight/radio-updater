@@ -179,7 +179,7 @@ export async function keptArchive(release: Release, cache: ZipCache): Promise<Ui
   const bytes = await cache.get(release);
   if (!bytes) return null;
   try { await assertArchive(release, bytes); return bytes; }
-  catch { debug("The kept " + release.asset + " does not match its SHA-256 any more and is dropped"); await cache.drop(release); return null; }
+  catch { debug("The kept ZIP is not " + release.asset + " (another version, or damaged): not used"); return null; }
 }
 
 export async function downloadRelease(release: Release, base: URL, options: DownloadOptions = {}): Promise<{ bytes: Uint8Array; verifiedBy: "github" | "catalogue" }> {

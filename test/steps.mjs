@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "../dist/app/transaction.js";
 import { isEntry, policyFor } from "../dist/app/policies.js";
 import { cardState, duration, endRun, endState, grouped, observe, startRun } from "../dist/app/steps.js";
-import { edgetxCard, localRelease, MovingCard, suiteFiles, zipFiles } from "./fixtures.mjs";
+import { edgetxCard, ethosCard, ethosFiles, localRelease, MovingCard, suiteFiles, zipFiles } from "./fixtures.mjs";
 
 const shared = JSON.parse(await readFile(new URL("step-cases.json", import.meta.url), "utf8"));
 const marks = { open: "o", running: ">", done: "x", failed: "!", stopped: "-" };
@@ -21,8 +21,8 @@ test("the steps follow the reported events, the same in both apps", () => {
     assert.deepEqual(run.changed && [run.changed.count, run.changed.total], changed, name);
     assert.equal(run.way, way, name);
   }
-  for (const [pending, installed, began, expected] of shared.ends) {
-    assert.equal(endState(pending === "unreadable" ? undefined : pending, installed, began), expected);
+  for (const [pending, installed, began, expected, checked] of shared.ends) {
+    assert.equal(endState(pending === "unreadable" ? undefined : pending, installed, began, checked), expected);
   }
   for (const [seconds, expected] of shared.durations) assert.equal(duration(seconds * 1000), expected);
   for (const [value, expected] of shared.numbers) assert.equal(grouped(value, "."), expected);
@@ -114,6 +114,31 @@ test("the summary counts what the installation did to the card", async () => {
     if (!again) assert(unchanged >= 1 && replaced >= 1);
     else assert.equal(replaced, names.filter((path) => isEntry(policyFor("edgetx-suite"), path)).length, "only the entry files are written again");
   }
+});
+
+test("a finished installation whose files no longer check out is not called in place", async () => {
+  const card = await edgetxCard(MovingCard), name = "SCRIPTS/RFSUITE/core/lib/feature.lua";
+  card.fault = (op, path) => { if (op === "remove" && path.startsWith("RFUPDATE/staging/")) throw new Error("card gone"); };
+  let run = startRun("staged", { installed: true });
+  const first = await watched(card, run, (listener) => installPackage(card, release, suite, listener));
+  assert.match(String(first.error), /card gone/);
+  endRun(run, "failed");
+  assert.equal(await journalOn(card), "complete");
+  assert.equal(endState("complete", true, true, run.checked), "end.finished", "checked by this run");
+  card.fault = null;
+  await card.write(name, new TextEncoder().encode("damaged"));
+  run = startRun("resume", { installed: true, journal: "complete" });
+  const second = await watched(card, run, (listener) => resumeInstallation(card, undefined, listener));
+  assert.match(String(second.error), /verification failed/);
+  assert.deepEqual(second.seen, ["checking"]);
+  assert.equal(endState(await journalOn(card), true, true, run.checked), "end.unchecked");
+});
+
+test("a removed file counts once, also an entry file inside a folder of the package", async () => {
+  const card = await ethosCard(), zip = zipFiles(ethosFiles);
+  const { summary, error } = await watched(card, startRun("staged", { installed: true }), (listener) => installPackage(card, localRelease("ethos-suite", zip), zip, listener));
+  assert.equal(error, null);
+  assert.equal(summary.counts.removed, 2, "main.luac and lib/obsolete.lua");
 });
 
 test("a Resume and a discard report no counts they do not know", async () => {

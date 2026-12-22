@@ -275,19 +275,25 @@ function repairReserve(tx: Transaction): FileRecord[] {
 /** The largest common FAT32 cluster: the page cannot ask for the card's, so each file is rounded up to it. */
 const CLUSTER = 32 * 1024;
 /** What the installation of `tx` takes on the card in all, in MB, at most: the files it writes, the
- * entry files a second time (a Resume stages them) and what the final check may replace. */
-export function spaceNeeded(tx: Transaction): number {
+ * entry files a second time (a Resume stages them) and what the final check may replace. `copying`: the
+ * staged files are copied into place, not moved, so each of them is on the card twice for a while. */
+export function spaceNeeded(tx: Transaction, copying = false): number {
   const policy = policyFor(tx.release.packageId), unchanged = new Set(tx.unchanged ?? []);
-  const files = [...tx.files.filter((file) => !unchanged.has(file.path)), ...tx.files.filter((file) => isEntry(policy, file.path)), ...repairReserve(tx)];
+  const written = tx.files.filter((file) => !unchanged.has(file.path)), twice = tx.files.filter((file) => isEntry(policy, file.path));
+  const copied = copying ? written.filter((file) => !isEntry(policy, file.path)) : [];
+  const files = [...written, ...twice, ...copied, ...repairReserve(tx)];
   return Math.ceil(files.reduce((sum, file) => sum + Math.ceil(file.size / CLUSTER) * CLUSTER, 0) / (1024 * 1024));
 }
+/** Whether staged files are moved into place; if not, they are copied. */
+interface Moving { on: boolean }
+const movable = (store: CardStore) => !!store.move && (store.canMove?.() ?? true);
 /** A write that found no room on the card names the space the installation needs. */
-async function namingSpace<T>(tx: Transaction, work: () => Promise<T>): Promise<T> {
+async function namingSpace<T>(tx: Transaction, moving: Moving, work: () => Promise<T>): Promise<T> {
   try { return await work(); }
   catch (error) {
     if ((error as { name?: unknown } | null)?.name !== "QuotaExceededError") throw error;
     debug("The card is full: " + String(error));
-    throw new SpaceError(spaceNeeded(tx));
+    throw new SpaceError(spaceNeeded(tx, !moving.on));
   }
 }
 
@@ -387,7 +393,7 @@ async function copyFile(store: CardStore, file: FileRecord): Promise<boolean> {
 
 /** Code and resources: renamed from staging where the store can (nothing is copied; staging was
  * verified before and every file is verified in place at the end), else copied as before. */
-async function placeGroup(store: CardStore, tx: Transaction, policy: PackagePolicy, where: Map<string, Location>, moving: { on: boolean }, listener: ProgressListener) {
+async function placeGroup(store: CardStore, tx: Transaction, policy: PackagePolicy, where: Map<string, Location>, moving: Moving, listener: ProgressListener) {
   const files = tx.files.filter((file) => !isEntry(policy, file.path));
   const staged = new Set(files.filter((file) => where.get(file.path) === "staged").map((file) => file.path));
   const done = progressCounter("Installing code and resources", staged.size, listener);
@@ -515,12 +521,11 @@ async function finish(store: CardStore, tx: Transaction, listener: ProgressListe
 /** The card was checked at the start of this action. `located`: where this action's staging left
  * every file; without it (a resume from the journal alone) every file is looked for. `prepared`: the
  * package, while its ZIP is at hand. */
-async function apply(store: CardStore, tx: Transaction, listener: ProgressListener, located?: Map<string, Location>, prepared?: PreparedPackage, counts?: RunCounts) {
+async function apply(store: CardStore, tx: Transaction, moving: Moving, listener: ProgressListener, located?: Map<string, Location>, prepared?: PreparedPackage, counts?: RunCounts) {
   const policy = policyFor(tx.release.packageId);
   if (tx.phase === "complete") { await finish(store, tx, listener); return; }
   if (tx.phase !== "ready" && tx.phase !== "applying") throw new Error("The package has not been fully staged.");
   const where = located ?? await locateAll(store, tx, listener);
-  const moving = { on: !!store.move && (store.canMove?.() ?? true) };
   // Discover existing ownership and directory conflicts before the irreversible
   // phase whenever the old installation is still complete.
   await checkEntryPaths(store, policy);
@@ -536,11 +541,14 @@ async function apply(store: CardStore, tx: Transaction, listener: ProgressListen
     ...(prepared ? repairReserve(tx) : [])], listener);
   // Persist the destructive boundary before removing a single installed entry.
   if (tx.phase === "ready") await saveState(store, tx, "applying");
+  // Cancel stops here for the last time before anything installed is removed.
+  listener({ phase: "Removing obsolete package files", done: 0, total: stale.length });
   const entries = await removeEntryFiles(store, policy);
   await prune(store, policy, stale, listener);
   if (counts) {
     const replaced = tx.files.filter((file) => entries.has(key(file.path))).length;
-    counts.added -= replaced; counts.replaced += replaced; counts.removed = stale.length + entries.size - replaced;
+    counts.added -= replaced; counts.replaced += replaced; // An entry file inside a folder of the package is in both lists.
+    counts.removed = new Set([...stale.map(key), ...entries]).size - replaced;
   }
   await placeGroup(store, tx, policy, where, moving, listener);
   // Every code and resource file, the unchanged ones too, is verified where it now is before the
@@ -571,11 +579,12 @@ export async function installPackage(store: CardStore, release: Release, bytes: 
     guard.run.tx = tx; guard.run.counts = counts;
     // The last moment nothing is on the card yet.
     if (options.signal?.aborted) throw new Cancelled(guard.run.phase, false);
-    await namingSpace(tx, async () => {
+    const moving = { on: true }; // written straight to its place, nothing is copied
+    await namingSpace(tx, moving, async () => {
       await saveState(store, tx, "staging", guard.run);
       const policy = policyFor(release.packageId);
       if (await nothingInstalled(store, policy)) await writeDirectly(store, tx, prepared, policy, report, counts);
-      else await apply(store, tx, report, await stage(store, tx, prepared, report, true), prepared, counts);
+      else { moving.on = movable(store); await apply(store, tx, moving, report, await stage(store, tx, prepared, report, true), prepared, counts); }
     });
   });
 }
@@ -601,16 +610,17 @@ export async function resumeInstallation(store: CardStore, bytes?: Uint8Array, l
       const prepared = await preparePackage(tx.release, original);
       return stage(store, tx, prepared, report);
     };
-    await namingSpace(tx, async () => {
+    const moving = { on: movable(store) };
+    await namingSpace(tx, moving, async () => {
       const located = bytes && tx.phase !== "complete" ? await restage(bytes) : undefined;
-      try { await apply(store, tx, report, located); }
+      try { await apply(store, tx, moving, report, located); }
       catch (error) {
         // Raised while the files are located, before any change.
         if (!(error instanceof SourceMissing) || bytes || !recover) throw error;
         debug("Resume: a file is neither staged nor in place; fetching the original ZIP again");
         const original = await recover();
         if (!original) throw error;
-        await apply(store, tx, report, await restage(original));
+        await apply(store, tx, moving, report, await restage(original));
       }
     });
   });

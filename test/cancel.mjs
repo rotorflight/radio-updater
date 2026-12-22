@@ -58,6 +58,24 @@ test("cancelled during staging: it stops after the current file, the journal sta
   assert.equal(await card.kind("RFUPDATE"), null);
 });
 
+test("cancelled while the journal goes to applying: no entry file is removed any more", async () => {
+  const card = await edgetxCard(MovingCard), controller = new AbortController(), write = card.write.bind(card);
+  const entry = await card.text("SCRIPTS/TOOLS/rfsuite.lua");
+  card.write = async (path, bytes) => {
+    await write(path, bytes);
+    if (path === "RFUPDATE/transaction.json" && new TextDecoder().decode(bytes).includes('"phase":"applying"')) controller.abort();
+  };
+  const error = await installPackage(card, release, suite, () => {}, { signal: controller.signal }).catch((reason) => reason);
+  assert(error instanceof Cancelled);
+  assert.equal(await card.text("SCRIPTS/TOOLS/rfsuite.lua"), entry, "the old version still starts");
+  assert.equal(await card.text("SCRIPTS/TOOLS/rfsuite.luac"), "old bytecode");
+  card.write = write;
+  assert.equal((await pendingTransaction(card)).phase, "applying");
+  await resumeInstallation(card);
+  assert.equal(await card.text("SCRIPTS/TOOLS/rfsuite.lua"), suiteFiles["SCRIPTS/TOOLS/rfsuite.lua"]);
+  assert.equal(await pendingTransaction(card), null);
+});
+
 test("cancelled while applying: the journal says applying and Resume finishes without the ZIP", async () => {
   const card = await edgetxCard(MovingCard);
   const { listener, signal } = cancelWhen((progress) => progress.phase === "Installing code and resources" && progress.done === 1);

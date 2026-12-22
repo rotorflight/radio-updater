@@ -1,6 +1,7 @@
 """Downloads: tried again after a lost connection only, and the last verified ZIP of each package kept."""
 import http.client
 import io
+import os
 from pathlib import Path
 import ssl
 import tempfile
@@ -110,6 +111,20 @@ class Downloads(unittest.TestCase):
         self.assertEqual(len(list(zips.folder.glob("*.zip"))), 2)
         zips.clear()
         self.assertEqual(list(zips.folder.iterdir()), [other])
+
+    def test_two_running_apps_that_keep_different_versions_leave_one_of_them(self):
+        zips, other, replace, nested = self.catalogue.zips, ZipCache(self.folder.name), os.replace, []
+
+        def between(source, target):
+            replace(source, target)
+            if not nested:
+                nested.append(True)
+                other.put(dict(RELEASE, sha256="0" * 64), b"newer")
+        with patch("zip_cache.os.replace", between):
+            zips.put(RELEASE, DATA)
+        self.assertEqual(len(list(zips.folder.glob("*.zip"))), 1)
+        self.assertIsNone(self.catalogue.kept(RELEASE), "the other version is not taken for this one")
+        self.assertEqual(len(list(zips.folder.glob("*.zip"))), 1, "nor removed")
 
     def test_a_zip_that_could_not_be_kept_leaves_only_the_one_before(self):
         before = Path(self.folder.name) / "lua-scripts-old.zip"

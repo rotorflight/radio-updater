@@ -40,6 +40,32 @@ test("the space counts whole clusters, the entry files twice and unchanged files
   assert.equal(spaceNeeded(tx), 2); // 64 clusters of 32 KiB
   tx.unchanged = tx.files.slice(1).map((record) => record.path);
   assert.equal(spaceNeeded(tx), 1);
+  delete tx.unchanged;
+  assert.equal(spaceNeeded(tx, true), 4, "63 + 1 + 62 clusters");
+});
+
+test("where the browser copies instead of moving, the second copy is counted", async () => {
+  // Large enough for the second copy to show in MB.
+  const big = zipFiles({ ...suiteFiles, ...Object.fromEntries(Array.from({ length: 64 }, (_, i) => ["SCRIPTS/RFSUITE/core/many/" + i + ".lua", "file " + i])) });
+  const bigRelease = localRelease("edgetx-suite", big);
+  const noMove = (card) => { card.canMove = () => false; };
+  const moveFails = (card) => { card.move = async () => { throw new Error("NotSupportedError"); }; };
+  for (const [where, prepare] of [["RFUPDATE/staging/", noMove], ["RFUPDATE/reserve.bin", noMove], ["RFUPDATE/reserve.bin", moveFails]]) {
+    const card = await edgetxCard(FullCard); prepare(card);
+    card.full = (path) => path.startsWith(where);
+    const error = await installPackage(card, bigRelease, big).catch((reason) => reason);
+    assert(error instanceof SpaceError, where + ": " + error);
+    const tx = await pendingTransaction(card);
+    assert.equal(error.needed, spaceNeeded(tx, true));
+    assert(error.needed > spaceNeeded(tx));
+    const again = await resumeInstallation(card, big).catch((reason) => reason);
+    assert.equal(again.needed, error.needed, "a Resume says the same");
+  }
+  // A card without the package is written straight: no second copy.
+  const card = new FullCard(); await card.put("RADIO/radio.yml", "board: tx16smk3\nsemver: 2.12.6\n"); noMove(card);
+  card.full = (path) => path.startsWith("SCRIPTS/RFSUITE/");
+  const error = await installPackage(card, bigRelease, big).catch((reason) => reason);
+  assert.equal(error.needed, spaceNeeded(await pendingTransaction(card)));
 });
 
 test("any other failed write keeps its own error", async () => {

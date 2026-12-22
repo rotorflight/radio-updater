@@ -111,6 +111,28 @@ class Remembered(unittest.TestCase):
             self.assertTrue(row.checked.get())
             self.assertEqual(str(self.app.install_button["state"]), "normal")
 
+    def test_a_development_build_starts_in_the_language_chosen_before(self):
+        self.app.development = {"edgetx-suite": [(Branch("master", "a" * 40), None)]}
+        self.app.language_lists = {("edgetx-suite", "a" * 40): ("de", "en", "fr")}
+        self.app.include_test.set(True)
+
+        def opened(installed=None, by_hand=None):
+            """The language of the development build, chosen in a fresh window after `by_hand` for the release."""
+            row = self.row()
+            row.forget()
+            self.app.info = {"system": "EdgeTX", "board": "", "firmware": "", "packages": {"edgetx-suite": installed} if installed else {}}
+            row.load(self.catalogue.releases, installed, True, True)
+            if by_hand:
+                row.languages.set(by_hand)
+                row.languages.event_generate("<<ComboboxSelected>>")
+            row.versions.set(next(iter(row.development)))
+            row.versions.event_generate("<<ComboboxSelected>>")
+            return row.languages.get()
+        i18n.store_setting("packageLanguages", {"edgetx-suite": "fr"})
+        self.assertEqual(opened(), "fr", "the releases have no French")
+        self.assertEqual(opened(installed=("8.0.0", "en")), "en", "the card's language wins")
+        self.assertEqual(opened(installed=("8.0.0", "en"), by_hand="de"), "de", "a choice made now wins over the card")
+
     def test_a_language_chosen_by_hand_is_remembered_and_the_card_wins(self):
         self.assertEqual(self.row().selected()["language"], "en")
         self.assertIsNone(i18n.setting("packageLanguages"), "nothing is stored before the pilot chooses")

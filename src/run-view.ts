@@ -58,7 +58,7 @@ export class RunView {
     this.safely(() => {
       if (!this.run) return;
       endRun(this.run, state);
-      this.outcome.push([endState(pending, this.run.installed, this.began)]);
+      this.outcome.push([endState(pending, this.run.installed, this.began, this.run.checked)]);
       this.stop();
     });
   }

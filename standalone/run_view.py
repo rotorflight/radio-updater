@@ -110,7 +110,7 @@ class RunView:
     def card_read(self, pending):
         """pending: the journal's phase as read from the card again, None for none, or steps.UNREADABLE."""
         if self.over:
-            self.lines.append((end_state(pending, self.run.installed, self.began), {}))
+            self.lines.append((end_state(pending, self.run.installed, self.began, self.run.checked), {}))
             self.draw()
 
     def clear(self):
@@ -143,8 +143,14 @@ class RunView:
         self.second = int(self._elapsed())
         self.time.configure(text=t("run.took" if self.over else "run.elapsed", time=duration(self._elapsed())))
 
+    @_safely
+    def resized(self):
+        """The window is higher or lower than when the steps were drawn."""
+        if self.run and self.short() != self.drawn_short:
+            self.draw()
+
     def draw(self):
-        self.dirty = False
+        self.dirty, self.drawn_short = False, self.short()
         run = self.run
 
         def number(value):
@@ -155,7 +161,7 @@ class RunView:
         self.title.configure(text=title)
         self._draw_time()
         # The rows are built again only when a step changes; a count changes in place.
-        steps = [step for step in run.steps if step["state"] in ("failed", "stopped")] if self.over and self.short() else run.steps
+        steps = [step for step in run.steps if step["state"] in ("failed", "stopped")] if self.over and self.drawn_short else run.steps
         shape = (run.way, tuple((step["id"], step["state"]) for step in steps))
         if shape != self.shape:
             self.shape, self.widgets = shape, []

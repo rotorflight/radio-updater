@@ -56,7 +56,7 @@ export function preferredRelease(visible: Release[], installed?: Installed | nul
   return visible.find((release) => release.file === previousFile) ??
     visible.find((release) => release.version === installed?.version && release.language === installed?.language) ??
     visible.find((release) => release.language === installed?.language) ??
-    visible.find((release) => release.tag === newest?.tag && release.language === remembered) ?? newest;
+    visible.find((release) => release.tag === visible[0]?.tag && release.language === remembered) ?? newest;
 }
 
 /** Why "Install selected packages" cannot be pressed, as a translation key; "" when it can. `card`: the

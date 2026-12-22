@@ -560,6 +560,27 @@ try {
     buffer: Buffer.from(cancelZip) });
   check((await waitOperation(edge.page)).includes("Recovery") && (await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.0.7"), "the cancelled installation is finished by Resume with the ZIP");
 
+  // Prepared files of a release that is in no catalogue any more: Resume finds the kept ZIP by itself.
+  const keptZip = zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.0.8"', "SCRIPTS/RF2/MSP/test.lua": "kept code" }), keptRelease = localRelease("lua-scripts", keptZip, "1.0.8");
+  await edge.page.evaluate(async ({ release, data }) => {
+    const { BrowserCardStore } = await import("/app/browser-store.js");
+    const { installPackage } = await import("/app/transaction.js");
+    const controller = new AbortController();
+    await installPackage(new BrowserCardStore(await navigator.storage.getDirectory()), release, new Uint8Array(data),
+      (event) => { if (event.phase === "Staging package") controller.abort(); }, { signal: controller.signal }).catch(() => {});
+  }, { release: keptRelease, data: Array.from(keptZip) });
+  await cardSelected(edge.page, "EdgeTX");
+  check(await edge.page.locator("#resume").isEnabled(), "Resume can be pressed while files are prepared, whatever the catalogue holds");
+  await edge.page.locator("#resume").click();
+  await assert.rejects(waitOperation(edge.page), /Original ZIP unavailable in the catalogue\. Choose the original file\./);
+  await edge.page.evaluate(async ({ release, data }) => {
+    const { ZipCache } = await import("/app/zip-cache.js");
+    await new ZipCache().put(release, new Uint8Array(data));
+  }, { release: keptRelease, data: Array.from(keptZip) });
+  await edge.page.locator("#resume").click();
+  check((await waitOperation(edge.page)).includes("Recovery") && (await read(edge.page, "SCRIPTS/RF2/rf2.lua")).includes("1.0.8"),
+    "Resume finishes the prepared installation from the kept ZIP");
+
   // The browser grants the screen lock only after the action is over (the question was declined).
   const lockCount = await edge.page.evaluate(() => { window.wakeDelay = 300; return { ...window.wakeLocks }; });
   await edge.page.locator('[data-package="lua-scripts"] input[type=checkbox]').check();

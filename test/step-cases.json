@@ -178,7 +178,8 @@
       ["Removing temporary files", 4, 4, "complete", "xlocate:4/8 xprepare:8/8 xplace:1/1 xverify:5/5 >finish:4/4", "finished"],
       ["Installation complete", 1, 1, "complete", "xlocate:4/8 xprepare:8/8 xplace:1/1 xverify:5/5 xfinish", "finished"] ] },
     { "name": "a Resume of the last step", "start": {"way": "resume", "installed": true, "journal": "complete"}, "changed": null, "way": "resume", "events": [
-      ["Checking the card", 1, 1, "complete", ">locate ofinish", "finished"],
+      ["Checking the card", 1, 1, "complete", ">locate ofinish", "checking"],
+      ["Verifying installation", 3, 8, "complete", "xlocate >finish:3/8", "checking"],
       ["Removing temporary files", 2, 4, "complete", "xlocate >finish:2/4", "finished"],
       ["Installation complete", 1, 1, "complete", "xlocate xfinish", "finished"] ] },
     { "name": "the preparation is discarded", "start": {"way": "discard", "installed": true, "journal": "staging"}, "changed": null, "way": "discard", "events": [
@@ -202,6 +203,7 @@
     ["applying", true, true, "end.incomplete"],
     ["applying", false, true, "end.incomplete"],
     ["complete", true, true, "end.finished"],
+    ["complete", true, true, "end.unchecked", false],
     [null, true, false, "end.untouched"],
     [null, true, true, "end.none"],
     ["unreadable", true, false, "end.unreadable"]

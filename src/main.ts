@@ -339,9 +339,8 @@ function updateAvailability() {
   const why = document.getElementById("install-reason");
   if (why) { why.hidden = busy || !reason; why.textContent = reason ? t(reason, { system: session?.card.system ?? "" }) : ""; }
   const pending = session?.pending;
-  const remoteAvailable = catalogueSource !== "bundled-metadata" && !!pending && pending.release.channel !== "local" &&
-    catalogue?.releases.some((release) => release.sha256 === pending.release.sha256 && release.packageId === pending.release.packageId);
-  button("resume").disabled = busy || !pending || (pending.phase === "staging" && !remoteAvailable);
+  // Also while files are prepared and the catalogue has no such ZIP: a kept one may do; if not, Resume says what is missing.
+  button("resume").disabled = busy || !pending;
   button("cancel").disabled = busy || !pending;
   // Guarded: a page served from an older cached index.html has no such button.
   const reload = document.getElementById("page-reload") as HTMLButtonElement | null;

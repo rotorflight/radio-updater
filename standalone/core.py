@@ -197,7 +197,7 @@ def preferred_release(visible, installed=None, previous_file=None, remembered=No
     for test in (lambda r: previous_file is not None and r.get("file") == previous_file,
                  lambda r: r.get("version") == version and r.get("language") == language,
                  lambda r: r.get("language") == language,
-                 lambda r: r.get("tag") == newest.get("tag") and r.get("language") == remembered):
+                 lambda r: r.get("tag") == visible[0].get("tag") and r.get("language") == remembered):
         found = next((r for r in visible if test(r)), None)
         if found:
             return found
@@ -497,8 +497,7 @@ class Catalogue:
         try:
             assert_archive(release, data)
         except ValueError:
-            debug(f"The kept {release['asset']} does not match its SHA-256 any more and is dropped")
-            self.zips.drop(release)
+            debug(f"The kept ZIP is not {release['asset']} (another version, or damaged): not used")
             return None
         note(t("status.fromCache", asset=release["asset"]))
         return data
@@ -1601,14 +1600,16 @@ class Installer:
             self.group(tx["files"], "Verifying staging", locate)
         entries = [entry + suffix for entry in policy["entryFiles"] for suffix in ("", "c", ".crswap", "c.crswap")]
         wanted = {record["path"].lower() for record in tx["files"]}
-        old = 0  # what is removed beside the entry files of this version (bytecode, a browser's leftovers)
+        removed = set()
         for path in entries:
             kind = self.store.kind(path)
             if kind == "directory":
                 raise ValueError(f"A directory blocks an entry file: {path}")
-            old += kind == "file" and path.lower() not in wanted
+            if kind == "file" and path.lower() not in wanted:  # bytecode, a browser's leftovers
+                removed.add(path.lower())
         stale = [path for tree in policy["replaceTrees"] for path in self.files_in(tree)
                  if not protected(policy, path) and path.lower() not in wanted]
+        removed.update(path.lower() for path in stale)  # an entry file inside a folder of the package is in both
         self.check_destinations(tx, policy, stale)
         # Staged files are moved into place, which takes no new space; the entry files are copied
         # (their staged copies are kept until the end), so their space is checked before any of
@@ -1618,6 +1619,8 @@ class Installer:
         self.check_space([record for record in tx["files"] if entry_file(policy, record["path"])] + reserve, "Checking allocation")
         if tx["phase"] == "ready":
             self.save(tx, "applying")
+        # Cancel stops here for the last time before anything installed is removed.
+        self.progress("Removing obsolete package files", 0, len(stale), "")
         for path in entries:
             if is_verbose() and self.store.kind(path) is not None:  # one more lookup, only for the debug log
                 debug(f"remove entry {path}")
@@ -1625,7 +1628,6 @@ class Installer:
             if self.store.kind(path) is not None:
                 raise ValueError(f"Could not remove the previous entry: {path}")
         debug(f"Obsolete package files: {len(stale)}")
-        self.progress("Removing obsolete package files", 0, len(stale), "")
         for i, path in enumerate(stale, 1):
             if not permitted(policy, path):
                 raise ValueError(f"Refusing to remove an unowned file: {path}")
@@ -1633,7 +1635,7 @@ class Installer:
             debug(f"remove obsolete {path}")
             self.progress("Removing obsolete package files", i, len(stale), path)
         if self.counts:
-            self.counts["removed"] = len(stale) + old
+            self.counts["removed"] = len(removed)
         for tree in policy["replaceTrees"]:
             self.prune_empty(tree, policy)
 

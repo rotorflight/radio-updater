@@ -158,6 +158,8 @@ class PackageRow:
         self.development = {}
         self.previous_development = None
         self.development_language = None  # the language chosen for a development build
+        self.chosen_language = None  # the language chosen by hand since the card was chosen
+        self.installed_language = None
         self.status = tk.StringVar(value=policy["system"])
         self.hint = tk.StringVar()
         self.metadata = tk.StringVar()
@@ -199,11 +201,12 @@ class PackageRow:
         """A new card: the choice goes back to the rule, as on the web page."""
         self.previous_file = None
         self.previous_development = None
-        self.development_language = None
+        self.development_language = self.chosen_language = None
         self.touched = False
         self.versions.set("")
 
     def load(self, releases, installed, compatible, include_test):
+        self.installed_language = installed[1] if installed else None
         old = self.selected()
         if old is None and self.previous_file:
             old = {"file": self.previous_file}
@@ -267,8 +270,10 @@ class PackageRow:
             rows = self.groups.get(self.labels.get(self.versions.get()), [])
         languages = tuple(dict.fromkeys(r["language"] for r in rows))
         current = self.language_codes.get(self.languages.get(), self.languages.get())
-        # A development build keeps the language chosen for it over the release's language.
-        order = (self.development_language, current, language) if branch is not None else (language, current)
+        # A development build keeps the language chosen for it; else the one chosen by hand, the card's and
+        # the one remembered come before the release's, which may not have had them.
+        order = (self.development_language, self.chosen_language, self.installed_language,
+                 self.remembered_languages().get(self.policy["id"]), current, language) if branch is not None else (language, current)
         chosen = next((lang for lang in order + ("en", "all") if lang in languages), languages[0] if languages else "")
         everything = t("packages.languageAll")
         self.language_codes = {(everything if lang == "all" else lang): lang for lang in languages}
@@ -279,8 +284,8 @@ class PackageRow:
     def language_chosen(self):
         """The pilot chose a language by hand: remembered for this package (the web page: updater.packageLanguages)."""
         self.change_language()
-        i18n.store_setting("packageLanguages", {**self.remembered_languages(),
-            self.policy["id"]: self.language_codes.get(self.languages.get(), self.languages.get())})
+        self.chosen_language = self.language_codes.get(self.languages.get(), self.languages.get())
+        i18n.store_setting("packageLanguages", {**self.remembered_languages(), self.policy["id"]: self.chosen_language})
 
     @staticmethod
     def remembered_languages():
@@ -445,6 +450,7 @@ class App:
         self.view = getattr(self, "view", None) or RunView(self.show_run, self.short_window)
         action.bind("<Configure>", lambda event: self.status_label.configure(wraplength=max(300, event.width - 40)))
         self.view.attach(self.run_head, self.run_box)
+        self.root.bind("<Configure>", lambda event: self.view.resized() if event.widget is self.root else None)
         layout = ttk.Frame(page)
         layout.pack(fill="x")
         self.page_layout = layout
@@ -716,7 +722,7 @@ class App:
         self.kept_tab = self.system_tab.get()
         self.kept_sources = dict(self.source_tabs)
         rows = {row.policy["id"]: (row.selected()["file"] if row.selected() else row.previous_file, row.checked.get(), row.touched,
-                                   row.selected_branch() or row.previous_development, row.development_language)
+                                   row.selected_branch() or row.previous_development, row.development_language, row.chosen_language)
                 for row in self.rows}
         progress = (self.progress["value"], self.progress["maximum"])
         status = self.status.get()
@@ -727,7 +733,7 @@ class App:
         self.include_test.set(kept[3])
         for row in self.rows:
             if row.policy["id"] in rows:
-                row.previous_file, checked, row.touched, row.previous_development, row.development_language = rows[row.policy["id"]]
+                row.previous_file, checked, row.touched, row.previous_development, row.development_language, row.chosen_language = rows[row.policy["id"]]
                 row.versions.set("")  # the next render takes the kept choice, not the fresh default
                 if row.touched:
                     row.checked.set(checked)

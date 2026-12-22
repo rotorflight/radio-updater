@@ -14,11 +14,13 @@ export interface Run {
   installed: boolean;
   /** The phase of the journal on the card, as last reported. */
   journal: Phase | null;
+  /** False for a Resume of a finished installation until its files were read again. */
+  checked: boolean;
   steps: Step[];
   /** From the comparison: files that have to be written, of all; the final check may add some of the same size. */
   changed: { count: number; total: number } | null;
 }
-export type CardState = "untouched" | "oldWorks" | "notReplaced" | "incomplete" | "finished" | "discard";
+export type CardState = "untouched" | "oldWorks" | "notReplaced" | "incomplete" | "checking" | "finished" | "discard";
 
 const ORDER: readonly StepId[] = ["download", "build", "locate", "compare", "prepare", "place", "verify", "finish", "discard"];
 const PHASES: Readonly<Record<string, StepId>> = {
@@ -56,7 +58,7 @@ export function startRun(way: Way, { installed = false, journal = null, source =
     way === "staged" ? ["compare", "prepare", "place", "verify", "finish"] :
     journal === "complete" ? ["locate", "finish"] :
     journal === "staging" ? ["locate", "prepare", "place", "verify", "finish"] : ["locate", "place", "verify", "finish"];
-  return { way, installed, journal, steps: [...(source ? [source] : []), ...ids].map(step), changed: null };
+  return { way, installed, journal, checked: way !== "resume" || journal !== "complete", steps: [...(source ? [source] : []), ...ids].map(step), changed: null };
 }
 
 /** The run is at this step now: those before it are done, those after it are still to come. */
@@ -77,6 +79,7 @@ export function observe(run: Run, event: { phase: string; done: number; total: n
   const mapped = Object.hasOwn(PHASES, event.phase) ? PHASES[event.phase]! : null;
   if (!mapped) return;
   if (event.journal !== undefined) run.journal = event.journal;
+  if (event.phase === "Removing temporary files" || event.phase === "Installation complete") run.checked = true;
   const id = run.way === "discard" ? "discard" : run.way === "resume" && mapped === "compare" ? "locate" : mapped;
   // Nothing was prepared: the files are written straight to their place.
   if (id === "place" && run.steps.some((entry) => entry.id === "prepare" && entry.state === "open")) {
@@ -102,19 +105,20 @@ export function endRun(run: Run, state: "failed" | "stopped"): void {
  * the files the software counts as incomplete, also in the moments before the first file is touched. */
 export function cardState(run: Run): CardState {
   if (run.way === "discard") return "discard";
-  if (run.journal === "complete") return "finished";
+  if (run.journal === "complete") return run.checked ? "finished" : "checking";
   const placing = run.steps.some((entry) => entry.id === "place" && entry.state === "running");
   if (run.journal === "applying" || (run.journal && placing)) return "incomplete";
   if (!run.journal) return "untouched";
   return run.installed ? "oldWorks" : "notReplaced";
 }
 /** After a run that failed or was cancelled, from the journal read from the card again: `null` when it
- * holds none, `undefined` when the card could not be read. `began`: the run had written to the card. */
-export function endState(pending: Phase | null | undefined, installed: boolean, began: boolean): string {
+ * holds none, `undefined` when the card could not be read. `began`: the run had written to the card;
+ * `checked`: see Run. */
+export function endState(pending: Phase | null | undefined, installed: boolean, began: boolean, checked = true): string {
   if (pending === undefined) return "end.unreadable";
   if (pending === null) return began ? "end.none" : "end.untouched";
   if (pending === "applying") return "end.incomplete";
-  if (pending === "complete") return "end.finished";
+  if (pending === "complete") return checked ? "end.finished" : "end.unchecked";
   return installed ? "end.oldWorks" : "end.notReplaced";
 }
 

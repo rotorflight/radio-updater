@@ -686,6 +686,36 @@
    ],
    "preferred": "a",
    "hint": ""
+  },
+  {
+   "name": "the newest version counts for the language chosen before, also when it is not in English",
+   "releases": [
+    {
+     "file": "a",
+     "channel": "release",
+     "version": "3.0.0",
+     "tag": "v3.0.0",
+     "language": "fr",
+     "published": "2026-02-01"
+    },
+    {
+     "file": "b",
+     "channel": "release",
+     "version": "2.0.0",
+     "tag": "v2.0.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": null,
+   "remembered": "fr",
+   "visible": [
+    "a",
+    "b"
+   ],
+   "preferred": "a",
+   "hint": ""
   }
  ],
  "labels": [

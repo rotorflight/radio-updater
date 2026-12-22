@@ -6,6 +6,7 @@ from unittest.mock import patch
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 import unittest
 
 import core
@@ -91,6 +92,22 @@ class Moves(unittest.TestCase):
         self.assert_installed()
         staged = [path for path in self.store.writes if path.startswith(STAGING + "/")]
         self.assertEqual(staged, [], "files already in place and files still staged are not written again")
+
+    def test_a_stop_while_the_journal_goes_to_applying_removes_no_entry_file(self):
+        before, write, stop = self.store.read(ENTRY), self.store.write, threading.Event()
+
+        def pressed(path, data, *rest):
+            write(path, data, *rest)
+            if path == core.STATE and b'"phase":"applying"' in data:
+                stop.set()
+        self.installer.stop = stop
+        with patch.object(self.store, "write", pressed), self.assertRaises(core.Cancelled):
+            self.installer.install(self.release, self.data)
+        self.assertEqual(self.store.read(ENTRY), before, "the old version still starts")
+        self.assertEqual(self.installer.pending()["phase"], "applying")
+        stop.clear()
+        self.installer.resume()
+        self.assert_installed()
 
     def test_interrupted_entry_copy_resumes(self):
         self.store.fault = lambda path: path == "SCRIPTS/TOOLS/rfsuite.lua"

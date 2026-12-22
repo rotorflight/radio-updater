@@ -315,5 +315,7 @@
  "reason.nothingTicked": "Hake zuerst ein Paket an.",
  "reason.notReady": "Die angehakte Version ist gerade nicht verfügbar.",
  "reason.unsupported": "Dieser Browser kann nicht auf die Karte schreiben.",
- "step.changedAll": "Alle {total} Dateien sind zu schreiben"
+ "step.changedAll": "Alle {total} Dateien sind zu schreiben",
+ "state.checking": "Die Installation war schon abgeschlossen. Ihre Dateien werden noch einmal geprüft.",
+ "end.unchecked": "Nicht alle Dateien der neuen Version sind bestätigt. Drücke \"Installation fortsetzen\", um sie noch einmal zu prüfen, bevor du den Sender benutzt."
 }

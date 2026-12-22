@@ -89,6 +89,15 @@ test("a kept ZIP is used only while its SHA-256 matches; the last one per packag
   assert.equal(await keptArchive(second, cache), null);
 });
 
+test("two pages that keep different versions of a package at once leave one of them", async () => {
+  const box = storage(), newer = zipFiles({ ...luaFiles, "SCRIPTS/RF2/extra.lua": "new" });
+  const second = { ...next, size: newer.length, sha256: await sha256(newer) };
+  await Promise.all([new ZipCache(box).put(release, bytes), new ZipCache(box).put(second, newer)]);
+  const cache = new ZipCache(box), kept = [await keptArchive(release, cache), await keptArchive(second, cache)];
+  assert.equal(kept.filter(Boolean).length, 1);
+  assert.equal(box.boxes.get("rotorflight-updater-zips").size, 1);
+});
+
 test("a ZIP that cannot be kept leaves the one before", async () => {
   const held = new Set(["https://zips.invalid/" + release.packageId + "/old"]);
   const box = { async open() { return { async keys() { return [...held].map((url) => ({ url })); }, async delete({ url }) { return held.delete(url); },

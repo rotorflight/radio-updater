@@ -11,7 +11,7 @@ from unittest.mock import patch
 import i18n
 from app import App, catalogue_path
 from core import CardStore, Catalogue, Installer, local_release, recognise
-from self_test import CATALOGUE, EDGE_CARD, SUITE, archive, populate
+from self_test import CATALOGUE, EDGE_CARD, ETHOS, ETHOS_CARD, SUITE, archive, populate
 from steps import Run, duration, end_state, grouped
 
 FILES = sum("/user/" not in path for path in SUITE)  # the pilot's own files are left out of a package
@@ -32,8 +32,8 @@ class Shared(unittest.TestCase):
                 self.assertEqual((text(run), run.card_state()), (steps, state), f"{case['name']}: {phase}")
             self.assertEqual(run.changed and list(run.changed), case["changed"], case["name"])
             self.assertEqual(run.way, case["way"], case["name"])
-        for pending, installed, began, expected in shared["ends"]:
-            self.assertEqual(end_state(pending, installed, began), expected)
+        for pending, installed, began, expected, *checked in shared["ends"]:
+            self.assertEqual(end_state(pending, installed, began, *checked), expected)
         for seconds, expected in shared["durations"]:
             self.assertEqual(duration(seconds), expected)
         for value, expected in shared["numbers"]:
@@ -122,6 +122,32 @@ class OnTheCard(unittest.TestCase):
             self.assertEqual(counts["added"] + counts["replaced"] + counts["unchanged"], FILES)
             if again:
                 self.assertEqual((counts["replaced"], counts["unchanged"]), (1, FILES - 1), "only the entry file is written again")
+
+    def test_a_finished_installation_whose_files_no_longer_check_out_is_not_called_in_place(self):
+        run = Run("staged", installed=True)
+        with patch.object(Installer, "cleanup", side_effect=OSError("card gone")):
+            _, _, error = self.watched(run, lambda i: i.install(self.release, self.data))
+        self.assertIsNotNone(error)
+        journal = self.root / "RFUPDATE/transaction.json"
+        self.assertEqual(json.loads(journal.read_text(encoding="utf-8"))["phase"], "complete")
+        self.assertEqual(end_state("complete", True, True, run.checked), "end.finished", "checked by this run")
+        name = next(path for path in SUITE if path.startswith("SCRIPTS/RFSUITE/core/"))
+        (self.root / name).write_bytes(b"damaged")
+        run, seen = Run("resume", installed=True, journal="complete"), []
+        installer = Installer(self.policies, CardStore(self.root), lambda phase, done, total, _detail: (run.observe(phase, done, total, "complete"), seen.append(run.card_state())))
+        with self.assertRaises(ValueError):
+            installer.resume()
+        self.assertEqual(set(seen), {"checking"})
+        self.assertEqual(end_state("complete", True, True, run.checked), "end.unchecked")
+
+    def test_a_removed_file_counts_once_also_an_entry_file_inside_a_folder_of_the_package(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, data = Path(folder), archive(ETHOS)
+            populate(root, dict(ETHOS_CARD, **{"scripts/rfsuite/main.luac": "cached old main"}))
+            before = {path for path in root.rglob("*") if path.is_file()}
+            installer = Installer(self.policies, CardStore(root))
+            installer.install(local_release("ethos-suite", "x.zip", data), data)
+            self.assertEqual(installer.counts["removed"], len(before - {path for path in root.rglob("*") if path.is_file()}))
 
     def test_a_file_replaced_after_the_check_counts_as_replaced(self):
         self.watched(Run("staged"), lambda i: i.install(self.release, self.data))
@@ -233,6 +259,20 @@ class Window(unittest.TestCase):
         self.root.update()
         self.assertTrue(self.app.intro.winfo_ismapped())
         self.assertLess(self.app.intro.winfo_rooty(), self.app.first_tab_row.winfo_rooty())
+
+    def test_after_an_error_the_steps_follow_the_height_of_the_window(self):
+        def broken(installer, *_):
+            raise OSError("card gone")
+        self.root.geometry("900x1000")
+        self.root.update()
+        with patch.object(Installer, "verify_code", broken), patch.object(self.app.view, "short", lambda: short[0]):
+            short = [False]
+            self.install()
+            self.wait(lambda: not self.app.busy)
+            self.assertGreater(len(self.app.view.widgets), 1)
+            for short[0], height in ((True, 700), (False, 990)):
+                self.root.geometry(f"900x{height}")
+                self.wait(lambda: (len(self.app.view.widgets) == 1) == short[0])
 
     def test_the_outcome_is_still_there_in_another_language(self):
         self.install()

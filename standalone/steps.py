@@ -39,7 +39,7 @@ class Run:
     """way: "staged" (beside a version that keeps working), "direct" (onto a card without the package),
     "resume" or "discard". installed: whether the card holds an installed version, as read before the
     run. journal: the phase of the journal on the card, as last reported; for a Resume the one it starts
-    from. source: "download" or "build", if getting the package is part of the run. The list is what the
+    from. checked: False for a Resume of a finished installation until its files were read again. source: "download" or "build", if getting the package is part of the run. The list is what the
     run is expected to do; the events correct it."""
 
     def __init__(self, way, installed=False, journal=None, source=None):
@@ -49,6 +49,7 @@ class Run:
                      "staging": ["locate", "prepare", "place", "verify", "finish"]}.get(journal, ["locate", "place", "verify", "finish"])
         self.way, self.installed, self.journal = way, installed, journal
         self.steps = [_step(name) for name in ([source] if source else []) + names]
+        self.checked = way != "resume" or journal != "complete"
         self.changed = None  # from the comparison: (files that have to be written, of all); the final check may add some of the same size
 
     def enter(self, name):
@@ -72,6 +73,8 @@ class Run:
             return
         if journal is not KEEP:
             self.journal = journal
+        if phase in ("Removing temporary files", "Installation complete"):
+            self.checked = True
         if self.way == "discard":
             name = "discard"
         elif self.way == "resume" and name == "compare":
@@ -109,7 +112,7 @@ class Run:
         if self.way == "discard":
             return "discard"
         if self.journal == "complete":
-            return "finished"
+            return "finished" if self.checked else "checking"
         placing = any(step["id"] == "place" and step["state"] == "running" for step in self.steps)
         if self.journal == "applying" or (self.journal and placing):
             return "incomplete"
@@ -121,9 +124,10 @@ class Run:
 UNREADABLE = "unreadable"
 
 
-def end_state(pending, installed, began):
+def end_state(pending, installed, began, checked=True):
     """After a run that failed or was cancelled, from the journal read from the card again: None when it
-    holds none, UNREADABLE when the card could not be read. began: the run had written to the card."""
+    holds none, UNREADABLE when the card could not be read. began: the run had written to the card;
+    checked: see Run."""
     if pending == UNREADABLE:
         return "end.unreadable"
     if pending is None:
@@ -131,7 +135,7 @@ def end_state(pending, installed, began):
     if pending == "applying":
         return "end.incomplete"
     if pending == "complete":
-        return "end.finished"
+        return "end.finished" if checked else "end.unchecked"
     return "end.oldWorks" if installed else "end.notReplaced"
 
 
