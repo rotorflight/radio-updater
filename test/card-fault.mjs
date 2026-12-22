@@ -13,7 +13,7 @@ test("a failed read-back or a refused file call points to the card, anything els
 
 test("a refused file call points to the card only when the card refused it", async () => {
   setRetryPauses([0]);
-  for (const [name, card] of [["NotReadableError", true], ["InvalidStateError", true], ["QuotaExceededError", false]]) {
+  for (const [name, card] of Object.entries({ NotReadableError: true, InvalidStateError: true, QuotaExceededError: false })) {
     const refusal = () => new DOMException("refused", name), refuse = async () => { throw refusal(); };
     const store = new BrowserCardStore({ kind: "directory", name: "card", getFileHandle: refuse, getDirectoryHandle: refuse, async *values() { throw refusal(); } });
     for (const work of [() => store.read("a.lua"), () => store.list(""), () => store.write("a.lua", new Uint8Array(1)), () => store.remove("a.lua")])
