@@ -46,4 +46,4 @@ npm run test:browser -- chrome
 npm run test:desktop
 ```
 
-The tests run on temporary file systems. The browser tests need a generated catalogue and an installed browser. `test/selection-cases.json` holds the cases that the web page and the desktop app both have to pass for what a package row offers and preselects.
+The tests run on temporary file systems. The browser tests need a generated catalogue and an installed browser. `test/selection-cases.json` holds the cases that the web page and the desktop app both have to pass for what a package row offers and preselects and for why nothing can be installed; `test/step-cases.json` holds those for the steps of an installation.

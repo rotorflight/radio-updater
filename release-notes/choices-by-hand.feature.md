@@ -1,0 +1,1 @@
+- A version or language chosen by hand ticks its package, and while "Install selected packages" cannot be pressed a line beside it says why. "Include test versions" and the language chosen for a package are remembered; a package already on the card keeps the language it has there.

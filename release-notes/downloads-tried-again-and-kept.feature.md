@@ -1,0 +1,1 @@
+- A download that loses its connection is tried again, up to three times in all; a download with a wrong SHA-256 never is. The last verified ZIP of each package is kept and used again after its SHA-256 has been checked again, also by Resume; "Clear cache" removes the kept ZIPs.

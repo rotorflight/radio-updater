@@ -1,0 +1,1 @@
+- The web page and the desktop app ask before they are closed while an installation runs. After an error that may come from a damaged card they say how to have the operating system check it, and when the space on the card is not enough they name it in MB: the web page what the installation needs, the desktop app also what is missing.
