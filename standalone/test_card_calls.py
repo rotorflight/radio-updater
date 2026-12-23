@@ -85,6 +85,23 @@ class CardCalls(unittest.TestCase):
         # 0.1.5: 17 calls (13 lookups, 1 listing, 3 reads).
         self.assertEqual(store.calls, {"entries": 2, "read": 2, "list": 1})
 
+    def test_an_empty_version_file_is_not_an_unreadable_one(self):
+        store = self.card({**FIELD_CARD, "SCRIPTS/RF2/rf2.lua": "", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"'})
+        self.assertEqual(recognise(store)["packages"]["lua-scripts"], ("2.2.0", "all"))
+
+    def test_a_version_file_that_cannot_be_read_leaves_the_version_unknown(self):
+        """A folder where the file is expected: the card is still recognised, so that an unfinished
+        installation on it is still looked for."""
+        no_version = {**FIELD_CARD, "SCRIPTS/RF2/rf2.lua": "rf2 = {}"}
+        for files, path, package in ((no_version, "SCRIPTS/RF2/ui.lua", "lua-scripts"), (FIELD_CARD, "SCRIPTS/RF2/rf2.lua", "lua-scripts"),
+                                     # An older file beside it says nothing about the one that cannot be read.
+                                     ({**FIELD_CARD, "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"'}, "SCRIPTS/RF2/rf2.lua", "lua-scripts"),
+                                     (FIELD_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua", "edgetx-suite"),
+                                     (FIELD_ETHOS, "scripts/rfsuite/main.lua", "ethos-suite")):
+            with self.subTest(path):
+                store = self.card({**{name: text for name, text in files.items() if name != path}, path + "/kept.txt": "text"})
+                self.assertEqual(recognise(store)["packages"][package][0], "unknown")
+
     def test_before_an_installation_the_card_is_checked_once_and_only_for_its_system(self):
         store = self.card(FIELD_CARD)
         checks = []

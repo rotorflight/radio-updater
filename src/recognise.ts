@@ -1,6 +1,7 @@
 import type { CardInfo, CardStore, Entry, InstalledPackage } from "./model.js";
 import { entryIn, key } from "./paths.js";
 import { Cancelled, inOperation, readText } from "./store.js";
+import { note } from "./trace.js";
 
 const edgetxFolders = ["IMAGES", "LOGS", "MODELS", "RADIO", "SCREENSHOTS", "SOUNDS", "TEMPLATES", "THEMES", "WIDGETS"];
 /** Where an EdgeTX suite keeps its core, newest layout first; each has lib/version.lua. */
@@ -34,6 +35,8 @@ export function ethosVersion(mainLua: string | null): { version: string | null; 
 /** Rotorflight Lua Scripts: SCRIPTS/RF2/rf2.lua (luaVersion), up to 2.2.0 SCRIPTS/RF2/ui.lua (LUA_VERSION). */
 export const scriptsVersion = (rf2Lua: string | null, uiLua: string | null = null) =>
   pick(rf2Lua, /luaVersion\s*=\s*"([^"]+)"/) ?? pick(uiLua, /LUA_VERSION\s*=\s*"([^"]+)"/);
+/** Stands for the text of a version file that is there and cannot be read; no pattern finds a version in it. */
+const UNREADABLE = "\0";
 /** What a recognition knows from the folders it listed: the card root always, then SCRIPTS and
  * SCRIPTS/TOOLS (or scripts on Ethos), each a handful of entries. A name in a listed folder is
  * answered from the listing; anything else is looked up on the card, as the kind expected, and
@@ -84,6 +87,16 @@ class CardView {
     if (this.known(path) === null) return null;
     this.go();
     return readText(this.store, path);
+  }
+  /** A file read only for the version it names. One that is there and cannot be read is UNREADABLE and names none:
+   * the card is still recognised, and an unfinished installation on it still found. */
+  async versionText(path: string): Promise<string | null> {
+    try { return await this.text(path); }
+    catch (error) {
+      if (error instanceof Cancelled) throw error;
+      note("The version is not known, " + path + " could not be read: " + String(error));
+      return UNREADABLE;
+    }
   }
 }
 
@@ -136,7 +149,7 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
       // its version file is read directly, and the folder looked up only when that is missing.
       const here = card.known(layout);
       if (here === null || here === "file") continue;
-      const info = await card.text(layout + "/lib/version.lua");
+      const info = await card.versionText(layout + "/lib/version.lua");
       if (info === null) {
         if (here === "directory" || await card.has(layout, "directory")) result.leftovers.push(layout);
         continue;
@@ -153,16 +166,16 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
       for (const inactive of layouts) if (inactive !== active) result.leftovers.push(inactive.layout!);
     }
     if (await card.has("SCRIPTS/RF2", "directory")) {
-      const rf2 = await card.text("SCRIPTS/RF2/rf2.lua");
-      // Only a card whose rf2.lua names no version is asked for the older file.
-      const ui = scriptsVersion(rf2) === null ? await card.text("SCRIPTS/RF2/ui.lua") : null;
+      const rf2 = await card.versionText("SCRIPTS/RF2/rf2.lua");
+      // Only a card whose rf2.lua names no version is asked for the older file; not one whose rf2.lua cannot be read.
+      const ui = rf2 !== UNREADABLE && scriptsVersion(rf2) === null ? await card.versionText("SCRIPTS/RF2/ui.lua") : null;
       if (rf2 !== null || ui !== null) result.packages.push({ id: "lua-scripts", version: scriptsVersion(rf2, ui), language: "all", build: null });
       else result.leftovers.push("SCRIPTS/RF2");
     }
   } else if (result.system === "Ethos") {
     const layout = "scripts/rfsuite";
     await card.list("scripts");
-    const main = await card.text(layout + "/main.lua");
+    const main = await card.versionText(layout + "/main.lua");
     if (main !== null) {
       const { version: installedVersion, suffix } = ethosVersion(main);
       const locales = (await card.list(layout + "/audio")).filter((entry) => entry.kind === "directory" &&

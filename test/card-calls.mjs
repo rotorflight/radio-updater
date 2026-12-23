@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BrowserCardStore, setRetryPauses } from "../dist/app/browser-store.js";
 import { recognise } from "../dist/app/recognise.js";
+import { UpdaterService } from "../dist/app/service.js";
+import { Cancelled } from "../dist/app/store.js";
 import { installPackage } from "../dist/app/transaction.js";
 import { countingCard, countingRoot, fieldCardFiles, fieldEthosFiles, localRelease, zipFiles } from "./fixtures.mjs";
 
@@ -43,6 +45,7 @@ test("Lua Scripts up to 2.2.0 name their version in ui.lua: one more read, on su
     [{ "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.2.1"', "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.1", 6],
     [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.0", 7],
     [{ "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.0 - 240229"' }, "2.0 - 240229", 7], // 2.0.0 had no rf2.lua
+    [{ "SCRIPTS/RF2/rf2.lua": "", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.0", 7], // empty is not unreadable
     [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}" }, null, 7]
   ]) {
     const card = await countingCard({ ...rest, ...files });
@@ -61,6 +64,38 @@ test("Ethos 2.1 names its version as config.Version, read from the same file", a
   const card = await countingCard({ ...fieldEthosFiles, "scripts/rfsuite/main.lua": 'config.Version = "2.1.0-RC2"   -- version number' });
   assert.equal((await recognise(card)).packages[0].version, "2.1.0-RC2");
   assert.deepEqual(card.calls, { kind: 0, list: 3, read: 1, size: 0 });
+});
+
+test("a version file that cannot be read leaves the version unknown, and the card is still recognised", async () => {
+  const noVersion = { ...fieldCardFiles, "SCRIPTS/RF2/rf2.lua": "rf2 = {}" };
+  for (const [files, path, id, others] of [
+    [noVersion, "SCRIPTS/RF2/ui.lua", "lua-scripts", 1], [fieldCardFiles, "SCRIPTS/RF2/rf2.lua", "lua-scripts", 1],
+    // An older file beside it says nothing about the one that cannot be read.
+    [{ ...fieldCardFiles, "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "SCRIPTS/RF2/rf2.lua", "lua-scripts", 1],
+    [fieldCardFiles, "SCRIPTS/RFSUITE/core/lib/version.lua", "edgetx-suite", 1], [fieldEthosFiles, "scripts/rfsuite/main.lua", "ethos-suite", 0]
+  ]) {
+    const card = await countingCard(files), plain = card.read.bind(card);
+    card.read = async (name) => { if (name === path) throw new DOMException("not readable", "NotReadableError"); return plain(name); };
+    const info = await recognise(card);
+    assert.equal(info.packages.find((entry) => entry.id === id).version, null, path);
+    assert.equal(info.packages.length, 1 + others);
+    card.read = async (name) => { if (name === path) throw new Cancelled("Checking the card", false); return plain(name); };
+    await assert.rejects(recognise(card), Cancelled, "Cancel still stops there");
+  }
+});
+
+test("an unfinished installation is found on a card whose ui.lua cannot be read", async () => {
+  const { root } = countingRoot({ ...fieldCardFiles, "SCRIPTS/RF2/rf2.lua": "rf2 = {}", "SCRIPTS/RF2/ui.lua/kept.txt": "a folder where a file is expected" });
+  const zip = zipFiles(fieldSuite), stop = new Error("interrupted");
+  await assert.rejects(installPackage(new BrowserCardStore(root), localRelease("edgetx-suite", zip, "0.3.1"), zip,
+    ({ journal }) => { if (journal === "staging") throw stop; }), stop);
+  const before = globalThis.window;
+  globalThis.window = { showDirectoryPicker: async () => root };
+  try {
+    const session = await new UpdaterService().select();
+    assert.equal(session.pending?.phase, "staging");
+    assert.equal(session.card.packages.find((entry) => entry.id === "lua-scripts").version, null);
+  } finally { if (before === undefined) delete globalThis.window; else globalThis.window = before; }
 });
 
 test("a suite built from source is told from the release of the same number by its build.txt, with no more reads", async () => {

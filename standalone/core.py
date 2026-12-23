@@ -1117,6 +1117,10 @@ def space_needed(sizes, cluster):
     return sum(-(-size // cluster) * cluster for size in sizes)
 
 
+# Stands for the text of a version file that is there and cannot be read; no pattern finds a version in it.
+UNREADABLE = "\0"
+
+
 def read_text(store, path):
     data = store.read(path)
     return None if data is None else data.decode("utf-8", errors="replace")
@@ -1227,6 +1231,17 @@ class CardView:
         self.go()
         return read_text(self.store, path)
 
+    def version_text(self, path):
+        """A file read only for the version it names. One that is there and cannot be read is UNREADABLE and names none:
+        the card is still recognised, and an unfinished installation on it still found."""
+        try:
+            return self.text(path)
+        except Cancelled:
+            raise
+        except Exception as error:
+            note(f"The version is not known, {path} could not be read: {error}")
+            return UNREADABLE
+
 
 def identify(store, stop=None):
     """Which radio's card this is, from the card root's listing and RADIO/radio.yml alone, without
@@ -1269,7 +1284,7 @@ def recognise(store, stop=None):
             # Older layouts are still read where they are there: the entry may start one of them.
             if card.known(layout) in (None, "file"):
                 continue
-            info = card.text(layout + "/lib/version.lua")
+            info = card.version_text(layout + "/lib/version.lua")
             if info is not None:
                 candidates.append((layout, suite_version(info) or "unknown",
                                    value(card.text(layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
@@ -1277,15 +1292,15 @@ def recognise(store, stop=None):
             selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
             packages["edgetx-suite"] = selected[1:]
         rf2 = card.kind("SCRIPTS/RF2") == "directory"
-        scripts_text = card.text("SCRIPTS/RF2/rf2.lua") if rf2 else None
-        legacy_text = card.text("SCRIPTS/RF2/ui.lua") if rf2 else None
+        scripts_text = card.version_text("SCRIPTS/RF2/rf2.lua") if rf2 else None
+        legacy_text = card.version_text("SCRIPTS/RF2/ui.lua") if rf2 and scripts_text != UNREADABLE else None  # not beside an rf2.lua that cannot be read
         if scripts_text is not None or legacy_text is not None:
             packages["lua-scripts"] = (scripts_version(scripts_text, legacy_text) or "unknown", "all")
         elif card.kind("SCRIPTS/TOOLS/rf.lua") == "file":
             packages["lua-scripts"] = ("RF 1.x", "all")
     if system == "Ethos":
         card.list("scripts")
-        main = card.text("scripts/rfsuite/main.lua")
+        main = card.version_text("scripts/rfsuite/main.lua")
         if main is not None:
             languages = [name for name, kind in store.list("scripts/rfsuite/audio")
                          if kind == "directory" and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", name)]
