@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from core import empty_hint, install_reason, preferred_release, standing, ticked, version_label, visible_releases
+from core import empty_hint, install_reason, preferred_release, standing, suite_version, ticked, version_label, visible_releases
 
 CASES = json.loads((Path(__file__).resolve().parents[1] / "test" / "selection-cases.json").read_text(encoding="utf-8"))
 
@@ -20,6 +20,10 @@ class Selection(unittest.TestCase):
                 state, *found = standing(visible, case["installed"])
                 self.assertEqual(dict(zip(("state", "version", "elsewhere", "test"), [state] + [r and r["version"] for r in found])),
                                  case["standing"])
+
+    def test_suite_versions(self):
+        for case in CASES["suiteVersions"]:
+            self.assertEqual(suite_version(case["text"]), case["version"], case)
 
     def test_labels(self):
         for label in CASES["labels"]:

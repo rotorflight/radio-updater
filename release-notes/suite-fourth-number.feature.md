@@ -1,0 +1,1 @@
+- The version of RFSuite for EdgeTX on the card is read with its optional fourth number (2.4.0.1) and as a release candidate (2.4.0-RC1), so such a version is shown as installed and is not offered again as an update.

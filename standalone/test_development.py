@@ -113,6 +113,14 @@ class DevelopmentTests(unittest.TestCase):
             self.assertEqual(store.read("SCRIPTS/RF2/settings.lua"), b"rf2 settings")
             self.assertIsNone(installer.pending())
 
+    def test_a_suite_build_carries_the_fourth_number_and_the_candidate(self):
+        for more, base in (("", "1.0.0"), ("\nM.SUITE_PATCH = 0\nM.RC = 0", "1.0.0"), ("\nM.SUITE_PATCH = 1\nM.RC = 0", "1.0.0.1"),
+                           ("\nM.SUITE_PATCH = 0\nM.RC = 2", "1.0.0-RC2")):
+            with self.subTest(base, more=more):
+                source = source_archive("edgetx-suite", {**EDGE, "src/rfsuite/lib/version.lua": EDGE["src/rfsuite/lib/version.lua"] + more})
+                release, _ = build_archive(self.policies, "edgetx-suite", BRANCH, "en", source)
+                self.assertEqual(release["version"], f"{base}-feature-test-branch-{SHA[:12]}")
+
     def test_rf1_policy_preserves_rf2_and_other_audio(self):
         release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", RF1))
         self.assertEqual(release["sourceBuild"]["layout"], "rf1")

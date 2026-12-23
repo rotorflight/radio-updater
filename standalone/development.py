@@ -18,7 +18,7 @@ import zlib
 
 from core import (DEVELOPMENT_BUILDER, MAX_ARCHIVE, MAX_EXPANDED, MAX_FILES, UNKNOWN_VERSION, LocalZipError,
                   detect_packages, fetch, local_release, official_release, package_version, policy_for_release, prepare, sha,
-                  validate_source_build, valid_path, unique_paths, verify_expected_sha256)
+                  suite_version, validate_source_build, valid_path, unique_paths, verify_expected_sha256)
 import development_i18n as i18n
 from diagnostics import debug, is_verbose, traced
 
@@ -441,11 +441,10 @@ def build_edgetx(tree, branch, language, root):
     if not any(path.startswith(f"SOUNDS/rf/{pack_language}/") for path in files):
         raise ValueError("The source branch lacks the required EdgeTX sound pack.")
     generate_theme_index(files, core, user)
-    text = files[core + "/lib/version.lua"].decode("utf-8")
-    fields = [re.search(rf"M\.{key}\s*=\s*(\d+)", text) for key in ("MAJOR", "MINOR", "PATCH")]
-    if not all(fields):
+    base = suite_version(files[core + "/lib/version.lua"].decode("utf-8"))
+    if base is None:
         raise ValueError("Cannot determine the EdgeTX Suite version.")
-    version = identity(".".join(match[1] for match in fields), branch)
+    version = identity(base, branch)
     resolve_edge_translations(files, tree, root, language)
     # A content stamp distinguishes two builds with the same base version.
     digest = hashlib.sha256()
