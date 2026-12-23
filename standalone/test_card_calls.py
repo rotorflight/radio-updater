@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from core import Cancelled, CardStore, Catalogue, Installer, local_release, recognise
 from self_test import CATALOGUE, EDGE_CARD, LUA, archive, populate
@@ -89,18 +90,44 @@ class CardCalls(unittest.TestCase):
         store = self.card({**FIELD_CARD, "SCRIPTS/RF2/rf2.lua": "", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"'})
         self.assertEqual(recognise(store)["packages"]["lua-scripts"], ("2.2.0", "all"))
 
-    def test_a_version_file_that_cannot_be_read_leaves_the_version_unknown(self):
-        """A folder where the file is expected: the card is still recognised, so that an unfinished
-        installation on it is still looked for."""
-        no_version = {**FIELD_CARD, "SCRIPTS/RF2/rf2.lua": "rf2 = {}"}
-        for files, path, package in ((no_version, "SCRIPTS/RF2/ui.lua", "lua-scripts"), (FIELD_CARD, "SCRIPTS/RF2/rf2.lua", "lua-scripts"),
-                                     # An older file beside it says nothing about the one that cannot be read.
-                                     ({**FIELD_CARD, "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"'}, "SCRIPTS/RF2/rf2.lua", "lua-scripts"),
-                                     (FIELD_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua", "edgetx-suite"),
-                                     (FIELD_ETHOS, "scripts/rfsuite/main.lua", "ethos-suite")):
-            with self.subTest(path):
-                store = self.card({**{name: text for name, text in files.items() if name != path}, path + "/kept.txt": "text"})
-                self.assertEqual(recognise(store)["packages"][package][0], "unknown")
+    def test_what_describes_a_package_does_not_stop_the_recognition(self):
+        """After it comes the search for an unfinished installation. A file that is there and cannot be
+        read still says that the package is there; a folder of that name says nothing (test/card-calls.mjs)."""
+        older = {"SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"'}
+        without = {name: text for name, text in FIELD_CARD.items() if name != "SCRIPTS/RF2/rf2.lua"}
+        core, scripts, suite = "SCRIPTS/RFSUITE/core/", "lua-scripts", "edgetx-suite"
+        for files, path, package, unreadable, folder in (
+                ({**without, "SCRIPTS/RF2/ui.lua": "ui"}, "SCRIPTS/RF2/ui.lua", scripts, ("unknown", "all"), None),
+                (FIELD_CARD, "SCRIPTS/RF2/rf2.lua", scripts, ("unknown", "all"), None),
+                ({**FIELD_CARD, **older}, "SCRIPTS/RF2/rf2.lua", scripts, ("unknown", "all"), ("2.2.0", "all")),
+                (FIELD_CARD, core + "lib/version.lua", suite, ("unknown", "en"), None),
+                (FIELD_CARD, core + "lib/system_locale.lua", suite, ("0.3.1", None), ("0.3.1", None)),
+                ({**FIELD_CARD, core + "rotorflight-build.json": "{}"}, core + "rotorflight-build.json", suite, ("0.3.1", "en"), ("0.3.1", "en")),
+                (FIELD_CARD, "SCRIPTS/TOOLS/rfsuite.lua", suite, ("0.3.1", "en"), ("0.3.1", "en")),
+                (FIELD_ETHOS, "scripts/rfsuite/main.lua", "ethos-suite", ("unknown", "en"), None)):
+            with self.subTest(path, older="SCRIPTS/RF2/ui.lua" in files):
+                store = self.card(files)
+                plain, lookup = store.read, store.kind
+
+                def read(name, error=OSError("not readable")):
+                    if name == path:
+                        raise error
+                    return plain(name)
+                with patch.object(store, "read", read):
+                    self.assertEqual(recognise(store)["packages"].get(package), unreadable, "there, but not readable")
+                    # The card is pulled out during that read: its name is not found any more, or no lookup works.
+                    with patch.object(store, "kind", lambda name: read(name) if name == path else lookup(name)), self.assertRaises(OSError):
+                        recognise(store)
+                    with patch.object(store, "kind", lambda name: None if name == path else lookup(name)), self.assertRaises(OSError):
+                        recognise(store)
+                with patch.object(store, "read", lambda name: read(name, Cancelled("Checking the card", False))), self.assertRaises(Cancelled):
+                    recognise(store)
+                store = self.card({**{name: text for name, text in files.items() if name != path}, path + "/own.txt": "the pilot's"})
+                self.assertEqual(recognise(store)["packages"].get(package), folder, "a folder of that name")
+
+    def test_an_ethos_suite_whose_audio_folder_is_a_file_names_no_language(self):
+        store = self.card({**{name: text for name, text in FIELD_ETHOS.items() if "rfsuite/audio" not in name}, "scripts/rfsuite/audio": "a file"})
+        self.assertEqual(recognise(store)["packages"], {"ethos-suite": ("2.3.0", None)})
 
     def test_before_an_installation_the_card_is_checked_once_and_only_for_its_system(self):
         store = self.card(FIELD_CARD)

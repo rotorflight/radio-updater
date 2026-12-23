@@ -1231,16 +1231,38 @@ class CardView:
         self.go()
         return read_text(self.store, path)
 
-    def version_text(self, path):
-        """A file read only for the version it names. One that is there and cannot be read is UNREADABLE and names none:
-        the card is still recognised, and an unfinished installation on it still found."""
+    def describing(self, path, expected, read, not_there, unreadable):
+        """A read that only describes a package. If it fails and the card still has the name, it is this file
+        or folder alone: the recognition goes on, and with it the search for an unfinished installation. If
+        the name is not found any more or the lookup fails, the card may be gone, and the error stands."""
         try:
-            return self.text(path)
+            return read(path)
         except Cancelled:
             raise
         except Exception as error:
-            note(f"The version is not known, {path} could not be read: {error}")
-            return UNREADABLE
+            self.go()
+            try:
+                kind = self.store.kind(path)
+            except Exception:
+                kind = None
+            if kind is None:
+                raise
+            note(f"{path} could not be read, the recognition goes on without it: {error}")
+            return unreadable if kind == expected else not_there
+
+    def version_text(self, path):
+        """A file that says a package is there and names its version: None when there is no such file,
+        UNREADABLE when there is one that cannot be read."""
+        return self.describing(path, "file", self.text, None, UNREADABLE)
+
+    def detail(self, path):
+        """A file that only adds to what is known of a package; one that cannot be read adds nothing."""
+        return self.describing(path, "file", self.text, None, None)
+
+    def names(self, path):
+        """The names in a folder that only adds to what is known of a package."""
+        self.go()
+        return self.describing(path, "directory", self.store.list, [], [])
 
 
 def identify(store, stop=None):
@@ -1279,7 +1301,7 @@ def recognise(store, stop=None):
         # Lua Scripts are there at all, so none of them is looked up on its own.
         card.list("SCRIPTS")
         card.list("SCRIPTS/TOOLS")
-        entry = card.text("SCRIPTS/TOOLS/rfsuite.lua") or ""
+        entry = card.detail("SCRIPTS/TOOLS/rfsuite.lua") or ""
         for layout in CORE_LAYOUTS:
             # Older layouts are still read where they are there: the entry may start one of them.
             if card.known(layout) in (None, "file"):
@@ -1287,7 +1309,7 @@ def recognise(store, stop=None):
             info = card.version_text(layout + "/lib/version.lua")
             if info is not None:
                 candidates.append((layout, suite_version(info) or "unknown",
-                                   value(card.text(layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
+                                   value(card.detail(layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
         if candidates:
             selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
             packages["edgetx-suite"] = selected[1:]
@@ -1302,7 +1324,7 @@ def recognise(store, stop=None):
         card.list("scripts")
         main = card.version_text("scripts/rfsuite/main.lua")
         if main is not None:
-            languages = [name for name, kind in store.list("scripts/rfsuite/audio")
+            languages = [name for name, kind in card.names("scripts/rfsuite/audio")
                          if kind == "directory" and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", name)]
             packages["ethos-suite"] = (ethos_version(main) or "unknown",
                                        languages[0] if len(languages) == 1 else None)
@@ -1318,7 +1340,7 @@ def recognise(store, stop=None):
         for directory in directories:
             if card.known(directory) in (None, "file"):
                 continue
-            record = card.text(directory + "/rotorflight-build.json")
+            record = card.detail(directory + "/rotorflight-build.json")
             if not record:
                 continue
             try:

@@ -255,12 +255,13 @@ export class BrowserCardStore implements CardStore {
   }
 
   /** `expected`: the kind the caller looks for, opened first. Within an operation a name at the card
-   * root, or in a folder this operation listed, is answered from the listing without opening it. */
-  async kind(path: string, expected: Kind = "file"): Promise<Kind | null> {
+   * root, or in a folder this operation listed, is answered from the listing without opening it,
+   * unless `now`. */
+  async kind(path: string, expected: Kind = "file", now = false): Promise<Kind | null> {
     if (path === "") return "directory";
     validPath(path);
     return settle("lookup", path, async () => {
-      if (this.known && (!parent(path) || this.known.listings.has(parent(path)))) {
+      if (!now && this.known && (!parent(path) || this.known.listings.has(parent(path)))) {
         return entryIn(await this.listOnce(parent(path)), basename(path))?.kind ?? null;
       }
       return (await this.handle(path, expected))?.kind ?? null;

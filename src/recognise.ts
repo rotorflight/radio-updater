@@ -88,15 +88,32 @@ class CardView {
     this.go();
     return readText(this.store, path);
   }
-  /** A file read only for the version it names. One that is there and cannot be read is UNREADABLE and names none:
-   * the card is still recognised, and an unfinished installation on it still found. */
-  async versionText(path: string): Promise<string | null> {
-    try { return await this.text(path); }
+  /** A read that only describes a package. If it fails and the card still has the name, it is this file or
+   * folder alone: the recognition goes on, and with it the search for an unfinished installation. If the
+   * name is not found any more or the lookup fails, the card may be gone, and the error stands. */
+  private async describing<T>(path: string, expected: Entry["kind"], read: () => Promise<T>, notThere: T, unreadable: T): Promise<T> {
+    try { return await read(); }
     catch (error) {
       if (error instanceof Cancelled) throw error;
-      note("The version is not known, " + path + " could not be read: " + String(error));
-      return UNREADABLE;
+      this.go();
+      const kind = await this.store.kind(path, expected, true).catch(() => null);
+      if (!kind) throw error;
+      note(path + " could not be read, the recognition goes on without it: " + String(error));
+      return kind === expected ? unreadable : notThere;
     }
+  }
+  /** A file that says a package is there and names its version: null when there is no such file, UNREADABLE
+   * when there is one that cannot be read. */
+  versionText(path: string): Promise<string | null> {
+    return this.describing<string | null>(path, "file", () => this.text(path), null, UNREADABLE);
+  }
+  /** A file that only adds to what is known of a package; one that cannot be read adds nothing. */
+  detail(path: string): Promise<string | null> {
+    return this.describing<string | null>(path, "file", () => this.text(path), null, null);
+  }
+  /** The names in a folder that only adds to what is known of a package. */
+  names(path: string): Promise<Entry[]> {
+    return this.describing<Entry[]>(path, "directory", () => this.list(path), [], []);
   }
 }
 
@@ -141,7 +158,7 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
     // Lua Scripts are there at all, so none of them is looked up as a file and as a folder.
     await card.list("SCRIPTS");
     await card.list("SCRIPTS/TOOLS");
-    const entry = await card.text("SCRIPTS/TOOLS/rfsuite.lua");
+    const entry = await card.detail("SCRIPTS/TOOLS/rfsuite.lua");
     const layouts: InstalledPackage[] = [];
     for (const layout of coreLayouts) {
       // Older layouts are still read where they are there: the entry may start one of them, and
@@ -154,10 +171,10 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
         if (here === "directory" || await card.has(layout, "directory")) result.leftovers.push(layout);
         continue;
       }
-      const build = (await card.text(layout + "/build.txt"))?.trim() || null;
+      const build = (await card.detail(layout + "/build.txt"))?.trim() || null;
       layouts.push({ id: "edgetx-suite", layout,
         version: suiteBuildVersion(suiteVersion(info), build),
-        language: pick(await card.text(layout + "/lib/system_locale.lua"), /local BAKED\s*=\s*"([\w-]+)"/),
+        language: pick(await card.detail(layout + "/lib/system_locale.lua"), /local BAKED\s*=\s*"([\w-]+)"/),
         build });
     }
     const active = layouts.find((installed) => entry?.toLowerCase().includes(key(installed.layout!))) ?? layouts[0];
@@ -178,7 +195,7 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
     const main = await card.versionText(layout + "/main.lua");
     if (main !== null) {
       const { version: installedVersion, suffix } = ethosVersion(main);
-      const locales = (await card.list(layout + "/audio")).filter((entry) => entry.kind === "directory" &&
+      const locales = (await card.names(layout + "/audio")).filter((entry) => entry.kind === "directory" &&
         /^[a-z]{2}(?:-[a-z]{2})?$/.test(entry.name));
       result.packages.push({ id: "ethos-suite", layout, version: installedVersion,
         language: locales.length === 1 ? locales[0].name : null, build: suffix || null });
