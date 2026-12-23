@@ -47,9 +47,7 @@ class AppState(unittest.TestCase):
         values = row.versions["values"]
         self.assertGreater(len(values), 1, "the catalogue offers two releases of the Lua scripts")
         row.versions.set(values[1])
-        row.change_version()
-        row.checked.set(True)
-        row.ticked()
+        row.versions.event_generate("<<ComboboxSelected>>")  # as the pilot's click does
         return row.selected()["file"]
 
     def test_language_switch_keeps_choices(self):

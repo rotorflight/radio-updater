@@ -37,6 +37,41 @@ test("an Ethos card is recognised from three listings and one read (0.1.5: 19 ca
   assert.deepEqual(card.calls, { kind: 0, list: 3, read: 1, size: 0 });
 });
 
+test("Lua Scripts up to 2.2.0 name their version in ui.lua: one more read, on such a card only", async () => {
+  const { "SCRIPTS/RF2/rf2.lua": _named, ...rest } = fieldCardFiles;
+  for (const [files, version, read] of [
+    [{ "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.2.1"', "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.1", 6],
+    [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.0", 7],
+    [{ "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.0 - 240229"' }, "2.0 - 240229", 7], // 2.0.0 had no rf2.lua
+    [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}" }, null, 7]
+  ]) {
+    const card = await countingCard({ ...rest, ...files });
+    const info = await recognise(card);
+    assert.deepEqual(info.packages.find((entry) => entry.id === "lua-scripts"), { id: "lua-scripts", version, language: "all", build: null });
+    assert.deepEqual(info.leftovers, []);
+    assert.deepEqual(card.calls, { kind: 0, list: 3, read, size: 0 });
+  }
+  const card = await countingCard({ ...rest, "SCRIPTS/RF2/settings.lua": "pilot" });
+  const info = await recognise(card);
+  assert.equal(info.packages.some((entry) => entry.id === "lua-scripts"), false);
+  assert.deepEqual(info.leftovers, ["SCRIPTS/RF2"], "a folder without either file is no installation");
+});
+
+test("Ethos 2.1 names its version as config.Version, read from the same file", async () => {
+  const card = await countingCard({ ...fieldEthosFiles, "scripts/rfsuite/main.lua": 'config.Version = "2.1.0-RC2"   -- version number' });
+  assert.equal((await recognise(card)).packages[0].version, "2.1.0-RC2");
+  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 1, size: 0 });
+});
+
+test("a suite built from source is told from the release of the same number by its build.txt, with no more reads", async () => {
+  for (const [build, version] of [["0123456789abcdef-0.3.1-master-0123456789ab\n", "0.3.1-master-0123456789ab"], ["0123456789abcdef-0.3.1\n", "0.3.1"],
+    ["0123456789abcdef-0.4.0-master-0123456789ab\n", "0.3.1"], ["059fe7cd\n", "0.3.1"]]) {
+    const card = await countingCard({ ...fieldCardFiles, "SCRIPTS/RFSUITE/core/build.txt": build });
+    assert.equal((await recognise(card)).packages[0].version, version);
+    assert.deepEqual(card.calls, { kind: 0, list: 3, read: 6, size: 0 });
+  }
+});
+
 test("the older layouts are still read where the listing shows them, so the entry decides the active one", async () => {
   const card = await countingCard({
     ...fieldCardFiles,

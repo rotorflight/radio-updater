@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { serveSite } from "../tools/serve-site.mjs";
 import { sha256 } from "../dist/app/hash.js";
+import { compareVersions } from "../dist/app/selection.js";
 import { ethosFiles, luaFiles, localRelease, suiteFiles, zipFiles } from "./fixtures.mjs";
 
 const channel = process.argv[2] ?? "chrome";
@@ -361,6 +362,58 @@ try {
       await context.close();
     } finally { await new Promise((resolve) => site.close(resolve)); }
   } finally { await rm(copy, { recursive: true, force: true }); }
+
+  // What a row preselects and says about the version on the card, on one card with changing Lua Scripts.
+  {
+    const { context, page } = await newContext();
+    const fill = (key, values = {}, texts = EN) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll("{" + name + "}", value), texts[key]);
+    const scripts = catalog.releases.filter((release) => release.packageId === "lua-scripts" && release.channel === "release")
+      .sort((a, b) => compareVersions(b.version, a.version)), newest = scripts[0], older = scripts[1];
+    const row = page.locator('[data-package="lua-scripts"]'), box = row.locator("input[type=checkbox]");
+    const status = row.locator(".installed"), note = row.locator(".standing-note"), version = row.locator("select[data-field=version]");
+    const card = async (rf2) => { await seed(page, { "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", "SCRIPTS/RF2/rf2.lua": rf2 }); await cardSelected(page, "EdgeTX"); };
+    const shown = async () => ({ status: await status.textContent(), note: await note.count() ? await note.textContent() : "", chosen: await version.inputValue(), ticked: await box.isChecked() });
+    const named = (text) => 'luaVersion = "' + text + '"';
+    await card(named(older.version));
+    const values = { installed: older.version, version: newest.version };
+    check(JSON.stringify(await shown()) === JSON.stringify({ status: fill("packages.updateAvailable", values) + fill("packages.updateSpoken", values), note: "", chosen: newest.tag, ticked: true }),
+      "an older version on the card: the newest one is preselected and ticked, and the row names both");
+    const heard = await status.ariaSnapshot();
+    check(heard.includes(fill("packages.updateSpoken", values)) && !heard.includes("→"), "a screen reader hears the versions in words, without the arrow");
+    await page.locator("#ui-language").selectOption("de");
+    await page.setViewportSize({ width: 360, height: 740 });
+    const place = await status.evaluate((element) => { const own = element.getBoundingClientRect(), row = element.closest(".package"), around = row.getBoundingClientRect(); return { inside: own.left >= around.left && own.right <= around.right && around.right <= innerWidth, fits: row.scrollWidth <= row.clientWidth && element.scrollWidth <= element.clientWidth }; });
+    check((await status.textContent()).startsWith(fill("packages.updateAvailable", values, de)) && place.inside && place.fits, "the whole line is readable at 360 px in German, within its row");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.locator("#ui-language").selectOption("en");
+    // Only a choice made by hand outlives a redraw: here the older version, over the box and back.
+    await version.selectOption(older.tag);
+    await page.locator("#include-test").check(); await page.locator("#include-test").uncheck();
+    check(await version.inputValue() === older.tag && (await status.textContent()).startsWith("Update available"), "a version chosen by hand stays, and the row still names the update");
+    await card(named(newest.version));
+    check(JSON.stringify(await shown()) === JSON.stringify({ status: fill("packages.upToDate", { version: newest.version }), note: "", chosen: newest.tag, ticked: true }),
+      "a new card goes back to the rule; the newest version on it is up to date");
+    await card(named("999.0.0"));
+    check(JSON.stringify(await shown()) === JSON.stringify({ status: fill("packages.installed", { version: "999.0.0" }), note: EN["packages.noteNewer"], chosen: newest.tag, ticked: false }),
+      "a version newer than all of them is not ticked for a step back, and the row says why");
+    await card(named(newest.version + "-master-0123456789ab"));
+    check(JSON.stringify(await shown()) === JSON.stringify({ status: fill("packages.installed", { version: newest.version + "-master-0123456789ab" }), note: EN["packages.noteIncomparable"], chosen: newest.tag, ticked: false }),
+      "a development build claims no update and is not ticked");
+    // The tick goes with the version it was given for: a test version picked by hand and then hidden does
+    // not hand it to an older release.
+    const candidate = catalog.releases.find((release) => release.packageId === "lua-scripts" && release.channel !== "release");
+    if (candidate) {
+      await page.locator("#include-test").check();
+      await card(named("999.0.0"));
+      await version.selectOption(candidate.tag);
+      check(await box.isChecked(), "a test version picked by hand is ticked");
+      await page.locator("#include-test").uncheck();
+      check(await version.inputValue() === newest.tag && !await box.isChecked(), "hidden again, no older version takes over its tick");
+    }
+    await card("rf2 = {}");
+    check(JSON.stringify(await shown()) === JSON.stringify({ status: EN["packages.notReadable"], note: "", chosen: newest.tag, ticked: true }), "a version that cannot be read is said so, and stays ticked");
+    await context.close();
+  }
 
   const edge = await newContext();
   await edge.page.locator("#activity-log summary").click();

@@ -52,7 +52,13 @@
     "c"
    ],
    "preferred": "a",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "test versions follow the releases with the box",
@@ -108,10 +114,16 @@
     "e"
    ],
    "preferred": "a",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
-   "name": "installed version and language are preselected",
+   "name": "the newest version in the installed language is preselected over the installed one",
    "releases": [
     {
      "file": "a",
@@ -164,8 +176,14 @@
     "b",
     "c"
    ],
-   "preferred": "c",
-   "hint": ""
+   "preferred": "a",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.2.0",
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "installed language is kept on a newer version",
@@ -222,7 +240,13 @@
     "c"
    ],
    "preferred": "b",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.2.0",
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "an installed test version is not offered without the box",
@@ -279,7 +303,13 @@
     "c"
    ],
    "preferred": "a",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "newer",
+    "version": "2.2.0",
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "an installed test version is preselected with the box",
@@ -338,7 +368,13 @@
     "e"
    ],
    "preferred": "e",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "only snapshots: a hint without the box",
@@ -364,7 +400,13 @@
    "installed": null,
    "visible": [],
    "preferred": null,
-   "hint": "packages.hintTestOnly"
+   "hint": "packages.hintTestOnly",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "only snapshots: English with the box",
@@ -393,7 +435,13 @@
     "s2"
    ],
    "preferred": "s1",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "nothing published",
@@ -402,7 +450,13 @@
    "installed": null,
    "visible": [],
    "preferred": null,
-   "hint": "packages.hintNothing"
+   "hint": "packages.hintNothing",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "same date: versions compare as numbers, text without case",
@@ -449,7 +503,13 @@
     "x3"
    ],
    "preferred": "x2",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "long numbers compare exactly",
@@ -487,7 +547,13 @@
     "y3"
    ],
    "preferred": "y2",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "the language chosen before is offered",
@@ -535,7 +601,13 @@
     "d"
    ],
    "preferred": "b",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "the card's language wins over the one chosen before",
@@ -586,7 +658,13 @@
     "d"
    ],
    "preferred": "a",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.2.0",
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "a card that names no language leaves the one chosen before",
@@ -637,7 +715,13 @@
     "d"
    ],
    "preferred": "b",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.2.0",
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "the newest version is not passed over for the language chosen before",
@@ -685,7 +769,13 @@
     "d"
    ],
    "preferred": "a",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
   },
   {
    "name": "the newest version counts for the language chosen before, also when it is not in English",
@@ -715,7 +805,1605 @@
     "b"
    ],
    "preferred": "a",
-   "hint": ""
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "2.3.0.1 is newer than 2.3.0",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": "all"
+   },
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "the newest version is on the card",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0.1",
+    "language": "all"
+   },
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a release is newer than its release candidate",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.3.0-RC3",
+    "language": "all"
+   },
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "0.2.10 is newer than 0.2.9, also when 0.2.9 was published later",
+   "releases": [
+    {
+     "file": "n1",
+     "channel": "release",
+     "version": "0.2.9",
+     "tag": "release/0.2.9",
+     "language": "en",
+     "published": "2026-03-01"
+    },
+    {
+     "file": "n2",
+     "channel": "release",
+     "version": "0.2.10",
+     "tag": "release/0.2.10",
+     "language": "en",
+     "published": "2026-02-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "0.2.9",
+    "language": "en"
+   },
+   "visible": [
+    "n1",
+    "n2"
+   ],
+   "preferred": "n2",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "0.2.10",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "without a package on the card the highest version counts, not the latest date",
+   "releases": [
+    {
+     "file": "n1",
+     "channel": "release",
+     "version": "0.2.9",
+     "tag": "release/0.2.9",
+     "language": "en",
+     "published": "2026-03-01"
+    },
+    {
+     "file": "n2",
+     "channel": "release",
+     "version": "0.2.10",
+     "tag": "release/0.2.10",
+     "language": "en",
+     "published": "2026-02-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": null,
+   "visible": [
+    "n1",
+    "n2"
+   ],
+   "preferred": "n2",
+   "hint": "",
+   "standing": {
+    "state": "none",
+    "version": null,
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "2.3 and 2.3.0 are the same version",
+   "releases": [
+    {
+     "file": "z",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3",
+    "language": "en"
+   },
+   "visible": [
+    "z"
+   ],
+   "preferred": "z",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.3.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "the first Lua Scripts wrote their version with a date behind it",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.0 - 240229",
+    "language": "all"
+   },
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a release never moves to a test version by itself, which is only named",
+   "releases": [
+    {
+     "file": "r1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-06-01"
+    },
+    {
+     "file": "r2",
+     "channel": "candidate",
+     "version": "2.4.0-RC1",
+     "tag": "release/2.4.0-RC1",
+     "language": "en",
+     "published": "2026-09-01"
+    },
+    {
+     "file": "r3",
+     "channel": "candidate",
+     "version": "2.4.0-RC2",
+     "tag": "release/2.4.0-RC2",
+     "language": "en",
+     "published": "2026-08-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.3.0",
+    "language": "en"
+   },
+   "visible": [
+    "r1",
+    "r2",
+    "r3"
+   ],
+   "preferred": "r1",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.3.0",
+    "elsewhere": null,
+    "test": "2.4.0-RC2"
+   }
+  },
+  {
+   "name": "a newer test version is not named without the box",
+   "releases": [
+    {
+     "file": "r1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-06-01"
+    },
+    {
+     "file": "r2",
+     "channel": "candidate",
+     "version": "2.4.0-RC1",
+     "tag": "release/2.4.0-RC1",
+     "language": "en",
+     "published": "2026-09-01"
+    },
+    {
+     "file": "r3",
+     "channel": "candidate",
+     "version": "2.4.0-RC2",
+     "tag": "release/2.4.0-RC2",
+     "language": "en",
+     "published": "2026-08-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": "en"
+   },
+   "visible": [
+    "r1"
+   ],
+   "preferred": "r1",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.3.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "an installed release candidate gets the newer candidate with the box",
+   "releases": [
+    {
+     "file": "r1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-06-01"
+    },
+    {
+     "file": "r2",
+     "channel": "candidate",
+     "version": "2.4.0-RC1",
+     "tag": "release/2.4.0-RC1",
+     "language": "en",
+     "published": "2026-09-01"
+    },
+    {
+     "file": "r3",
+     "channel": "candidate",
+     "version": "2.4.0-RC2",
+     "tag": "release/2.4.0-RC2",
+     "language": "en",
+     "published": "2026-08-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.4.0-RC1",
+    "language": "en"
+   },
+   "visible": [
+    "r1",
+    "r2",
+    "r3"
+   ],
+   "preferred": "r3",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.4.0-RC2",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "an installed release candidate is not taken back to the release without the box",
+   "releases": [
+    {
+     "file": "r1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-06-01"
+    },
+    {
+     "file": "r2",
+     "channel": "candidate",
+     "version": "2.4.0-RC1",
+     "tag": "release/2.4.0-RC1",
+     "language": "en",
+     "published": "2026-09-01"
+    },
+    {
+     "file": "r3",
+     "channel": "candidate",
+     "version": "2.4.0-RC2",
+     "tag": "release/2.4.0-RC2",
+     "language": "en",
+     "published": "2026-08-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.4.0-RC1",
+    "language": "en"
+   },
+   "visible": [
+    "r1"
+   ],
+   "preferred": "r1",
+   "hint": "",
+   "standing": {
+    "state": "newer",
+    "version": "2.3.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a package with test versions only is updated among them",
+   "releases": [
+    {
+     "file": "x2",
+     "channel": "snapshot",
+     "version": "0.3.1",
+     "tag": "snapshot/0.3.1",
+     "language": "en",
+     "published": "2026-12-01"
+    },
+    {
+     "file": "x1",
+     "channel": "snapshot",
+     "version": "0.3.0",
+     "tag": "snapshot/0.3.0",
+     "language": "en",
+     "published": "2026-11-20"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "0.3.0",
+    "language": "en"
+   },
+   "visible": [
+    "x2",
+    "x1"
+   ],
+   "preferred": "x2",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "0.3.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a dated snapshot has no rank: its number says nothing about the release published after it",
+   "releases": [
+    {
+     "file": "e1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-11-20"
+    },
+    {
+     "file": "e2",
+     "channel": "candidate",
+     "version": "2.3.0-RC2",
+     "tag": "release/2.3.0-RC2",
+     "language": "en",
+     "published": "2026-04-25"
+    },
+    {
+     "file": "e3",
+     "channel": "snapshot",
+     "version": "2.3.1-20260908",
+     "tag": "snapshot/2.3.1-20260908",
+     "language": "en",
+     "published": "2026-09-08"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.1-20260908",
+    "language": "en"
+   },
+   "visible": [
+    "e1"
+   ],
+   "preferred": "e1",
+   "hint": "",
+   "standing": {
+    "state": "incomparable",
+    "version": "2.3.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a dated snapshot that is offered stays chosen, and nothing is claimed beside a release",
+   "releases": [
+    {
+     "file": "e1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-11-20"
+    },
+    {
+     "file": "e2",
+     "channel": "candidate",
+     "version": "2.3.0-RC2",
+     "tag": "release/2.3.0-RC2",
+     "language": "en",
+     "published": "2026-04-25"
+    },
+    {
+     "file": "e3",
+     "channel": "snapshot",
+     "version": "2.3.1-20260908",
+     "tag": "snapshot/2.3.1-20260908",
+     "language": "en",
+     "published": "2026-09-08"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.3.1-20260908",
+    "language": "en"
+   },
+   "visible": [
+    "e1",
+    "e2",
+    "e3"
+   ],
+   "preferred": "e3",
+   "hint": "",
+   "standing": {
+    "state": "incomparable",
+    "version": "2.3.1-20260908",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a dated snapshot beside an up-to-date release is not named as newer",
+   "releases": [
+    {
+     "file": "e1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-11-20"
+    },
+    {
+     "file": "e2",
+     "channel": "candidate",
+     "version": "2.3.0-RC2",
+     "tag": "release/2.3.0-RC2",
+     "language": "en",
+     "published": "2026-04-25"
+    },
+    {
+     "file": "e3",
+     "channel": "snapshot",
+     "version": "2.3.1-20260908",
+     "tag": "snapshot/2.3.1-20260908",
+     "language": "en",
+     "published": "2026-09-08"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.3.0",
+    "language": "en"
+   },
+   "visible": [
+    "e1",
+    "e2",
+    "e3"
+   ],
+   "preferred": "e1",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.3.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "the only version offered is the dated snapshot on the card",
+   "releases": [
+    {
+     "file": "d1",
+     "channel": "snapshot",
+     "version": "2.4.0-20261201",
+     "tag": "snapshot/2.4.0-20261201",
+     "language": "en",
+     "published": "2026-12-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.4.0-20261201",
+    "language": "en"
+   },
+   "visible": [
+    "d1"
+   ],
+   "preferred": "d1",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.4.0-20261201",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "two dated snapshots are not compared",
+   "releases": [
+    {
+     "file": "d1",
+     "channel": "snapshot",
+     "version": "2.4.0-20261201",
+     "tag": "snapshot/2.4.0-20261201",
+     "language": "en",
+     "published": "2026-12-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.4.0-20261101",
+    "language": "en"
+   },
+   "visible": [
+    "d1"
+   ],
+   "preferred": "d1",
+   "hint": "",
+   "standing": {
+    "state": "incomparable",
+    "version": "2.4.0-20261201",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a development build has no rank",
+   "releases": [
+    {
+     "file": "x2",
+     "channel": "snapshot",
+     "version": "0.3.1",
+     "tag": "snapshot/0.3.1",
+     "language": "en",
+     "published": "2026-12-01"
+    },
+    {
+     "file": "x1",
+     "channel": "snapshot",
+     "version": "0.3.0",
+     "tag": "snapshot/0.3.0",
+     "language": "en",
+     "published": "2026-11-20"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "0.3.0-master-0123456789ab",
+    "language": "en"
+   },
+   "visible": [
+    "x2",
+    "x1"
+   ],
+   "preferred": "x2",
+   "hint": "",
+   "standing": {
+    "state": "incomparable",
+    "version": "0.3.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a version the card does not name",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": null,
+    "language": "all"
+   },
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "unreadable",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a version the card does not name, as the desktop app writes it",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "unknown",
+    "language": "all"
+   },
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "unreadable",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "the language is not changed for a newer version without it, which is named",
+   "releases": [
+    {
+     "file": "g1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "g2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "de",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "g3",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "g4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "de",
+     "published": "2025-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": "de"
+   },
+   "visible": [
+    "g1",
+    "g2",
+    "g3",
+    "g4"
+   ],
+   "preferred": "g2",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.3.0",
+    "elsewhere": "2.4.0",
+    "test": null
+   }
+  },
+  {
+   "name": "the newest version that has the installed language",
+   "releases": [
+    {
+     "file": "g1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "g2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "de",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "g3",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "g4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "de",
+     "published": "2025-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.2.0",
+    "language": "de"
+   },
+   "visible": [
+    "g1",
+    "g2",
+    "g3",
+    "g4"
+   ],
+   "preferred": "g2",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.3.0",
+    "elsewhere": "2.4.0",
+    "test": null
+   }
+  },
+  {
+   "name": "no version in the installed language",
+   "releases": [
+    {
+     "file": "g1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "g2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "de",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "g3",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2025-06-01"
+    },
+    {
+     "file": "g4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "de",
+     "published": "2025-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": "fr"
+   },
+   "visible": [
+    "g1",
+    "g2",
+    "g3",
+    "g4"
+   ],
+   "preferred": "g1",
+   "hint": "",
+   "standing": {
+    "state": "language",
+    "version": null,
+    "elsewhere": "2.4.0",
+    "test": null
+   }
+  },
+  {
+   "name": "no version in the installed language, then the language chosen before",
+   "releases": [
+    {
+     "file": "h1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "h2",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "de",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": "fr"
+   },
+   "remembered": "de",
+   "visible": [
+    "h1",
+    "h2"
+   ],
+   "preferred": "h2",
+   "hint": "",
+   "standing": {
+    "state": "language",
+    "version": null,
+    "elsewhere": "2.4.0",
+    "test": null
+   }
+  },
+  {
+   "name": "a card that names no language is not offered an older version for the sake of English",
+   "releases": [
+    {
+     "file": "k1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "k2",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "fr",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "k3",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": null
+   },
+   "visible": [
+    "k1",
+    "k2",
+    "k3"
+   ],
+   "preferred": "k1",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a card that names no language gets English where the newest version has it",
+   "releases": [
+    {
+     "file": "k1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "k4",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": null
+   },
+   "visible": [
+    "k1",
+    "k4"
+   ],
+   "preferred": "k4",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a release in another language still keeps a release from moving to a test version",
+   "releases": [
+    {
+     "file": "m1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "m2",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "m3",
+     "channel": "candidate",
+     "version": "2.5.0-RC1",
+     "tag": "release/2.5.0-RC1",
+     "language": "de",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.3.0",
+    "language": "de"
+   },
+   "visible": [
+    "m1",
+    "m2",
+    "m3"
+   ],
+   "preferred": "m2",
+   "hint": "",
+   "standing": {
+    "state": "newer",
+    "version": "2.2.0",
+    "elsewhere": "2.4.0",
+    "test": null
+   }
+  },
+  {
+   "name": "only a test version in the installed language, beside a release without it",
+   "releases": [
+    {
+     "file": "m1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "m3",
+     "channel": "candidate",
+     "version": "2.5.0-RC1",
+     "tag": "release/2.5.0-RC1",
+     "language": "de",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.3.0",
+    "language": "de"
+   },
+   "visible": [
+    "m1",
+    "m3"
+   ],
+   "preferred": "m1",
+   "hint": "",
+   "standing": {
+    "state": "language",
+    "version": null,
+    "elsewhere": "2.4.0",
+    "test": null
+   }
+  },
+  {
+   "name": "a dated snapshot beside a release in another language only",
+   "releases": [
+    {
+     "file": "o1",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "o2",
+     "channel": "snapshot",
+     "version": "2.3.1-20260908",
+     "tag": "snapshot/2.3.1-20260908",
+     "language": "de",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.3.1-20260908",
+    "language": "de"
+   },
+   "visible": [
+    "o1",
+    "o2"
+   ],
+   "preferred": "o2",
+   "hint": "",
+   "standing": {
+    "state": "incomparable",
+    "version": "2.3.1-20260908",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "no version in the installed language: the newest one is shown, not an older one in English",
+   "releases": [
+    {
+     "file": "q1",
+     "channel": "release",
+     "version": "3.0.0",
+     "tag": "release/3.0.0",
+     "language": "fr",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "q2",
+     "channel": "release",
+     "version": "2.0.0",
+     "tag": "release/2.0.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.5.0",
+    "language": "de"
+   },
+   "visible": [
+    "q1",
+    "q2"
+   ],
+   "preferred": "q1",
+   "hint": "",
+   "standing": {
+    "state": "language",
+    "version": null,
+    "elsewhere": "3.0.0",
+    "test": null
+   }
+  },
+  {
+   "name": "a version picked by hand stays",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": "all"
+   },
+   "picked": "s4",
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ],
+   "preferred": "s4",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a version picked by hand that is no longer offered gives way to the rule",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.3.0.1",
+     "tag": "release/2.3.0.1",
+     "language": "all",
+     "published": "2026-11-08"
+    },
+    {
+     "file": "s2",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "all",
+     "published": "2026-06-30"
+    },
+    {
+     "file": "s3",
+     "channel": "release",
+     "version": "2.2.1",
+     "tag": "release/2.2.1",
+     "language": "all",
+     "published": "2025-07-23"
+    },
+    {
+     "file": "s4",
+     "channel": "release",
+     "version": "2.2.0",
+     "tag": "release/2.2.0",
+     "language": "all",
+     "published": "2025-06-02"
+    },
+    {
+     "file": "s5",
+     "channel": "candidate",
+     "version": "2.3.0-RC3",
+     "tag": "release/2.3.0-RC3",
+     "language": "all",
+     "published": "2026-05-18"
+    },
+    {
+     "file": "s6",
+     "channel": "snapshot",
+     "version": "2.3.0-20260211",
+     "tag": "snapshot/2.3.0-20260211",
+     "language": "all",
+     "published": "2026-02-11"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": "all"
+   },
+   "picked": "s5",
+   "visible": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.3.0.1",
+    "elsewhere": null,
+    "test": null
+   }
   }
  ],
  "labels": [
@@ -825,6 +2513,477 @@
    "ticked": true,
    "ready": true,
    "reason": ""
+  }
+ ],
+ "ticks": [
+  {
+   "installed": true,
+   "state": "update",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": true,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "current",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": true,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "unreadable",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": true,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "incomparable",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "language",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": false,
+   "state": "none",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "incomparable",
+   "shown": {
+    "id": "master",
+    "language": "de",
+    "development": true
+   },
+   "tick": null,
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "update",
+   "shown": {
+    "id": "master",
+    "language": "de",
+    "development": true
+   },
+   "tick": null,
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "update",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": false,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": false,
+   "kept": true
+  },
+  {
+   "installed": true,
+   "state": "update",
+   "shown": {
+    "id": "release/2.2.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": false,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": false,
+   "kept": true
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": true,
+   "kept": true
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "release/2.2.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "incomparable",
+   "shown": {
+    "id": "release/2.2.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "language",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "en",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "update",
+   "shown": {
+    "id": "release/2.2.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": true,
+   "kept": false
+  },
+  {
+   "installed": false,
+   "state": "none",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": true,
+   "kept": true
+  },
+  {
+   "installed": false,
+   "state": "none",
+   "shown": {
+    "id": "release/2.2.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": true,
+   "kept": true
+  },
+  {
+   "installed": false,
+   "state": "none",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "en",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "master",
+    "language": "de",
+    "development": true
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "de",
+     "development": true
+    }
+   },
+   "ticked": true,
+   "kept": true
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "other",
+    "language": "de",
+    "development": true
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "de",
+     "development": true
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": false,
+   "state": "none",
+   "shown": {
+    "id": "other",
+    "language": "de",
+    "development": true
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "de",
+     "development": true
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "master",
+    "language": "en",
+    "development": true
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "de",
+     "development": true
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": false,
+   "state": "none",
+   "shown": {
+    "id": "release/2.3.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "de",
+     "development": true
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": false,
+   "state": "none",
+   "shown": {
+    "id": "master",
+    "language": "de",
+    "development": true
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.3.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "master",
+    "language": "",
+    "development": true
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "de",
+     "development": true
+    }
+   },
+   "ticked": true,
+   "kept": true
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "master",
+    "language": "de",
+    "development": true
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "",
+     "development": true
+    }
+   },
+   "ticked": true,
+   "kept": true
+  },
+  {
+   "installed": true,
+   "state": "newer",
+   "shown": {
+    "id": "master",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "master",
+     "language": "de",
+     "development": true
+    }
+   },
+   "ticked": false,
+   "kept": false
   }
  ]
 }

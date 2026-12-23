@@ -18,6 +18,19 @@ The EdgeTX suite core layout is verified from the actual archive; the three hist
 
 The parser accepts stored and deflated standard ZIP entries with bounded input and expansion, matching local/central records and CRC32. It refuses traversal, invalid FAT filenames, case collisions, symlinks, encrypted or unsupported archive formats, mixed package layouts and content outside policy. ZIP authenticity ultimately depends on the reviewed release catalogue and trusted release publisher.
 
+## What a package row preselects
+
+One rule decides which version a row preselects, whether the package starts ticked and what the row says about the version on the card: `preferredRelease`, `ticked` and `standing` in `src/selection.ts`, and the same functions in `standalone/core.py`. Both pass the cases in `test/selection-cases.json`.
+
+- A version or language chosen by hand stays while it is offered, until another card is chosen. Otherwise the newest version in the language on the card is preselected.
+- Versions are compared by their numbers, whatever their date: 2.3.0.1 is newer than 2.3.0, 0.2.10 newer than 0.2.9, and a release newer than its release candidates. A dated snapshot, a development build and a version that cannot be read have no rank: 2.3.1-20260908 of RFSuite for Ethos was published before 2.3.0. No update is claimed for them, and such a version stays preselected where it is still offered.
+- A release is updated to releases only. Test versions count where no release is offered, or where the version on the card is newer than every release. With "Include test versions" ticked, a newer test version beside an up-to-date release is named, but not preselected.
+- The language is not changed by itself. A newer version without it is named; if no version offered has it, the list shows the newest one in another language: the one chosen before for that package, else English, else the first.
+- An installed package starts ticked, except where installing the preselected version could be a step back or would change the language: a newer version on the card, one that cannot be compared, or no version in its language. The row then says so. A version that cannot be read is named as such and stays ticked.
+- A tick set by hand belongs to what it was given for: that version or development branch in that language. If the row has to show something else, the rule above decides again; only for a package that is not on the card does the tick pass to another version in the same language. A tick taken away stays away.
+
+The version on the card comes from the package's own files. Lua Scripts up to 2.2.0 name it in `SCRIPTS/RF2/ui.lua`, which is read only when `rf2.lua` names none. An EdgeTX suite built from source has a plain number in `lib/version.lua`; the web page takes the full name from `build.txt`, the desktop app from its own build record.
+
 ## Standalone development packages
 
 The Python standalone resolves a public branch to its displayed immutable Git commit, downloads its source archive and uses built-in reviewed transformations. It does not execute build scripts from a downloaded source tree. The generated ZIP carries development provenance and a derived SHA-256, and is verified by the native installer before any card write. Historical RF1 and early RF2 layouts use narrowly reviewed native-only policies; RF1 lives alongside RF2. Locale compilation, source-derived audio resources, version identity and built-in theme index follow the source layout. Native recovery can regenerate the original exact commit and rejects different ZIP digests. Source branches with unresolved Ethos translation markers show explicit warnings. See docs/development-builds.md.

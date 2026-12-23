@@ -65,7 +65,7 @@ export async function packageVersion(id: PackageId, bytes: Uint8Array): Promise<
       const layouts = coreLayouts.filter((layout) => entries.has(key(layout + "/lib/version.lua")));
       found = layouts.length === 1 ? suiteVersion(await text(layouts[0] + "/lib/version.lua")) : null;
     } else if (id === "lua-scripts") {
-      found = scriptsVersion(await text("SCRIPTS/RF2/rf2.lua"));
+      found = scriptsVersion(await text("SCRIPTS/RF2/rf2.lua"), await text("SCRIPTS/RF2/ui.lua"));
     } else {
       const root = findEthosRoot(new Set(entries.keys()));
       found = root === null ? null : ethosVersion(await text(root + "main.lua")).version;

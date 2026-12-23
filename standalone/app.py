@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
                   changelog_page, notes_for, release_page,
-                  preselected, recognise, visible_releases, version_label as release_label)
+                  recognise, standing, ticked as tick_for, visible_releases, version_label as release_label)
 import steps
 import theme
 from run_view import RunView
@@ -152,11 +152,13 @@ class PackageRow:
         self.words = {"candidate": t("packages.candidate"), "snapshot": t("packages.snapshot")}
         self.language_codes = {}
         self.checked = tk.BooleanVar()
-        self.touched = False
-        self.previous_file = None
+        self.tick = None  # the tick the pilot set or took away, with what it was given for (core.ticked)
+        self.picked_file = None  # the version and language chosen by hand; stays until another card is chosen
+        self.on_card = None  # the version and language on the card, with its standing in self.state
+        self.state = "none"
         # Development builds offered in the Version list (desktop only): label -> Branch.
         self.development = {}
-        self.previous_development = None
+        self.previous_development = None  # the one chosen by hand
         self.development_language = None  # the language chosen for a development build
         self.chosen_language = None  # the language chosen by hand since the card was chosen
         self.installed_language = None
@@ -172,7 +174,11 @@ class PackageRow:
         self.check = ttk.Checkbutton(self.frame, text=policy["name"], variable=self.checked,
                                      command=self.ticked, style="Package.TCheckbutton")
         self.check.grid(row=0, column=0, sticky="w")
-        ttk.Label(self.frame, textvariable=self.status, style="Muted.TLabel").grid(row=0, column=1, sticky="e")
+        self.status_label = ttk.Label(self.frame, textvariable=self.status, style="Muted.TLabel")
+        self.status_label.grid(row=0, column=1, sticky="e")
+        # A word on the installed version, where the status line needs one.
+        self.note = tk.StringVar()
+        self.note_label = ttk.Label(self.frame, textvariable=self.note, style="Muted.TLabel", wraplength=480, justify="left")
         self.hint_label = ttk.Label(self.frame, textvariable=self.hint, style="Muted.TLabel", wraplength=480)
         self.versions, self.languages = [ttk.Combobox(self.frame, state="readonly", width=26) for _ in range(2)]
         self.version_label = ttk.Label(self.frame, text=t("packages.version"), style="Panel.TLabel")
@@ -187,30 +193,48 @@ class PackageRow:
         self.changed = changed
 
     def ticked(self):
-        self.touched = True
+        self.tick = {"on": self.checked.get(), "given": self.shown(meant=True)}
         self.changed()
 
     def chosen_by_hand(self):
         """A version, a development build or a language the pilot chose is meant to be installed: it
-        ticks the package once a card is chosen. Nothing else does; the tick can be taken away again."""
+        stays chosen, and ticks the package once a card is chosen. Nothing else does; the tick can be
+        taken away again."""
+        release = self.selected()
+        self.picked_file = release["file"] if release else None
+        self.previous_development = self.selected_branch()
         if self.app.compatible(self.policy["id"]):
             self.checked.set(True)
             self.ticked()
 
+    def shown(self, meant=False):
+        """What the row shows, for core.ticked(). While the languages of a development build are looked up
+        there is none; `meant`: the one it will take if the build has it."""
+        branch, language = self.selected_branch(), self.language_codes.get(self.languages.get(), self.languages.get())
+        if branch is not None:
+            wanted = self.development_language or self.chosen_language or self.installed_language or ""
+            return {"id": branch.name, "language": language or (wanted if meant else ""), "development": True}
+        release = self.selected()
+        return {"id": release["tag"] if release else "", "language": language, "development": False}
+
+    def settle_tick(self):
+        checked, kept = tick_for(self.on_card is not None, self.state, self.shown(), self.tick)
+        self.checked.set(checked)
+        if not kept:
+            self.tick = None
+
     def forget(self):
-        """A new card: the choice goes back to the rule, as on the web page."""
-        self.previous_file = None
+        """A new card, or nothing offered any more: the choice goes back to the rule, as on the web page."""
+        self.picked_file = None
         self.previous_development = None
         self.development_language = self.chosen_language = None
-        self.touched = False
+        self.tick = None
         self.versions.set("")
+        self.languages.set("")
 
     def load(self, releases, installed, compatible, include_test):
         self.installed_language = installed[1] if installed else None
-        old = self.selected()
-        if old is None and self.previous_file:
-            old = {"file": self.previous_file}
-        kept = self.selected_branch() or self.previous_development
+        kept = self.previous_development
         self.releases = [release for release in releases if release["packageId"] == self.policy["id"]]
         self.visible = visible_releases(self.releases, include_test)
         # Only the open tab's packages; a card of the other radio system hides the package, as the web page does.
@@ -222,7 +246,7 @@ class PackageRow:
             self.border.grid_remove()  # the tick stays for when its tab is open again
             return
         self.border.grid()
-        self.status.set(t("packages.installed", version=installed[0] or t("packages.unknown")) if installed else t("packages.notInstalled") if compatible else self.policy["system"])
+        self.on_card = {"version": installed[0], "language": installed[1]} if installed else None
         for widget in (self.hint_label, self.version_label, self.language_label, self.versions, self.languages, self.footer,
                        self.notes.outer):
             widget.grid_remove()
@@ -230,30 +254,71 @@ class PackageRow:
         # They are built from source on this computer when installed.
         entries = self.app.development.get(self.policy["id"], []) if include_test else []
         self.development = {version_entry(branch, date): branch for branch, date in entries}
+        found = standing(self.visible, self.on_card)
+        if self.on_card and not self.visible and self.development:
+            found = ("incomparable", None, None, None)  # only development builds are offered
+        self.state = found[0]
+        self.show_standing(installed, found, compatible)
         if not self.visible and not self.development:
             self.hint.set(t(empty_hint(self.releases, include_test)))
-            self.hint_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+            self.hint_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+            self.forget()
             self.checked.set(False)
             self.changed()
             return
-        self.version_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self.language_label.grid(row=1, column=1, sticky="w", pady=(6, 0), padx=(8, 0))
-        self.versions.grid(row=2, column=0, sticky="ew")
-        self.languages.grid(row=2, column=1, sticky="ew", padx=(8, 0))
-        self.footer.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(7, 0))
-        self.notes.outer.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.version_label.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.language_label.grid(row=2, column=1, sticky="w", pady=(6, 0), padx=(8, 0))
+        self.versions.grid(row=3, column=0, sticky="ew")
+        self.languages.grid(row=3, column=1, sticky="ew", padx=(8, 0))
+        self.footer.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        self.notes.outer.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         self.groups = {}
         for release in self.visible:
             self.groups.setdefault(release["tag"], []).append(release)
         self.labels = {release_label(entries[0], self.words): tag for tag, entries in self.groups.items()}
         self.versions["values"] = tuple(self.labels) + tuple(self.development)
-        preferred = preferred_release(self.visible, {"version": installed[0], "language": installed[1]} if installed else None,
-                                      old["file"] if old else None, self.remembered_languages().get(self.policy["id"]))
+        preferred = preferred_release(self.visible, self.on_card, self.picked_file, self.remembered_languages().get(self.policy["id"]))
         # A development build stays chosen while it is offered (the same commit, or the same branch).
         branch = next((label for label, row in self.development.items() if kept and row.name == kept.name), None)
         self.versions.set(branch or (release_label(preferred, self.words) if preferred else next(iter(self.development))))
-        self.checked.set(preselected(installed, self.checked.get() if self.touched else None))
+        if branch or not preferred or preferred["file"] != self.picked_file:
+            self.picked_file = None
+        if not branch:
+            self.previous_development = None
         self.change_version(preferred["language"] if preferred else None)
+
+    def show_standing(self, installed, found, compatible):
+        """What the row says about the version on the card, as the web page's showStanding: the status
+        beside the name, and below it a sentence where that needs a word."""
+        state, target, elsewhere, test = found
+        label = lambda release: release_label(release, self.words)
+        self.status_label.configure(style="Update.TLabel" if state == "update" else "Muted.TLabel")
+        notes = []
+        if not installed:
+            self.status.set(t("packages.notInstalled") if compatible else self.policy["system"])
+        else:
+            version, language = installed[0], installed[1] or ""
+            if state == "update":
+                self.status.set(t("packages.updateAvailable", installed=version, version=label(target)))
+            elif state == "current":
+                self.status.set(t("packages.upToDate", version=version))
+            else:
+                self.status.set(t("packages.notReadable") if version in (None, "", UNKNOWN_VERSION) else t("packages.installed", version=version))
+            if state == "newer":
+                notes.append(t("packages.noteNewer"))
+            if state == "incomparable":
+                notes.append(t("packages.noteIncomparable"))
+            if state == "language":
+                notes.append(t("packages.noteLanguage", version=label(elsewhere), language=language))
+            elif elsewhere:
+                notes.append(t("packages.noteElsewhere", version=label(elsewhere), language=language))
+            if test:
+                notes.append(t("packages.noteTest", version=label(test)))
+        self.note.set(" ".join(notes))
+        if notes:
+            self.note_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        else:
+            self.note_label.grid_remove()
 
     def development_languages(self, branch):
         """The languages the commit provides, as the Master / Branches dialog finds them; None while
@@ -263,10 +328,8 @@ class PackageRow:
     def change_version(self, language=None):
         branch = self.selected_branch()
         if branch is not None:
-            self.previous_development = branch
             rows = [{"language": lang} for lang in (self.development_languages(branch) or ())]
         else:
-            self.previous_development = None
             rows = self.groups.get(self.labels.get(self.versions.get()), [])
         languages = tuple(dict.fromkeys(r["language"] for r in rows))
         current = self.language_codes.get(self.languages.get(), self.languages.get())
@@ -283,8 +346,10 @@ class PackageRow:
 
     def language_chosen(self):
         """The pilot chose a language by hand: remembered for this package (the web page: updater.packageLanguages)."""
-        self.change_language()
         self.chosen_language = self.language_codes.get(self.languages.get(), self.languages.get())
+        if self.selected_branch() is not None:
+            self.development_language = self.chosen_language
+        self.change_language()
         i18n.store_setting("packageLanguages", {**self.remembered_languages(), self.policy["id"]: self.chosen_language})
 
     @staticmethod
@@ -297,16 +362,14 @@ class PackageRow:
         if self.selected_branch() is not None:
             languages = self.development_languages(self.selected_branch())
             failed = self.app.language_lists.get((self.policy["id"], self.selected_branch().commit)) == "failed"
-            if languages:
-                self.development_language = self.language_codes.get(self.languages.get(), self.languages.get())
             self.metadata.set(t("packages.developmentBuild") if languages is not None else
                               t("development.languagesUnavailable") if failed else t("development.loadingLanguages"))
             self.notes.show(self.policy, development=self.versions.get())
         elif release:
             self.notes.show(self.policy, release["tag"])
-            self.previous_file = release["file"]
             size = f"{release['size'] / (1024 * 1024):.1f} MiB"
             self.metadata.set(size + ("" if release["channel"] == "release" else " | " + t("packages.testVersion")))
+        self.settle_tick()
         self.changed()
 
     def on_tab(self):
@@ -722,8 +785,8 @@ class App:
         kept = (self.store, self.info, self.pending, self.include_test.get(), self.log.get("1.0", "end-1c"))
         self.kept_tab = self.system_tab.get()
         self.kept_sources = dict(self.source_tabs)
-        rows = {row.policy["id"]: (row.selected()["file"] if row.selected() else row.previous_file, row.checked.get(), row.touched,
-                                   row.selected_branch() or row.previous_development, row.development_language, row.chosen_language)
+        rows = {row.policy["id"]: (row.picked_file, row.tick,
+                                   row.previous_development, row.development_language, row.chosen_language)
                 for row in self.rows}
         progress = (self.progress["value"], self.progress["maximum"])
         status = self.status.get()
@@ -734,10 +797,8 @@ class App:
         self.include_test.set(kept[3])
         for row in self.rows:
             if row.policy["id"] in rows:
-                row.previous_file, checked, row.touched, row.previous_development, row.development_language, row.chosen_language = rows[row.policy["id"]]
+                row.picked_file, row.tick, row.previous_development, row.development_language, row.chosen_language = rows[row.policy["id"]]
                 row.versions.set("")  # the next render takes the kept choice, not the fresh default
-                if row.touched:
-                    row.checked.set(checked)
         self.progress.configure(value=progress[0], maximum=progress[1])
         self.status.set(status)
         self.source.set(self.source_text())
@@ -900,7 +961,7 @@ class App:
                     for row in self.rows:
                         if row.policy["id"] == value:
                             row.checked.set(False)
-                            row.touched = True
+                            row.ticked()
                     continue
                 if event == "view":
                     method, args, values = value

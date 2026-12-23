@@ -125,7 +125,7 @@ class DevelopmentVersions(unittest.TestCase):
         self.settle(lambda: "lua-scripts" in self.app.development)
         row = self.row("edgetx-suite")
         row.versions.set("master (1234567, 2026-12-01)")
-        row.change_version()
+        row.versions.event_generate("<<ComboboxSelected>>")
         return row
 
     def test_a_failed_language_lookup_is_not_repeated(self):
@@ -153,7 +153,7 @@ class DevelopmentVersions(unittest.TestCase):
         self.settle(lambda: "lua-scripts" in self.app.development)
         row = self.row()
         row.versions.set("master (1234567, 2026-12-01)")
-        row.change_version()
+        row.versions.event_generate("<<ComboboxSelected>>")
         self.settle(lambda: row.selected_development() is not None)
         for other in self.app.rows:
             other.checked.set(False)
@@ -210,7 +210,7 @@ class DevelopmentVersions(unittest.TestCase):
             row = self.choose_master()
             self.settle(lambda: row.selected_development() is not None)
             row.languages.set("de")
-            row.change_language()
+            row.languages.event_generate("<<ComboboxSelected>>")
             self.app.render()
             self.assertEqual(self.row("edgetx-suite").selected_development()[1], "de")
             self.app.language.set("Deutsch")
@@ -245,7 +245,7 @@ class DevelopmentVersions(unittest.TestCase):
             self.settle(lambda: "lua-scripts" in self.app.development)
             row = self.row()
             row.versions.set("master (1234567, 2026-12-01)")
-            row.change_version()
+            row.versions.event_generate("<<ComboboxSelected>>")
             self.settle(lambda: row.selected_development() is not None)
             self.assertIsNone(row.selected(), "a development entry is no release")
             self.assertEqual(str(row.download["state"]), "disabled", "no ZIP to save for a development entry")

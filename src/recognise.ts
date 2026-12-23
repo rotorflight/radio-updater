@@ -15,17 +15,25 @@ function version(text: string | null, patterns: RegExp[]): string | null {
 /** RFSuite for EdgeTX: `<layout>/lib/version.lua` (M.MAJOR, M.MINOR, M.PATCH). */
 export const suiteVersion = (versionLua: string | null) =>
   version(versionLua, [/M\.MAJOR\s*=\s*(\d+)/, /M\.MINOR\s*=\s*(\d+)/, /M\.PATCH\s*=\s*(\d+)/]);
+/** A suite built from source has a plain number in lib/version.lua; build.txt ("<16 hex digits>-<version>")
+ * names the build behind it, for example 0.3.1-master-0123456789ab. Any other build.txt changes nothing. */
+function suiteBuildVersion(plain: string | null, build: string | null): string | null {
+  const named = pick(build, /^[0-9a-f]{16}-([0-9][0-9A-Za-z.-]{0,80})$/);
+  return plain && named?.startsWith(plain + "-") ? named : plain;
+}
 /** RFSuite for Ethos: scripts/rfsuite/main.lua (major, minor, revision and an optional suffix).
  * The published releases write the whole version into the suffix (suffix = "2.3.1-20260908"
- * beside revision = 0); a suffix that is a version of its own is the version. */
+ * beside revision = 0); a suffix that is a version of its own is the version. 2.1 and the first
+ * candidates of 2.2.0 name it as config.Version instead. */
 export function ethosVersion(mainLua: string | null): { version: string | null; suffix: string | null } {
   const plain = version(mainLua, [/\bmajor\s*=\s*(\d+)/, /\bminor\s*=\s*(\d+)/, /\brevision\s*=\s*(\d+)/]);
   const suffix = pick(mainLua, /\bsuffix\s*=\s*"([^"]*)"/);
   if (plain && suffix && /^\d+\.\d+/.test(suffix)) return { version: suffix, suffix };
-  return { version: plain ? plain + (suffix ? (suffix.startsWith("-") ? suffix : "-" + suffix) : "") : null, suffix };
+  return { version: plain ? plain + (suffix ? (suffix.startsWith("-") ? suffix : "-" + suffix) : "") : pick(mainLua, /config\.Version\s*=\s*"([^"]+)"/), suffix };
 }
-/** Rotorflight Lua Scripts: SCRIPTS/RF2/rf2.lua (luaVersion). */
-export const scriptsVersion = (rf2Lua: string | null) => pick(rf2Lua, /luaVersion\s*=\s*"([^"]+)"/);
+/** Rotorflight Lua Scripts: SCRIPTS/RF2/rf2.lua (luaVersion), up to 2.2.0 SCRIPTS/RF2/ui.lua (LUA_VERSION). */
+export const scriptsVersion = (rf2Lua: string | null, uiLua: string | null = null) =>
+  pick(rf2Lua, /luaVersion\s*=\s*"([^"]+)"/) ?? pick(uiLua, /LUA_VERSION\s*=\s*"([^"]+)"/);
 /** What a recognition knows from the folders it listed: the card root always, then SCRIPTS and
  * SCRIPTS/TOOLS (or scripts on Ethos), each a handful of entries. A name in a listed folder is
  * answered from the listing; anything else is looked up on the card, as the kind expected, and
@@ -133,19 +141,24 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
         if (here === "directory" || await card.has(layout, "directory")) result.leftovers.push(layout);
         continue;
       }
+      const build = (await card.text(layout + "/build.txt"))?.trim() || null;
       layouts.push({ id: "edgetx-suite", layout,
-        version: suiteVersion(info),
+        version: suiteBuildVersion(suiteVersion(info), build),
         language: pick(await card.text(layout + "/lib/system_locale.lua"), /local BAKED\s*=\s*"([\w-]+)"/),
-        build: (await card.text(layout + "/build.txt"))?.trim() || null });
+        build });
     }
     const active = layouts.find((installed) => entry?.toLowerCase().includes(key(installed.layout!))) ?? layouts[0];
     if (active) {
       result.packages.push(active);
       for (const inactive of layouts) if (inactive !== active) result.leftovers.push(inactive.layout!);
     }
-    const rf2 = await card.has("SCRIPTS/RF2", "directory") ? await card.text("SCRIPTS/RF2/rf2.lua") : null;
-    if (rf2 !== null) result.packages.push({ id: "lua-scripts", version: scriptsVersion(rf2), language: "all", build: null });
-    else if (await card.has("SCRIPTS/RF2", "directory")) result.leftovers.push("SCRIPTS/RF2");
+    if (await card.has("SCRIPTS/RF2", "directory")) {
+      const rf2 = await card.text("SCRIPTS/RF2/rf2.lua");
+      // Only a card whose rf2.lua names no version is asked for the older file.
+      const ui = scriptsVersion(rf2) === null ? await card.text("SCRIPTS/RF2/ui.lua") : null;
+      if (rf2 !== null || ui !== null) result.packages.push({ id: "lua-scripts", version: scriptsVersion(rf2, ui), language: "all", build: null });
+      else result.leftovers.push("SCRIPTS/RF2");
+    }
   } else if (result.system === "Ethos") {
     const layout = "scripts/rfsuite";
     await card.list("scripts");

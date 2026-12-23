@@ -188,20 +188,97 @@ def version_label(release, words=None):
     return release["version"] + (f" ({words[channel]})" if channel in ("candidate", "snapshot") else "")
 
 
-def preferred_release(visible, installed=None, previous_file=None, remembered=None):
-    """The kept choice, else the installed version and language, else the installed language, else the
+def _rank(version):
+    """What a version's text says about its age: its numbers and the candidate's number (none: after every
+    candidate). None for a text without a rank: a dated snapshot (its number names a coming release, not
+    what was published before it), a development build, a version that cannot be read. The Lua Scripts
+    wrote "2.0 - 240229" up to 2.1.0; there the date only follows the number."""
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)*)(?:[-.]RC([0-9]+)| - [0-9]{6})?", version, re.I) if version and len(version) <= 81 else None
+    if not match:
+        return None
+    numbers = [int(part) for part in match[1].split(".")]
+    while numbers and numbers[-1] == 0:
+        numbers.pop()  # 2.3 and 2.3.0 are the same version
+    return numbers, (0, int(match[2])) if match[2] else (1, 0)
+
+
+def compare_versions(a, b):
+    """Above 0 when a is the newer version, below 0 when it is the older one, 0 for the same one, None
+    when that is not known."""
+    x, y = _rank(a), _rank(b)
+    return None if x is None or y is None else (x > y) - (x < y)
+
+
+def _is_newer(a, b):
+    return (compare_versions(a, b) or 0) > 0
+
+
+def _newest(releases):
+    """The highest version, whatever its date; of those without a rank the first in the list, and only
+    if there is no other."""
+    best = None
+    for release in releases:
+        if _rank(release["version"]) and (best is None or _is_newer(release["version"], best["version"])):
+            best = release
+    return best or next(iter(releases), None)
+
+
+def _target_for(offered, version=None, visible=None):
+    """The version of `offered` meant for a card that holds `version`: the newest release. Test versions
+    count only where no release is offered or the card's version is newer than all of them, so a release
+    never moves to a test version by itself. A version without a rank stays where it is offered.
+    visible: every version shown, of which `offered` may be those in one language."""
+    release, highest = (_newest([r for r in rows if r.get("channel") == "release"]) for rows in (offered, offered if visible is None else visible))
+    if version and not _rank(version):
+        return next((r for r in offered if r["version"] == version), None) or release or (None if highest else _newest(offered))
+    return release if highest and not _is_newer(version, highest["version"]) else _newest(offered)
+
+
+def _in_language(visible, language):
+    """The versions in the card's language; all of them when the card names none."""
+    return [r for r in visible if r.get("language") in (language, "all")] if language else visible
+
+
+def standing(visible, installed=None):
+    """How the version on the card stands to those offered: (state, target, elsewhere, test).
+    state: "none", "update", "current", "newer" (than all of them), "incomparable" (one of the two has no
+    rank), "unreadable" (the card names no version) or "language" (none meant for the card is in its language).
+    target: the version meant for the card, in its language. elsewhere: a newer version that is not
+    offered in that language. test: a newer test version beside an up-to-date release, while test
+    versions are shown."""
+    if not installed or not visible:
+        return "none", None, None, None
+    version, own = installed.get("version"), _in_language(visible, installed.get("language"))
+    target, overall = _target_for(own, version, visible), _target_for(visible, version)
+    if not target:
+        return "language", None, overall, None
+    elsewhere = overall if _is_newer(overall["version"], target["version"]) and _is_newer(overall["version"], version) else None
+    # Every version text starts with a digit; anything else says that there is none.
+    if not version or not re.match(r"[0-9]", version):
+        return "unreadable", target, elsewhere, None
+    order = compare_versions(target["version"], version)
+    # The same text is the same version; without a rank it is the newest one only where nothing else is
+    # offered as a release.
+    same = order == 0 or (order is None and target["version"] == version and target is _newest(own)
+                          and not any(r.get("channel") == "release" for r in visible))
+    if not same:
+        return "incomparable" if order is None else "update" if order > 0 else "newer", target, elsewhere, None
+    return "current", target, elsewhere, _newest([r for r in own if r.get("channel") != "release" and _is_newer(r["version"], version)])
+
+
+def preferred_release(visible, installed=None, picked=None, remembered=None):
+    """The version picked by hand, else the one meant for the card in the installed language, else the
     newest version in the language the pilot once chose for this package (`remembered`), else in English.
     A version without the remembered language is not passed over for an older one that has it."""
-    newest = next((r for r in visible if r.get("language") in ("en", "all")), visible[0] if visible else None)
     version, language = (installed or {}).get("version"), (installed or {}).get("language")
-    for test in (lambda r: previous_file is not None and r.get("file") == previous_file,
-                 lambda r: r.get("version") == version and r.get("language") == language,
-                 lambda r: r.get("language") == language,
-                 lambda r: r.get("tag") == visible[0].get("tag") and r.get("language") == remembered):
-        found = next((r for r in visible if test(r)), None)
-        if found:
-            return found
-    return newest
+    best = _target_for(visible, version)
+    english = [r for r in visible if r.get("language") in ("en", "all")]
+    return (next((r for r in visible if picked is not None and r.get("file") == picked), None)
+            or (_target_for(_in_language(visible, language), version, visible) if language else None)
+            or next((r for r in visible if r.get("tag") == best.get("tag") and r.get("language") == remembered), None)
+            or next((r for r in visible if r.get("tag") == best.get("tag") and r.get("language") == "en"), None)
+            # What is on the card is not offered an older version for the sake of English.
+            or (best if installed else _target_for(english, version, visible)) or best)
 
 
 def install_reason(card, tab, pending, offline, ticked, ready):
@@ -223,9 +300,26 @@ def install_reason(card, tab, pending, offline, ticked, ready):
     return "" if ready else "reason.notReady"
 
 
-def preselected(installed, previous=None):
-    """A package already on the card starts ticked; a choice the pilot made is kept."""
-    return bool(installed) if previous is None else previous
+def ticked(installed, state, shown, tick=None):
+    """Whether a package is ticked, and whether the pilot's own tick still counts: (ticked, kept).
+    shown: what the row shows, {"id": a version's tag or a development build's branch, "language": "" while
+    that is looked up, "development": bool}. tick: {"on": bool, "given": what the row showed when the pilot
+    set it or took it away}, or None.
+    Without a tick of the pilot's, a package on the card is ticked, unless what the list offers could be a
+    step back, is in another language or is a development build. A tick taken away stays away. A tick the
+    pilot set holds for what it was given for; for a package that is not on the card also for another
+    version in the same language."""
+    if tick and not tick["on"]:
+        return False, True
+    if tick:
+        given = tick["given"]
+        language = given["language"] == shown["language"]
+        development = given.get("development", False), shown.get("development", False)
+        if given["id"] == shown["id"] and development[0] == development[1] and (language or not given["language"] or not shown["language"]):
+            return True, True
+        if not installed and language and not any(development):
+            return True, True
+    return bool(installed) and not shown.get("development", False) and state not in ("newer", "incomparable", "language"), False
 
 
 def channel(tag):

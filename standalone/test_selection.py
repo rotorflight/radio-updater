@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from core import empty_hint, install_reason, preferred_release, preselected, version_label, visible_releases
+from core import empty_hint, install_reason, preferred_release, standing, ticked, version_label, visible_releases
 
 CASES = json.loads((Path(__file__).resolve().parents[1] / "test" / "selection-cases.json").read_text(encoding="utf-8"))
 
@@ -14,9 +14,12 @@ class Selection(unittest.TestCase):
             with self.subTest(case["name"]):
                 visible = visible_releases(case["releases"], case["includeTest"])
                 self.assertEqual([r["file"] for r in visible], case["visible"])
-                chosen = preferred_release(visible, case["installed"], remembered=case.get("remembered"))
+                chosen = preferred_release(visible, case["installed"], case.get("picked"), case.get("remembered"))
                 self.assertEqual(chosen["file"] if chosen else None, case["preferred"])
                 self.assertEqual(empty_hint(case["releases"], case["includeTest"]), case["hint"])
+                state, *found = standing(visible, case["installed"])
+                self.assertEqual(dict(zip(("state", "version", "elsewhere", "test"), [state] + [r and r["version"] for r in found])),
+                                 case["standing"])
 
     def test_labels(self):
         for label in CASES["labels"]:
@@ -26,10 +29,9 @@ class Selection(unittest.TestCase):
         for case in CASES["reasons"]:
             self.assertEqual(install_reason(**{name: value for name, value in case.items() if name != "reason"}), case["reason"], case)
 
-    def test_preselection(self):
-        self.assertTrue(preselected(("1.0.0", "en")))
-        self.assertFalse(preselected(None))
-        self.assertFalse(preselected(("1.0.0", "en"), False))
+    def test_ticks(self):
+        for case in CASES["ticks"]:
+            self.assertEqual(ticked(case["installed"], case["state"], case["shown"], case["tick"]), (case["ticked"], case["kept"]), case)
 
 
 if __name__ == "__main__":

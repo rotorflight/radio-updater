@@ -29,7 +29,7 @@ The desktop app finds the radio's card by itself. It can also install a branch, 
 - Models, preferences and logs stay as they are. The folders of a package are replaced as a whole, so keep your own files in the user folders of the package.
 - Every release download is checked against its published SHA-256 before anything is written to the card. A development build is packed on your computer from the downloaded source, which has no published checksum.
 - An interrupted installation can be resumed: connect the card again and choose **Resume installation**. If the updater asks for the original ZIP, choose **Resume using original ZIP**.
-- Release candidates and snapshots are listed after ticking **Include test versions**.
+- The newest version in the installed language is preselected, and each package says whether an update is available. Release candidates and snapshots are listed after ticking **Include test versions**; they are preselected only where no release is offered, or where the card already holds something newer than the releases offered.
 - A ZIP you already have can be installed on the **Local ZIP** tab.
 
 ## Development

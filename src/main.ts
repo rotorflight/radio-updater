@@ -1,10 +1,11 @@
-import type { Catalog, PackageId, Progress, Release } from "./model.js";
+import type { Catalog, InstalledPackage, PackageId, Progress, Release } from "./model.js";
 import { arrayBuffer } from "./hash.js";
 import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
 import { bestBuild, type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
 import { edgetxAdvice, edgetxLevel, type EdgetxLevel, policies, policyFor } from "./policies.js";
-import { emptyHint, installReason, preferredRelease, preselected, versionLabel, visibleReleases } from "./selection.js";
+import type { Shown, Standing, Tick } from "./selection.js";
+import { emptyHint, installReason, preferredRelease, standing, ticked, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
 import { type CardSession, type CatalogueSource, UpdaterService } from "./service.js";
 import { SourceMissing } from "./transaction.js";
@@ -40,7 +41,10 @@ const packageLanguages: Record<string, string> = (() => {
     return Object.fromEntries(Object.entries(stored && typeof stored === "object" ? stored : {}).filter(([, value]) => typeof value === "string")) as Record<string, string>;
   } catch { return {}; }
 })();
-const choices = new Map<PackageId, { release: Release; checked: boolean }>();
+/** What a row installs. `picked`: the version or language was chosen by hand and stays until another card
+ * is chosen; `tick`: the tick the pilot set or took away (also after an installation), with what it was given for. */
+const choices = new Map<PackageId, { release: Release; checked: boolean; picked: boolean; tick: Tick | null }>();
+const shownOf = (release: Release): Shown => ({ id: release.tag, language: release.language });
 // The radio system whose steps and packages are shown: the recognised card's, else the last one
 // chosen, else EdgeTX simply as the first in alphabetical order. The same rule as the desktop app.
 type SystemTab = "EdgeTX" | "Ethos";
@@ -362,6 +366,34 @@ function option(value: string, text: string) {
 function field(name: string, element: HTMLElement) {
   const label = document.createElement("label"); label.textContent = name; label.append(element); return label;
 }
+const labelOf = (release: Pick<Release, "channel" | "version">) => versionLabel(release, { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") });
+/** What the head of a package says about the version on the card, in `status`, and the sentence below
+ * it where that needs a word; null when it needs none. */
+function showStanding(status: HTMLElement, installed: InstalledPackage, found: Standing): HTMLElement | null {
+  const version = installed.version ?? t("packages.unknown"), language = installed.language ?? "";
+  status.classList.toggle("update", found.state === "update");
+  if (found.state === "update") {
+    // The arrow is for the eye; a screen reader gets the words.
+    const values = { installed: version, version: labelOf(found.target!) };
+    const seen = document.createElement("span"), spoken = document.createElement("span");
+    seen.ariaHidden = "true"; seen.textContent = t("packages.updateAvailable", values);
+    spoken.className = "visually-hidden"; spoken.textContent = t("packages.updateSpoken", values);
+    status.replaceChildren(seen, spoken);
+  } else {
+    status.textContent = found.state === "current" ? t("packages.upToDate", { version }) :
+      installed.version === null || installed.version === UNKNOWN_VERSION ? t("packages.notReadable") : t("packages.installed", { version });
+  }
+  const notes: string[] = [];
+  if (found.state === "newer") notes.push(t("packages.noteNewer"));
+  if (found.state === "incomparable") notes.push(t("packages.noteIncomparable"));
+  if (found.state === "language") notes.push(t("packages.noteLanguage", { version: labelOf(found.elsewhere!), language }));
+  else if (found.elsewhere) notes.push(t("packages.noteElsewhere", { version: labelOf(found.elsewhere), language }));
+  if (found.test) notes.push(t("packages.noteTest", { version: labelOf(found.test) }));
+  if (!notes.length) return null;
+  const note = document.createElement("p"); note.className = "muted standing-note"; note.textContent = notes.join(" ");
+  return note;
+}
+
 function renderPackages() {
   const list = el("packages"); list.replaceChildren();
   const ids = Object.keys(policies) as PackageId[];
@@ -383,8 +415,11 @@ function renderPackages() {
     const name = document.createElement("label"), checkbox = document.createElement("input");
     checkbox.type = "checkbox"; name.append(checkbox, document.createTextNode(policyFor(id).name));
     const status = document.createElement("span"); status.className = "installed";
-    status.textContent = installed ? t("packages.installed", { version: installed.version ?? t("packages.unknown") }) : session ? t("packages.notInstalled") : policyFor(id).system;
+    const found = standing(available, installed);
+    const note = installed ? showStanding(status, installed, found) : null;
+    if (!installed) status.textContent = session ? t("packages.notInstalled") : policyFor(id).system;
     head.append(name, status); row.append(head);
+    if (note) row.append(note);
     if (!available.length) {
       choices.delete(id); checkbox.disabled = true;
       const explanation = document.createElement("p"); explanation.className = "muted";
@@ -401,11 +436,13 @@ function renderPackages() {
       list.append(row); continue;
     }
     const previous = choices.get(id);
-    const preferred = preferredRelease(available, installed, previous?.release.file, packageLanguages[id])!;
-    let choice = { release: preferred, checked: preselected(installed, previous?.checked) };
+    const picked = previous?.picked ? previous.release.file : null;
+    const preferred = preferredRelease(available, installed, picked, packageLanguages[id])!;
+    const now = ticked(!!installed, found.state, shownOf(preferred), previous?.tick);
+    const choice = { release: preferred, checked: now.ticked, picked: preferred.file === picked, tick: now.kept ? previous!.tick : null };
     choices.set(id, choice);
     checkbox.checked = choice.checked;
-    checkbox.addEventListener("change", () => { choice.checked = checkbox.checked; updateAvailability(); });
+    checkbox.addEventListener("change", () => { choice.checked = checkbox.checked; choice.tick = { on: choice.checked, given: shownOf(choice.release) }; updateAvailability(); });
     const versions = document.createElement("select"), languages = document.createElement("select");
     versions.dataset.field = "version"; languages.dataset.field = "language";
     const groups = new Map<string, Release[]>();
@@ -429,14 +466,15 @@ function renderPackages() {
         releases.find((release) => release.language === "en")?.language ?? releases[0].language;
       changeLanguage();
     };
-    for (const [tag, entries] of groups) versions.append(option(tag, versionLabel(entries[0], { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") })));
+    for (const [tag, entries] of groups) versions.append(option(tag, labelOf(entries[0])));
     if (includeTest) for (const entry of developmentOptions(id)) versions.append(entry);
     versions.value = preferred.tag;
     // A version or language chosen by hand is meant to be installed: it ticks the package, where the
     // pilot could tick it. Nothing else does; the pilot can take the tick away again.
     const chosen = () => {
+      choice.picked = true;
       if (!compatible(id)) return;
-      choice.checked = checkbox.checked = true; updateAvailability();
+      choice.checked = checkbox.checked = true; choice.tick = { on: true, given: shownOf(choice.release) }; updateAvailability();
     };
     versions.addEventListener("change", () => { changeVersion(); chosen(); }); languages.addEventListener("change", () => {
       changeLanguage(); chosen();
@@ -620,7 +658,7 @@ async function installSelected(signal: AbortSignal) {
     verified.push(release.asset + " (" + t(verifiedBy === "github" ? catalogueSource === "github" ? "verify.shortGithub" : "verify.shortBoth" : "verify.shortCatalogue") + ")");
     await service.install(release, bytes, progress, signal);
     installedNow++;
-    const choice = choices.get(release.packageId); if (choice) choice.checked = false;
+    const choice = choices.get(release.packageId); if (choice) { choice.checked = false; choice.tick = { on: false, given: shownOf(choice.release) }; }
     await refreshCard();
   }
   finishProgress(t("status.complete")); view.done();
@@ -631,7 +669,7 @@ async function installSelected(signal: AbortSignal) {
  * detected from the ZIP itself. */
 function localReady() { return !!session && !session.pending && session.card.system === systemTab; }
 /** The version shown for a local ZIP; "unknown" when its own files name none. */
-const localVersion = (release: Release) => release.version === UNKNOWN_VERSION ? t("packages.unknown") : versionLabel(release, { candidate: t("packages.candidate"), snapshot: t("packages.snapshot") });
+const localVersion = (release: Release) => release.version === UNKNOWN_VERSION ? t("packages.unknown") : labelOf(release);
 /** What was found in a local ZIP, read-only, the same lines as the desktop app shows. */
 function showLocalFound(found: LocalZip | null) {
   const box = el("local-found");
