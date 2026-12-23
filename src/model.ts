@@ -51,6 +51,9 @@ export interface InstalledPackage {
   language: string | null;
   build: string | null;
   layout?: string;
+  /** Something about it could not be read (its language, its build, which of two layouts runs), so it is
+   * not compared and not ticked by itself. */
+  uncertain?: true;
 }
 
 export interface CardInfo {

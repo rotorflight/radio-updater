@@ -246,7 +246,8 @@ class PackageRow:
             self.border.grid_remove()  # the tick stays for when its tab is open again
             return
         self.border.grid()
-        self.on_card = {"version": installed[0], "language": installed[1]} if installed else None
+        self.on_card = {"version": installed[0], "language": installed[1],
+                        "uncertain": self.policy["id"] in (self.app.info or {}).get("uncertain", ())} if installed else None
         for widget in (self.hint_label, self.version_label, self.language_label, self.versions, self.languages, self.footer,
                        self.notes.outer):
             widget.grid_remove()
@@ -308,6 +309,8 @@ class PackageRow:
                 notes.append(t("packages.noteNewer"))
             if state == "incomparable":
                 notes.append(t("packages.noteIncomparable"))
+            if state == "uncertain":
+                notes.append(t("packages.noteUncertain"))
             if state == "language":
                 notes.append(t("packages.noteLanguage", version=label(elsewhere), language=language))
             elif elsewhere:

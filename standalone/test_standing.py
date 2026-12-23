@@ -72,6 +72,12 @@ class StandingRow(unittest.TestCase):
                 self.assertEqual(self.shown(), (status, note, version, language, ticked))
                 self.assertEqual(str(self.row().status_label["style"]), "Update.TLabel" if status.startswith("Update") else "Muted.TLabel")
 
+    def test_a_package_that_could_not_be_read_in_full_is_not_ticked(self):
+        self.card("2.3.0.1", "en")
+        self.app.info["uncertain"] = {"edgetx-suite"}
+        self.app.render()
+        self.assertEqual(self.shown(), (t("packages.installed", version="2.3.0.1"), t("packages.noteUncertain"), "2.3.0.1", "en", False))
+
     def test_only_a_choice_by_hand_outlives_a_redraw(self):
         self.card("2.2.0", "en")
         self.app.catalog.releases = [row for row in self.app.catalog.releases if row["version"] != "2.3.0.1"] + [

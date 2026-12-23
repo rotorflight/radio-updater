@@ -410,6 +410,19 @@ try {
       await page.locator("#include-test").uncheck();
       check(await version.inputValue() === newest.tag && !await box.isChecked(), "hidden again, no older version takes over its tick");
     }
+    // A suite whose language file is there but cannot be read: no claim, no tick.
+    await page.evaluate(async () => {
+      const { BrowserCardStore } = await import("/app/browser-store.js");
+      const plain = BrowserCardStore.prototype.read;
+      BrowserCardStore.prototype.read = async function (path) { if (path.endsWith("/lib/system_locale.lua")) throw new DOMException("not readable", "NotReadableError"); return plain.call(this, path); };
+    });
+    await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 0\nM.PATCH = 1\n", "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "de"' });
+    await page.locator("#include-test").check();
+    await card(named(newest.version));
+    const suite = page.locator('[data-package="edgetx-suite"]');
+    check(await suite.locator(".installed").textContent() === fill("packages.installed", { version: "0.0.1" }) && await suite.locator(".standing-note").textContent() === EN["packages.noteUncertain"] &&
+      !await suite.locator("input[type=checkbox]").isChecked(), "an installed suite whose language cannot be read claims no update and is not ticked");
+    await page.locator("#include-test").uncheck();
     await card("rf2 = {}");
     check(JSON.stringify(await shown()) === JSON.stringify({ status: EN["packages.notReadable"], note: "", chosen: newest.tag, ticked: true }), "a version that cannot be read is said so, and stays ticked");
     await context.close();

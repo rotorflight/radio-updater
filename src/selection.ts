@@ -4,7 +4,7 @@ import type { Channel, Release } from "./model.js";
 
 const channelOrder: Record<Channel, number> = { release: 0, candidate: 1, snapshot: 2, local: 3 };
 
-export interface Installed { version?: string | null; language?: string | null }
+export interface Installed { version?: string | null; language?: string | null; uncertain?: boolean }
 
 // Numbers compare as numbers of any length (as digit strings), text without regard to case;
 // the Python side uses the same key.
@@ -92,8 +92,9 @@ const inLanguage = (visible: Release[], language?: string | null) =>
   language ? visible.filter((release) => release.language === language || release.language === "all") : visible;
 
 /** How the version on the card stands to those offered. "newer": than all of them; "incomparable": one of
- * the two has no rank; "unreadable": the card names no version; "language": none meant for the card is in its language. */
-export type StandingState = "none" | "update" | "current" | "newer" | "incomparable" | "unreadable" | "language";
+ * the two has no rank; "unreadable": the card names no version; "uncertain": something else about the
+ * package could not be read; "language": none meant for the card is in its language. */
+export type StandingState = "none" | "update" | "current" | "newer" | "incomparable" | "unreadable" | "uncertain" | "language";
 export interface Standing {
   state: StandingState;
   /** The version meant for the card, in its language. */
@@ -109,6 +110,7 @@ export function standing(visible: Release[], installed?: Installed | null): Stan
   const target = targetFor(own, version, visible), overall = targetFor(visible, version);
   if (!target) return { state: "language", elsewhere: overall };
   const elsewhere = overall && isNewer(overall.version, target.version) && isNewer(overall.version, version) ? overall : undefined;
+  if (installed.uncertain) return { state: "uncertain", target, elsewhere };
   // Every version text starts with a digit; anything else says that there is none.
   if (!version || !/^[0-9]/.test(version)) return { state: "unreadable", target, elsewhere };
   const order = compareVersions(target.version, version);
@@ -151,8 +153,8 @@ export interface Shown { id: string; language: string; development?: boolean }
 /** The tick the pilot set or took away, and what the row showed then. */
 export interface Tick { on: boolean; given: Shown }
 /** Whether a package is ticked, and whether the pilot's own tick still counts. Without one, a package on
- * the card is ticked, unless what the list offers could be a step back, is in another language or is a
- * development build. A tick taken away stays away. A tick the pilot set holds for what it was given for;
+ * the card is ticked, unless what the list offers could be a step back, is or may be in another language or
+ * is a development build. A tick taken away stays away. A tick the pilot set holds for what it was given for;
  * for a package that is not on the card also for another version in the same language. */
 export function ticked(installed: boolean, state: StandingState, shown: Shown, tick?: Tick | null): { ticked: boolean; kept: boolean } {
   if (tick && !tick.on) return { ticked: false, kept: true };
@@ -161,5 +163,5 @@ export function ticked(installed: boolean, state: StandingState, shown: Shown, t
     if (given.id === shown.id && !!given.development === !!shown.development && (language || !given.language || !shown.language)) return { ticked: true, kept: true };
     if (!installed && language && !development) return { ticked: true, kept: true };
   }
-  return { ticked: installed && !shown.development && state !== "newer" && state !== "incomparable" && state !== "language", kept: false };
+  return { ticked: installed && !shown.development && state !== "newer" && state !== "incomparable" && state !== "uncertain" && state !== "language", kept: false };
 }

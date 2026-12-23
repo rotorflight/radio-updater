@@ -72,22 +72,24 @@ test("Ethos 2.1 names its version as config.Version, read from the same file", a
 const { "SCRIPTS/RF2/rf2.lua": _named, ...withoutScripts } = fieldCardFiles;
 const described = [
   // [files, path, what the card is taken for when it cannot be read, and when it is a folder]: package, version, language, build
-  [{ ...withoutScripts, "SCRIPTS/RF2/ui.lua": "ui" }, "SCRIPTS/RF2/ui.lua", ["lua-scripts", null, "all", null], null],
+  [{ ...fieldCardFiles, "SCRIPTS/RF2/rf2.lua": "rf2 = {}", "SCRIPTS/RF2/ui.lua": "ui" }, "SCRIPTS/RF2/ui.lua", ["lua-scripts", null, "all", null], ["lua-scripts", null, "all", null]],
+  // Without an rf2.lua only a ui.lua that names a version is an installed package.
+  [{ ...withoutScripts, "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.0"' }, "SCRIPTS/RF2/ui.lua", null, null, "lua-scripts"],
   [fieldCardFiles, "SCRIPTS/RF2/rf2.lua", ["lua-scripts", null, "all", null], null],
   [{ ...fieldCardFiles, "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "SCRIPTS/RF2/rf2.lua", ["lua-scripts", null, "all", null], ["lua-scripts", "2.2.0", "all", null]],
   [fieldCardFiles, "SCRIPTS/RFSUITE/core/lib/version.lua", ["edgetx-suite", null, "en", "059fe7cd"], null],
-  [fieldCardFiles, "SCRIPTS/RFSUITE/core/build.txt", ["edgetx-suite", "0.3.1", "en", null], ["edgetx-suite", "0.3.1", "en", null]],
-  [fieldCardFiles, "SCRIPTS/RFSUITE/core/lib/system_locale.lua", ["edgetx-suite", "0.3.1", null, "059fe7cd"], ["edgetx-suite", "0.3.1", null, "059fe7cd"]],
+  [fieldCardFiles, "SCRIPTS/RFSUITE/core/build.txt", ["edgetx-suite", "0.3.1", "en", null, "uncertain"], ["edgetx-suite", "0.3.1", "en", null]],
+  [fieldCardFiles, "SCRIPTS/RFSUITE/core/lib/system_locale.lua", ["edgetx-suite", "0.3.1", null, "059fe7cd", "uncertain"], ["edgetx-suite", "0.3.1", null, "059fe7cd"]],
   [fieldCardFiles, "SCRIPTS/TOOLS/rfsuite.lua", ["edgetx-suite", "0.3.1", "en", "059fe7cd"], ["edgetx-suite", "0.3.1", "en", "059fe7cd"]],
   [fieldEthosFiles, "scripts/rfsuite/main.lua", ["ethos-suite", null, "en", null], null]
 ];
 const leftover = { "lua-scripts": "SCRIPTS/RF2", "edgetx-suite": "SCRIPTS/RFSUITE/core", "ethos-suite": "scripts/rfsuite" };
-const taken = (info, id) => { const found = info.packages.find((entry) => entry.id === id); return found ? [found.id, found.version, found.language, found.build] : null; };
+const taken = (info, id) => { const found = info.packages.find((entry) => entry.id === id); return found ? [found.id, found.version, found.language, found.build, ...(found.uncertain ? ["uncertain"] : [])] : null; };
 
-for (const [files, path, unreadable, folder] of described) test("recognition goes on without " + path + (files["SCRIPTS/RF2/ui.lua"] && path.endsWith("rf2.lua") ? " beside an older ui.lua" : ""), async () => {
+for (const [files, path, unreadable, folder, id = unreadable[0]] of described) test("recognition goes on without " + path + (files["SCRIPTS/RF2/ui.lua"] && files["SCRIPTS/RF2/rf2.lua"] ? " beside the other version file" : ""), async () => {
   const card = await countingCard(files), plain = card.read.bind(card), lookup = card.kind.bind(card);
   card.read = async (name) => { if (name === path) throw new DOMException("not readable", "NotReadableError"); return plain(name); };
-  assert.deepEqual(taken(await recognise(card), unreadable[0]), unreadable, "there, but not readable");
+  assert.deepEqual(taken(await recognise(card), id), unreadable, "there, but not readable");
   // The card is pulled out during that read: from then on nothing is found on it, or no lookup works.
   for (const lost of [() => null, () => { throw new DOMException("gone", "NotReadableError"); }]) {
     let gone = false;
@@ -101,8 +103,8 @@ for (const [files, path, unreadable, folder] of described) test("recognition goe
   // A folder of that name, through the browser's own store.
   const { [path]: _file, ...others } = files;
   const info = await recognise(new BrowserCardStore(countingRoot({ ...others, [path + "/own.txt"]: "the pilot's" }).root));
-  assert.deepEqual(taken(info, unreadable[0]), folder, "a folder of that name");
-  if (!folder) assert(info.leftovers.includes(leftover[unreadable[0]]), "named as left over, not as installed");
+  assert.deepEqual(taken(info, id), folder, "a folder of that name");
+  if (!folder) assert(info.leftovers.includes(leftover[id]), "named as left over, not as installed");
 });
 
 test("whether a file is still there is asked of the card, not of the listing made before", async () => {
@@ -127,6 +129,26 @@ test("whether a file is still there is asked of the card, not of the listing mad
   card.read = async (path) => { if (path === entry) { gone = true; throw new DOMException("gone", "NotReadableError"); } return gone ? null : plain(path); };
   card.kind = async () => null;
   await assert.rejects(recognise(card), { name: "NotReadableError" });
+});
+
+test("a ui.lua that names no version is no installed package without an rf2.lua", async () => {
+  const info = await recognise(await countingCard({ ...withoutScripts, "SCRIPTS/RF2/ui.lua": "-- the pilot's own" }));
+  assert.equal(taken(info, "lua-scripts"), null);
+  assert.deepEqual(info.leftovers, ["SCRIPTS/RF2"]);
+});
+
+test("with two suites on the card and an entry that cannot be read, which one runs is uncertain", async () => {
+  const entry = "SCRIPTS/TOOLS/rfsuite.lua";
+  const card = await countingCard({ ...fieldCardFiles, "SCRIPTS/TOOLS/rfsuite-core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n" }), plain = card.read.bind(card);
+  assert.deepEqual(taken(await recognise(card), "edgetx-suite"), ["edgetx-suite", "0.3.1", "en", "059fe7cd"]);
+  card.read = async (name) => { if (name === entry) throw new DOMException("not readable", "NotReadableError"); return plain(name); };
+  assert.deepEqual(taken(await recognise(card), "edgetx-suite"), ["edgetx-suite", "0.3.1", "en", "059fe7cd", "uncertain"]);
+});
+
+test("an Ethos suite whose audio folder cannot be listed has an uncertain language", async () => {
+  const card = await countingCard(fieldEthosFiles), plain = card.list.bind(card);
+  card.list = async (path) => { if (path === "scripts/rfsuite/audio") throw new DOMException("not readable", "NotReadableError"); return plain(path); };
+  assert.deepEqual(taken(await recognise(card), "ethos-suite"), ["ethos-suite", "2.3.0", null, null, "uncertain"]);
 });
 
 test("an Ethos suite whose audio folder is a file names no language", async () => {

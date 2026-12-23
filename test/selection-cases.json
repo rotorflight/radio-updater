@@ -2260,6 +2260,150 @@
    }
   },
   {
+   "name": "an installed package whose language could not be read: no update is claimed",
+   "releases": [
+    {
+     "file": "u1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "u2",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "u3",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.3.0",
+    "language": null,
+    "uncertain": true
+   },
+   "visible": [
+    "u1",
+    "u2",
+    "u3"
+   ],
+   "preferred": "u1",
+   "hint": "",
+   "standing": {
+    "state": "uncertain",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "an installed package whose build could not be read is not called up to date",
+   "releases": [
+    {
+     "file": "u1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "u2",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "u3",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.4.0",
+    "language": "de",
+    "uncertain": true
+   },
+   "visible": [
+    "u1",
+    "u2",
+    "u3"
+   ],
+   "preferred": "u2",
+   "hint": "",
+   "standing": {
+    "state": "uncertain",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "neither the version nor all else of the installed package could be read",
+   "releases": [
+    {
+     "file": "u1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "u2",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "de",
+     "published": "2026-01-01"
+    },
+    {
+     "file": "u3",
+     "channel": "release",
+     "version": "2.3.0",
+     "tag": "release/2.3.0",
+     "language": "en",
+     "published": "2026-01-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": null,
+    "language": null,
+    "uncertain": true
+   },
+   "visible": [
+    "u1",
+    "u2",
+    "u3"
+   ],
+   "preferred": "u1",
+   "hint": "",
+   "standing": {
+    "state": "uncertain",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
    "name": "a version picked by hand stays",
    "releases": [
     {
@@ -2984,6 +3128,37 @@
    },
    "ticked": false,
    "kept": false
+  },
+  {
+   "installed": true,
+   "state": "uncertain",
+   "shown": {
+    "id": "release/2.4.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": null,
+   "ticked": false,
+   "kept": false
+  },
+  {
+   "installed": true,
+   "state": "uncertain",
+   "shown": {
+    "id": "release/2.4.0",
+    "language": "de",
+    "development": false
+   },
+   "tick": {
+    "on": true,
+    "given": {
+     "id": "release/2.4.0",
+     "language": "de",
+     "development": false
+    }
+   },
+   "ticked": true,
+   "kept": true
   }
  ]
 }

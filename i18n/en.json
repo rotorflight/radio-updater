@@ -44,6 +44,7 @@
  "packages.notReadable": "Installed version not readable",
  "packages.noteNewer": "The installed version is newer than the versions offered for this card. Tick the package only if you want to go back.",
  "packages.noteIncomparable": "The installed version cannot be compared with the versions offered here. Tick the package to replace it.",
+ "packages.noteUncertain": "Not everything about the installed package could be read, for example its language. Check version and language before you tick the package.",
  "packages.noteLanguage": "Version {version} is not offered in the installed language ({language}). Tick the package to install it in another language.",
  "packages.noteElsewhere": "Version {version} is not offered in the installed language ({language}).",
  "packages.noteTest": "Test version {version} is available.",

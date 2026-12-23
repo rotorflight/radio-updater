@@ -44,6 +44,7 @@
  "packages.notReadable": "Installierte Version nicht lesbar",
  "packages.noteNewer": "Die installierte Version ist neuer als die für diese Karte angebotenen. Hake das Paket nur an, wenn du zurückgehen willst.",
  "packages.noteIncomparable": "Die installierte Version lässt sich nicht mit den hier angebotenen vergleichen. Hake das Paket an, um sie zu ersetzen.",
+ "packages.noteUncertain": "Nicht alles am installierten Paket ließ sich lesen, zum Beispiel seine Sprache. Prüfe Version und Sprache, bevor du das Paket anhakst.",
  "packages.noteLanguage": "Version {version} gibt es nicht in der installierten Sprache ({language}). Hake das Paket an, um es in einer anderen Sprache zu installieren.",
  "packages.noteElsewhere": "Version {version} gibt es nicht in der installierten Sprache ({language}).",
  "packages.noteTest": "Testversion {version} ist verfügbar.",

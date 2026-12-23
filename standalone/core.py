@@ -242,7 +242,8 @@ def _in_language(visible, language):
 def standing(visible, installed=None):
     """How the version on the card stands to those offered: (state, target, elsewhere, test).
     state: "none", "update", "current", "newer" (than all of them), "incomparable" (one of the two has no
-    rank), "unreadable" (the card names no version) or "language" (none meant for the card is in its language).
+    rank), "unreadable" (the card names no version), "uncertain" (something else about the package could not be
+    read) or "language" (none meant for the card is in its language).
     target: the version meant for the card, in its language. elsewhere: a newer version that is not
     offered in that language. test: a newer test version beside an up-to-date release, while test
     versions are shown."""
@@ -253,6 +254,8 @@ def standing(visible, installed=None):
     if not target:
         return "language", None, overall, None
     elsewhere = overall if _is_newer(overall["version"], target["version"]) and _is_newer(overall["version"], version) else None
+    if installed.get("uncertain"):
+        return "uncertain", target, elsewhere, None
     # Every version text starts with a digit; anything else says that there is none.
     if not version or not re.match(r"[0-9]", version):
         return "unreadable", target, elsewhere, None
@@ -319,7 +322,7 @@ def ticked(installed, state, shown, tick=None):
             return True, True
         if not installed and language and not any(development):
             return True, True
-    return bool(installed) and not shown.get("development", False) and state not in ("newer", "incomparable", "language"), False
+    return bool(installed) and not shown.get("development", False) and state not in ("newer", "incomparable", "uncertain", "language"), False
 
 
 def channel(tag):
@@ -1250,19 +1253,14 @@ class CardView:
             note(f"{path} could not be read, the recognition goes on without it: {error}")
             return unreadable if kind == expected else not_there
 
-    def version_text(self, path):
-        """A file that says a package is there and names its version: None when there is no such file,
-        UNREADABLE when there is one that cannot be read."""
+    def evidence(self, path):
+        """A file's text; None when there is no such file, UNREADABLE when there is one that cannot be read."""
         return self.describing(path, "file", self.text, None, UNREADABLE)
 
-    def detail(self, path):
-        """A file that only adds to what is known of a package; one that cannot be read adds nothing."""
-        return self.describing(path, "file", self.text, None, None)
-
     def names(self, path):
-        """The names in a folder that only adds to what is known of a package."""
+        """The names in a folder; none when there is no such folder, None when there is one that cannot be listed."""
         self.go()
-        return self.describing(path, "directory", self.store.list, [], [])
+        return self.describing(path, "directory", self.store.list, [], None)
 
 
 def identify(store, stop=None):
@@ -1295,36 +1293,48 @@ def recognise(store, stop=None):
     system = result["system"]
     value = _value
     packages = result["packages"]
-    candidates = []
+    # Packages of which something could not be read (the language, the build, which of two layouts runs):
+    # they are not compared and not ticked by themselves.
+    uncertain = result["uncertain"] = set()
+    candidates, unread = [], set()
     if system == "EdgeTX":
         # SCRIPTS and SCRIPTS/TOOLS are listed once: they say which of the layouts, the entry and the
         # Lua Scripts are there at all, so none of them is looked up on its own.
         card.list("SCRIPTS")
         card.list("SCRIPTS/TOOLS")
-        entry = card.detail("SCRIPTS/TOOLS/rfsuite.lua") or ""
+        entry = card.evidence("SCRIPTS/TOOLS/rfsuite.lua") or ""
         for layout in CORE_LAYOUTS:
             # Older layouts are still read where they are there: the entry may start one of them.
             if card.known(layout) in (None, "file"):
                 continue
-            info = card.version_text(layout + "/lib/version.lua")
+            info = card.evidence(layout + "/lib/version.lua")
             if info is not None:
-                candidates.append((layout, suite_version(info) or "unknown",
-                                   value(card.detail(layout + "/lib/system_locale.lua"), r'local BAKED\s*=\s*"([\w-]+)"')))
+                locale = card.evidence(layout + "/lib/system_locale.lua")
+                candidates.append((layout, suite_version(info) or "unknown", value(locale, r'local BAKED\s*=\s*"([\w-]+)"')))
+                if locale == UNREADABLE:
+                    unread.add(layout)
         if candidates:
             selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
             packages["edgetx-suite"] = selected[1:]
+            if selected[0] in unread or (entry == UNREADABLE and len(candidates) > 1):
+                uncertain.add("edgetx-suite")
         rf2 = card.kind("SCRIPTS/RF2") == "directory"
-        scripts_text = card.version_text("SCRIPTS/RF2/rf2.lua") if rf2 else None
-        legacy_text = card.version_text("SCRIPTS/RF2/ui.lua") if rf2 and scripts_text != UNREADABLE else None  # not beside an rf2.lua that cannot be read
-        if scripts_text is not None or legacy_text is not None:
+        scripts_text = card.evidence("SCRIPTS/RF2/rf2.lua") if rf2 else None
+        # Only a card whose rf2.lua names no version is asked for the older file; not one whose rf2.lua cannot be read.
+        legacy_text = card.evidence("SCRIPTS/RF2/ui.lua") if rf2 and scripts_text != UNREADABLE and not scripts_version(scripts_text) else None
+        # An rf2.lua is the package's; a ui.lua alone only if it names the package's version.
+        if scripts_text is not None or scripts_version(None, legacy_text):
             packages["lua-scripts"] = (scripts_version(scripts_text, legacy_text) or "unknown", "all")
         elif card.kind("SCRIPTS/TOOLS/rf.lua") == "file":
             packages["lua-scripts"] = ("RF 1.x", "all")
     if system == "Ethos":
         card.list("scripts")
-        main = card.version_text("scripts/rfsuite/main.lua")
+        main = card.evidence("scripts/rfsuite/main.lua")
         if main is not None:
-            languages = [name for name, kind in card.names("scripts/rfsuite/audio")
+            audio = card.names("scripts/rfsuite/audio")
+            if audio is None:
+                uncertain.add("ethos-suite")
+            languages = [name for name, kind in audio or ()
                          if kind == "directory" and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", name)]
             packages["ethos-suite"] = (ethos_version(main) or "unknown",
                                        languages[0] if len(languages) == 1 else None)
@@ -1340,7 +1350,9 @@ def recognise(store, stop=None):
         for directory in directories:
             if card.known(directory) in (None, "file"):
                 continue
-            record = card.detail(directory + "/rotorflight-build.json")
+            record = card.evidence(directory + "/rotorflight-build.json")
+            if record == UNREADABLE and package in packages:
+                uncertain.add(package)
             if not record:
                 continue
             try:

@@ -386,6 +386,7 @@ function showStanding(status: HTMLElement, installed: InstalledPackage, found: S
   const notes: string[] = [];
   if (found.state === "newer") notes.push(t("packages.noteNewer"));
   if (found.state === "incomparable") notes.push(t("packages.noteIncomparable"));
+  if (found.state === "uncertain") notes.push(t("packages.noteUncertain"));
   if (found.state === "language") notes.push(t("packages.noteLanguage", { version: labelOf(found.elsewhere!), language }));
   else if (found.elsewhere) notes.push(t("packages.noteElsewhere", { version: labelOf(found.elsewhere), language }));
   if (found.test) notes.push(t("packages.noteTest", { version: labelOf(found.test) }));
