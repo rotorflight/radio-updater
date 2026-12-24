@@ -18,8 +18,8 @@ self.addEventListener("install", (event) => {
     // The catalogue too, so the first visit is enough to open offline. A failure here only
     // means there is no offline copy yet; the page still works online.
     try {
-      const response = await fetch(new Request(CATALOGUE, { cache: "reload" }));
-      if (response.ok) await cache.put(CATALOGUE, response);
+      const response = await fetch(new Request(CATALOGUE, { cache: "reload" })), whole = response.ok && await readWhole(response);
+      if (whole) await cache.put(CATALOGUE, whole);
     } catch { /* offline during install */ }
   }));
   self.skipWaiting();
@@ -56,8 +56,25 @@ function offlineCopy(lost) {
 }
 
 const SILENT_AFTER_MS = 15_000; // a catalogue that delivers nothing for this long counts as a lost connection
+const MAX_CATALOGUE_BYTES = 8 * 1024 * 1024; // the page reads no more either (src/catalog.ts)
 
-/** The live catalogue once it is here as a whole, else the last copy, else what the server said. */
+/** The answer once it is here as a whole; null if it has no body or more than the page reads. */
+async function readWhole(response, alive = () => {}) {
+  if (!response.body) return null;
+  const reader = response.body.getReader(), parts = [];
+  for (let size = 0; ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_CATALOGUE_BYTES) { reader.cancel().catch(() => {}); return null; }
+    parts.push(value);
+    alive();
+  }
+  return new Response(new Blob(parts), { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
+/** The live catalogue once it is here as a whole, else the last copy, else what the server said (502 for an
+ * answer without a body or too large). */
 async function catalogue(event) {
   const stalled = new AbortController();
   let timer;
@@ -66,14 +83,10 @@ async function catalogue(event) {
   try {
     const response = await fetch(event.request, { signal: stalled.signal });
     if (!response.ok) return await offlineCopy(false) ?? response;
-    const reader = response.body.getReader(), parts = [];
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value);
-      alive();
-    }
-    const whole = new Response(new Blob(parts), { status: response.status, statusText: response.statusText, headers: response.headers }), copy = whole.clone();
+    const whole = await readWhole(response, alive);
+    // Without a body or too large, it is still an answer: not asked for again, and it does not replace the copy.
+    if (!whole) return await offlineCopy(false) ?? new Response(null, { status: 502, statusText: "No usable catalogue" });
+    const copy = whole.clone();
     event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(CATALOGUE, copy)));
     return whole;
   } catch { return await offlineCopy(true) ?? Response.error(); }

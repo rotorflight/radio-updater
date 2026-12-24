@@ -95,8 +95,9 @@ test("a build downloads a ZIP again after a lost connection, and not after a wro
   const { fetcher } = mock(), [asset] = await discoverOfficialAssets({ requireDigest: true, fetcher }); let count = 0;
   const { bytes } = await downloadOfficialAsset(asset, async () => ++count < 3 ? lost() : new Response(fixtures[0].bytes), { pauses: [1, 1] });
   assert.deepEqual([count, bytes.length], [3, fixtures[0].bytes.length]);
+  const changed = fixtures[0].bytes.slice(); changed[0] ^= 1; // the same size, so that only the digest is wrong
   count = 0;
-  await assert.rejects(downloadOfficialAsset(asset, async () => { count++; return new Response(fixtures[1].bytes); }, { pauses: [1, 1] }));
+  await assert.rejects(downloadOfficialAsset(asset, async () => { count++; return new Response(changed); }, { pauses: [1, 1] }), /GitHub asset verification failed/);
   assert.equal(count, 1);
 });
 
