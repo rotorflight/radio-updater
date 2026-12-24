@@ -25,8 +25,8 @@ export function suiteVersion(versionLua: string | null): string | null {
 }
 /** A suite built from source has only its number in lib/version.lua; build.txt ("<16 hex digits>-<version>")
  * names the build behind it, for example 0.3.1-master-0123456789ab. The desktop app up to 0.1.10 wrote only
- * the first three numbers there. It also counts where lib/version.lua names no version. Any other build.txt
- * changes nothing. */
+ * the first three numbers there. Where lib/version.lua names no version, only the name of a build from source
+ * counts. A build.txt that names neither that number nor such a build changes nothing. */
 function suiteBuildVersion(plain: string | null, build: string | null): string | null {
   const named = pick(build, /^[0-9a-f]{16}-([0-9][0-9A-Za-z.-]{0,80})$/);
   // Only a build from source ends in its commit; a release whose version file cannot be read stays unknown.

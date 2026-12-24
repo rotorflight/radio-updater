@@ -1,1 +1,1 @@
-- A tick taken away from a package stays away until another card is chosen, also when the package offered no version in between, for example while test versions were hidden. The web page no longer ticks a development build of RFSuite for EdgeTX whose version file cannot be read.
+- A tick taken away from a package stays away until a card is chosen again, also when the package offered no version in between, for example while test versions were hidden. The web page no longer ticks a development build of RFSuite for EdgeTX whose version file cannot be read.

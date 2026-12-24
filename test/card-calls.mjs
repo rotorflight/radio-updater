@@ -193,7 +193,7 @@ test("a suite with a fourth number or a candidate is read as such from the card,
 
 test("a build from source whose version file names nothing is named by its build.txt; a release stays unknown", async () => {
   const core = "SCRIPTS/RFSUITE/core/", file = core + "lib/version.lua";
-  for (const [build, version] of [["0123456789abcdef-0.3.1-master-0123456789ab", "0.3.1-master-0123456789ab"], ["0123456789abcdef-2.4.0-RC1-master-0123456789ab", "2.4.0-RC1-master-0123456789ab"],
+  for (const [build, version] of [["0123456789abcdef-0.3.1-master-0123456789ab", "0.3.1-master-0123456789ab"], ["0123456789abcdef-2.4.0-RC1-master-0123456789ab", "2.4.0-RC1-master-0123456789ab"], ["0123456789abcdef-2.4.0.1-master-0123456789ab", "2.4.0.1-master-0123456789ab"],
     ["0123456789abcdef-0.3.1", null], ["0123456789abcdef-2.4.0.1", null], ["0123456789abcdef-2.4.0-RC1", null], ["0123456789abcdef-0.4.0-20260908", null], ["059fe7cd", null]]) {
     const files = { ...fieldCardFiles, [core + "build.txt"]: build + "\n" }, card = await countingCard(files), plain = card.read.bind(card);
     card.read = async (path) => { if (path === file) throw new DOMException("not readable", "NotReadableError"); return plain(path); };

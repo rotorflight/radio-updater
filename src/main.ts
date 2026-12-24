@@ -406,7 +406,7 @@ function renderPackages() {
   }
   for (const id of ids) {
     if (session && session.card.system !== "unknown" && policyFor(id).system !== session.card.system) {
-      choices.delete(id); continue;
+      choices.delete(id); takenAway.delete(id); continue;
     }
     if (!onTab(id)) continue; // the choice stays for when its tab is open again
     const installed = session?.card.packages.find((p) => p.id === id);

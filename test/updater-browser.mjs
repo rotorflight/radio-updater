@@ -430,6 +430,29 @@ try {
       check(!await tick.isChecked(), "offered again, the tick the pilot took away stays away");
       await test.uncheck(); await card(named(newest.version)); await test.check();
       check(await tick.isChecked(), "another card starts over");
+      // The page reads the card again after an action that failed, here a local ZIP that is no package.
+      const readAgain = async (system) => {
+        await page.locator("#tab-local").click();
+        await page.locator("#local-file").setInputFiles({ name: "local.zip", mimeType: "application/zip", buffer: Buffer.from(zipFiles({ "README.md": "x" })) });
+        await page.locator("#install-local").click();
+        await page.waitForFunction((system) => !document.querySelector("#choose-card").disabled && document.querySelector("#card-name").textContent.endsWith("| " + system), system);
+        await page.locator("#tab-download").click();
+      };
+      const remove = (path) => page.evaluate(async (path) => {
+        const names = path.split("/"), name = names.pop();
+        let folder = await navigator.storage.getDirectory();
+        for (const part of names) folder = await folder.getDirectoryHandle(part);
+        await folder.removeEntry(name);
+      }, path);
+      await tick.uncheck(); await test.uncheck();
+      await readAgain("EdgeTX"); await test.check();
+      check(!await tick.isChecked(), "the same card read again, the tick taken away stays away");
+      await test.uncheck();
+      await remove("RADIO/radio.yml"); await seed(page, { "radio.bin": "x" });
+      await readAgain("Ethos");
+      await remove("radio.bin"); await seed(page, { "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n" });
+      await page.locator("#tab-ethos").click(); await readAgain("EdgeTX"); await page.locator("#tab-edgetx").click(); await test.check();
+      check(await tick.isChecked(), "read as a card of the other system in between, the row starts over");
       await test.uncheck(); await page.unroute("**/catalog.json");
       await page.locator("#refresh-catalog").click(); await waitOperation(page);
     }
