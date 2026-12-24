@@ -410,6 +410,29 @@ try {
       await page.locator("#include-test").uncheck();
       check(await version.inputValue() === newest.tag && !await box.isChecked(), "hidden again, no older version takes over its tick");
     }
+    // A tick taken away stays away while the row has nothing to offer: here the catalogue holds test versions of the suite only.
+    {
+      const rows = catalog.releases.filter((release) => release.packageId !== "edgetx-suite" || release.channel !== "release");
+      if (!rows.some((release) => release.packageId === "edgetx-suite")) {
+        const first = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.language === "en"), number = first.version + "-RC1";
+        rows.push({ ...first, tag: "release/" + number, version: number, channel: "candidate", asset: first.asset.replace(first.version, number), file: first.file.replace(first.version, number) });
+      }
+      await page.route("**/catalog.json", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...catalog, releases: rows }) }));
+      await page.locator("#refresh-catalog").click(); await waitOperation(page);
+      const test = page.locator("#include-test"), tick = page.locator('[data-package="edgetx-suite"] input[type=checkbox]');
+      await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 0\nM.PATCH = 1\n", "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "en"' });
+      await card(named(newest.version)); await test.check();
+      check(await tick.isChecked(), "a suite with test versions only is ticked for its update");
+      await tick.uncheck(); await test.uncheck();
+      check(await tick.isDisabled() && !await tick.isChecked(), "without test versions its row offers nothing");
+      await page.locator("#ui-language").selectOption("de"); await page.locator("#ui-language").selectOption("en");
+      await test.check();
+      check(!await tick.isChecked(), "offered again, the tick the pilot took away stays away");
+      await test.uncheck(); await card(named(newest.version)); await test.check();
+      check(await tick.isChecked(), "another card starts over");
+      await test.uncheck(); await page.unroute("**/catalog.json");
+      await page.locator("#refresh-catalog").click(); await waitOperation(page);
+    }
     // A suite whose language file is there but cannot be read: no claim, no tick.
     await page.evaluate(async () => {
       const { BrowserCardStore } = await import("/app/browser-store.js");

@@ -224,7 +224,8 @@ class PackageRow:
             self.tick = None
 
     def forget(self):
-        """A new card, or nothing offered any more: the choice goes back to the rule, as on the web page."""
+        """A new card, or nothing offered any more (load() then keeps a tick taken away): the choice goes back
+        to the rule, as on the web page."""
         self.picked_file = None
         self.previous_development = None
         self.development_language = self.chosen_language = None
@@ -263,7 +264,9 @@ class PackageRow:
         if not self.visible and not self.development:
             self.hint.set(t(empty_hint(self.releases, include_test)))
             self.hint_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+            taken_away = self.tick if self.tick and not self.tick["on"] else None
             self.forget()
+            self.tick = taken_away  # as on the web page, a tick taken away stays away until another card is chosen
             self.checked.set(False)
             self.changed()
             return

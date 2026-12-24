@@ -124,6 +124,28 @@ class StandingRow(unittest.TestCase):
         self.include_test(True)
         self.assertEqual((self.shown()[2], self.shown()[4]), ("2.4.0-RC2", True))
 
+    def test_a_tick_taken_away_outlives_an_empty_row_until_another_card_is_chosen(self):
+        releases = self.app.catalog.releases
+        self.app.catalog.releases = [dict(releases[0], tag="release/2.4.0-RC1", version="2.4.0-RC1", file="rc1")]
+        self.include_test(True)
+        self.card("2.3.0", "en")
+        self.assertTrue(self.row().checked.get())
+        self.row().check.invoke()
+        self.include_test(False)
+        self.app.render()
+        self.assertEqual((self.row().versions.get(), self.row().checked.get()), ("", False), "nothing is offered")
+        self.include_test(True)
+        self.assertEqual((self.shown()[2], self.shown()[4]), ("2.4.0-RC1", False), "taken away it stays away")
+        self.app.render()
+        self.assertFalse(self.row().checked.get())
+        self.row().check.invoke()
+        self.assertTrue(self.row().checked.get(), "the pilot can set it again")
+        self.row().check.invoke()
+        self.include_test(False)
+        self.card("2.3.0", "en")
+        self.include_test(True)
+        self.assertTrue(self.row().checked.get(), "another card starts over")
+
     def test_a_development_build_that_was_only_shown_gives_way_to_a_release(self):
         releases, self.app.catalog.releases = self.app.catalog.releases, []
         self.app.language_lists = {("edgetx-suite", "a" * 40): ("en",)}  # nothing is looked up
