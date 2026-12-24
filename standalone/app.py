@@ -1,6 +1,7 @@
 """Rotorflight's portable Python desktop updater."""
 from datetime import datetime
 from pathlib import Path
+import http.client
 import json
 import os
 import queue
@@ -10,9 +11,11 @@ import threading
 import time
 import webbrowser
 import tkinter as tk
+import zipfile
+import zlib
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
+from core import (assert_archive, Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
                   changelog_page, notes_for, release_page,
                   recognise, standing, ticked as tick_for, visible_releases, version_label as release_label)
 import steps
@@ -1482,8 +1485,8 @@ class App:
 
             def recover():
                 # Only asked for when a file is neither staged nor in place: the release again from
-                # its source, or the development build's kept ZIP; both are checked against the
-                # SHA-256 in the journal. Otherwise the pilot is asked for the file, as before.
+                # its source, or a development build's kept ZIP or its commit built again; all are checked
+                # against the SHA-256 in the journal. Otherwise the pilot is asked for the file, as before.
                 kept = self.catalog.kept(original)
                 if kept is not None:
                     return kept
@@ -1491,7 +1494,25 @@ class App:
                     self.events.put(("log", t("recovery.downloading", asset=original["asset"])))
                     self.tell_view("enter", "download")
                     return self.catalog.download(remote, installer.check_cancel)
-                return cached_development_zip(original)
+                kept = cached_development_zip(original)
+                if kept is not None or not source or source["builder"] != DEVELOPMENT_BUILDER:
+                    return kept
+                self.events.put(("log", t("development.building", branch=source["branch"], commit=source["commit"][:7])))
+                try:
+                    data = built_again()
+                    # Another system may pack the same files into other bytes.
+                    assert_archive(original, data)
+                    return data
+                except (OSError, ValueError, http.client.HTTPException, zipfile.BadZipFile, zlib.error) as error:
+                    # No connection, one that broke off, a commit that is gone, or not the same file.
+                    self.events.put(("log", str(error) or type(error).__name__))
+                    return None
+
+            def built_again():
+                # The kind of the source stands in the package's own record, so it belongs to the same bytes.
+                branch = Branch(source["branch"], source["commit"], kind=source.get("kind", "branch"),
+                                fork="headRepository" in source, source=source.get("headRepository", ""))
+                return download_and_build(self.catalog.policies, original["packageId"], branch, source["language"], self.report)[1]
 
             def run():
                 self.tell_view("begin", **self.package_about(original), way="resume", journal=tx["phase"])
@@ -1500,8 +1521,7 @@ class App:
                 elif rebuild:
                     data = cached_development_zip(original)
                     if data is None:
-                        _, data = download_and_build(self.catalog.policies, original["packageId"],
-                            Branch(source["branch"], source["commit"]), source["language"], self.report)
+                        data = built_again()
                 elif tx["phase"] == "staging":
                     self.tell_view("enter", "download")
                     data = kept_zip if kept_zip is not None else self.catalog.download(remote, installer.check_cancel)

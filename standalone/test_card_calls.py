@@ -2,6 +2,7 @@
 the Cancel button: an action stops after the current file or step, the same as on the web page.
 The numbers before are those of 0.1.5 on the same cards; the tests hold the new numbers, never a
 timing."""
+import json
 from pathlib import Path
 import tempfile
 import threading
@@ -133,6 +134,16 @@ class CardCalls(unittest.TestCase):
     def test_a_ui_lua_that_names_no_version_is_no_installed_package_without_an_rf2_lua(self):
         store = self.card({**{name: text for name, text in FIELD_CARD.items() if name != "SCRIPTS/RF2/rf2.lua"}, "SCRIPTS/RF2/ui.lua": "-- the pilot's own"})
         self.assertNotIn("lua-scripts", recognise(store)["packages"])
+
+    def test_rotorflight_1_on_the_card_is_no_installed_package(self):
+        record = json.dumps(dict(format=1, repository="rotorflight/rotorflight-lua-scripts", branch="RF-1.0.x", commit="b" * 40, builder="rf-development-1",
+                                 layout="rf1", language="all", version="1.0-RF-1.0.x-" + "b" * 12))
+        old = {"SCRIPTS/TOOLS/rf.lua": "rf tool", "SCRIPTS/RF/ui.lua": "ui", "SCRIPTS/RF/rotorflight-build.json": record}
+        without = {name: text for name, text in FIELD_CARD.items() if "rf2" not in name.lower()}
+        for files, installed in (({**without, **old}, None), ({**FIELD_CARD, **old}, ("2.3.0", "all"))):
+            store = self.card(files)
+            self.assertEqual(recognise(store)["packages"].get("lua-scripts"), installed)
+            self.assertEqual(store.calls["read"], 7 if installed else 5, "nothing of it is read")
 
     def test_with_two_suites_an_entry_that_cannot_be_read_leaves_uncertain_which_one_runs(self):
         store = self.card({**FIELD_CARD, "SCRIPTS/TOOLS/rfsuite-core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"})

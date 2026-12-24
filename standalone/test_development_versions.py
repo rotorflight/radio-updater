@@ -1,23 +1,26 @@
 """Master and the official branches in each package's Version list (desktop app): offered only
 with test versions, discovered in the background, built and installed through the installer."""
 import gc
+import http.client
 from pathlib import Path
 import tempfile
 import time
 import tkinter as tk
+from tkinter import messagebox
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import development_ui
 import i18n
 from app import App, catalogue_path
 from core import CardStore, Catalogue, Installer, recognise
 from development import Branch, build_archive
-from self_test import EDGE_CARD, populate
-from test_development import LUA, SHA, source_archive
+from self_test import EDGE_CARD, FaultStore, populate
+from test_development import LUA, RF1, SHA, source_archive
 
 MASTER = Branch("master", SHA, default=True)
-OTHER = Branch("RF-1.0.x", "b" * 40)
+OTHER = Branch("RF-2.2.x", "b" * 40)
 ENTRIES = [(MASTER, "2026-12-01"), (OTHER, "")]
 
 
@@ -93,7 +96,7 @@ class DevelopmentVersions(unittest.TestCase):
             self.tick_test_versions()
             self.settle(lambda: "lua-scripts" in self.app.development)
             values = list(self.row().versions["values"])
-            self.assertEqual(values[-2:], ["master (1234567, 2026-12-01)", "RF-1.0.x (bbbbbbb)"])
+            self.assertEqual(values[-2:], ["master (1234567, 2026-12-01)", "RF-2.2.x (bbbbbbb)"])
             releases = self.row().visible
             self.assertEqual(len(values), len({r["tag"] for r in releases}) + 2, "the releases come first")
             self.app.include_test.set(False)
@@ -230,6 +233,44 @@ class DevelopmentVersions(unittest.TestCase):
                 self.app.install()
                 self.settle(lambda: SHA[:12] in (recognise(self.app.store)["packages"].get("lua-scripts") or ("",))[0])
         self.assertIn("cannot be downloaded from this catalogue", self.log())
+
+    def test_an_interrupted_installation_is_finished_by_building_its_commit_again(self):
+        """The kept ZIP is not on this computer. The commit need not be offered any more: Rotorflight 1 is not.
+        A first installation is interrupted while its files go to their place, one over an older version while
+        it is prepared."""
+        policies, commit = self.app.catalog.policies, "b" * 40
+        fork = Branch("PR #7", commit, kind="pull", fork=True, source="pilot/rotorflight-lua-scripts")
+        single = Branch("master@bbbbbbb", commit, kind="commit")
+        pending = lambda: Installer(policies, self.app.store).pending()
+        cut = (OSError("no connection"), http.client.IncompleteRead(b"half"), zipfile.BadZipFile("cut off"), "another build")
+        for branch, files, fault, phase, failures in ((Branch("RF-1.0.x", commit), RF1, "SCRIPTS/RF/ui.lua", "applying", cut),
+                                                      (fork, LUA, "RF2/rf2.lua", "staging", ()), (single, LUA, "RF2/rf2.lua", "staging", ())):
+            with self.subTest(branch.name), tempfile.TemporaryDirectory() as card:
+                populate(Path(card), EDGE_CARD)
+                self.app.store = CardStore(card)
+                source = source_archive("lua-scripts", files, commit)
+                release, data = build_archive(policies, "lua-scripts", branch, "all", source)
+                store = FaultStore(Path(card))
+                store.fault = lambda path: path.endswith(fault)
+                with self.assertRaises(OSError):
+                    Installer(policies, store).install(release, data)
+                self.assertEqual(pending()["phase"], phase)
+                build = lambda _policies, package, found, language, _progress: build_archive(policies, package, found, language, source)
+                with patch("app.cached_development_zip", return_value=None), patch("app.download_and_build") as download:
+                    for failure in failures:
+                        messagebox.showerror.reset_mock()
+                        download.side_effect = failure if isinstance(failure, Exception) else [(release, data + b"x")]
+                        self.app.pending = pending()
+                        self.app.resume(False)
+                        self.settle(lambda: messagebox.showerror.called)
+                        self.assertIn(i18n.t("error.originalUnavailable"), messagebox.showerror.call_args.args[1], f"{failure}: the pilot is asked for the file")
+                        self.assertIn(str(failure) if isinstance(failure, Exception) else "SHA-256 does not match", self.log())
+                    download.side_effect = build
+                    self.app.pending = pending()
+                    self.app.resume(False)
+                    self.settle(lambda: pending() is None)
+                name = "SCRIPTS/RF/ui.lua" if files is RF1 else "SCRIPTS/RF2/rf2.lua"
+                self.assertIn(b"return 2" if files is RF1 else commit[:12].encode(), self.app.store.read(name))
 
     def test_choosing_master_builds_and_installs_without_a_zip(self):
         source = source_archive("lua-scripts", LUA)

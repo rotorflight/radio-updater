@@ -400,7 +400,8 @@ def policy_for_release(policies, release):
         raise ValueError("Development repository differs from the reviewed policy.")
     if metadata["layout"] == "rf1":
         # RF 1.x predates RF2. Its legacy namespace is independent of the current
-        # Lua Scripts installation, and its sound merge is four exact filenames.
+        # Lua Scripts installation, and its sound merge is four exact filenames. It is
+        # no longer offered; an installation begun by an earlier updater can be finished.
         return dict(policy, replaceTrees=["SCRIPTS/RF"], mergeTrees=[],
                     entryFiles=["SCRIPTS/TOOLS/rf.lua", "SCRIPTS/FUNCTIONS/rfbkgd.lua",
                                 "SCRIPTS/FUNCTIONS/rfpids.lua"],
@@ -1325,8 +1326,6 @@ def recognise(store, stop=None):
         # An rf2.lua is the package's; a ui.lua alone only if it names the package's version.
         if scripts_text is not None or scripts_version(None, legacy_text):
             packages["lua-scripts"] = (scripts_version(scripts_text, legacy_text) or "unknown", "all")
-        elif card.kind("SCRIPTS/TOOLS/rf.lua") == "file":
-            packages["lua-scripts"] = ("RF 1.x", "all")
     if system == "Ethos":
         card.list("scripts")
         main = card.evidence("scripts/rfsuite/main.lua")
@@ -1342,7 +1341,7 @@ def recognise(store, stop=None):
     # Only recognised build records may override the displayed installed label.
     roots = {
         "edgetx-suite": [selected[0]] if system == "EdgeTX" and candidates else [],
-        "lua-scripts": ["SCRIPTS/RF2", "SCRIPTS/RF"] if system == "EdgeTX" else [],
+        "lua-scripts": ["SCRIPTS/RF2"] if system == "EdgeTX" else [],
         "ethos-suite": ["scripts/rfsuite"] if system == "Ethos" else [],
     }
     for package, directories in roots.items():
