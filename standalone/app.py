@@ -1497,31 +1497,37 @@ class App:
                 kept = cached_development_zip(original)
                 if kept is not None or not source or source["builder"] != DEVELOPMENT_BUILDER:
                     return kept
+                return built_again()
+
+            def built_again():
+                """The development build from its commit, or None where that does not give the same file."""
                 self.events.put(("log", t("development.building", branch=source["branch"], commit=source["commit"][:7])))
+                # The kind of the source stands in the package's own record, so it belongs to the same bytes.
+                branch = Branch(source["branch"], source["commit"], kind=source.get("kind", "branch"),
+                                fork="headRepository" in source, source=source.get("headRepository", ""))
                 try:
-                    data = built_again()
+                    # Cancel stops it at the next progress, as it stops the installer.
+                    data = download_and_build(self.catalog.policies, original["packageId"], branch, source["language"], installer.progress)[1]
                     # Another system may pack the same files into other bytes.
                     assert_archive(original, data)
                     return data
                 except (OSError, ValueError, http.client.HTTPException, zipfile.BadZipFile, zlib.error) as error:
                     # No connection, one that broke off, a commit that is gone, or not the same file.
                     self.events.put(("log", str(error) or type(error).__name__))
+                    installer.check_cancel()  # pressed while the connection it waited for broke off
                     return None
-
-            def built_again():
-                # The kind of the source stands in the package's own record, so it belongs to the same bytes.
-                branch = Branch(source["branch"], source["commit"], kind=source.get("kind", "branch"),
-                                fork="headRepository" in source, source=source.get("headRepository", ""))
-                return download_and_build(self.catalog.policies, original["packageId"], branch, source["language"], self.report)[1]
 
             def run():
                 self.tell_view("begin", **self.package_about(original), way="resume", journal=tx["phase"])
+                installer.journal = steps.KEEP  # building again says nothing about the card
                 if path:
                     data = read_zip(path)
                 elif rebuild:
                     data = cached_development_zip(original)
                     if data is None:
                         data = built_again()
+                    if data is None:
+                        raise ValueError(t("error.originalUnavailable"))
                 elif tx["phase"] == "staging":
                     self.tell_view("enter", "download")
                     data = kept_zip if kept_zip is not None else self.catalog.download(remote, installer.check_cancel)

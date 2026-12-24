@@ -242,9 +242,18 @@ class DevelopmentVersions(unittest.TestCase):
         fork = Branch("PR #7", commit, kind="pull", fork=True, source="pilot/rotorflight-lua-scripts")
         single = Branch("master@bbbbbbb", commit, kind="commit")
         pending = lambda: Installer(policies, self.app.store).pending()
+
+        def stopped(_policies, _package, _branch, _language, progress):
+            self.app.stop.set()  # Cancel, while the source is downloaded
+            progress("Downloading selected source commit", 1, 1, "1 MiB")
+            raise AssertionError("the download went on")
+
+        def stopped_and_lost(*_):
+            self.app.stop.set()  # Cancel, and the connection it waits for breaks off
+            raise OSError("timed out")
         cut = (OSError("no connection"), http.client.IncompleteRead(b"half"), zipfile.BadZipFile("cut off"), "another build")
         for branch, files, fault, phase, failures in ((Branch("RF-1.0.x", commit), RF1, "SCRIPTS/RF/ui.lua", "applying", cut),
-                                                      (fork, LUA, "RF2/rf2.lua", "staging", ()), (single, LUA, "RF2/rf2.lua", "staging", ())):
+                                                      (fork, LUA, "RF2/rf2.lua", "staging", cut), (single, LUA, "RF2/rf2.lua", "staging", ())):
             with self.subTest(branch.name), tempfile.TemporaryDirectory() as card:
                 populate(Path(card), EDGE_CARD)
                 self.app.store = CardStore(card)
@@ -259,12 +268,24 @@ class DevelopmentVersions(unittest.TestCase):
                 with patch("app.cached_development_zip", return_value=None), patch("app.download_and_build") as download:
                     for failure in failures:
                         messagebox.showerror.reset_mock()
+                        logged = len(self.log())
                         download.side_effect = failure if isinstance(failure, Exception) else [(release, data + b"x")]
                         self.app.pending = pending()
                         self.app.resume(False)
                         self.settle(lambda: messagebox.showerror.called)
                         self.assertIn(i18n.t("error.originalUnavailable"), messagebox.showerror.call_args.args[1], f"{failure}: the pilot is asked for the file")
-                        self.assertIn(str(failure) if isinstance(failure, Exception) else "SHA-256 does not match", self.log())
+                        self.assertIn(str(failure) if isinstance(failure, Exception) else "SHA-256 does not match", self.log()[logged - 1:])
+                        self.assertEqual(pending()["phase"], phase, "the installation can still be finished")
+                    for stop in (stopped, stopped_and_lost):
+                        messagebox.showerror.reset_mock()
+                        self.app.status.set("")
+                        download.side_effect = stop
+                        self.app.pending = pending()
+                        self.app.resume(False)
+                        self.settle()
+                        self.assertEqual(self.app.status.get(), i18n.t("action.cancelledResume"))
+                        messagebox.showerror.assert_not_called()
+                        self.assertEqual(pending()["phase"], phase)
                     download.side_effect = build
                     self.app.pending = pending()
                     self.app.resume(False)
