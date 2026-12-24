@@ -240,7 +240,7 @@ class NativeTests(unittest.TestCase):
             if "/releases/assets/" in url:
                 return json.dumps(dict(name=release["asset"], size=release["size"], digest="sha256:" + release["sha256"])).encode()
             raise OSError("GitHub offline")
-        with patch("core.fetch", side_effect=response):
+        with patch("core.fetch", side_effect=response), patch("core.time.sleep"):
             self.assertEqual(len(catalogue.refresh()), len(source["releases"]))
             self.assertEqual(catalogue.source, "Hosted catalogue")
             self.assertEqual(catalogue.download(release), package.read_bytes())

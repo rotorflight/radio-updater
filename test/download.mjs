@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { downloadRelease, keptArchive } from "../dist/app/catalog.js";
+import { downloadRelease, keptArchive, loadHostedCatalogue } from "../dist/app/catalog.js";
+import { policies } from "../dist/app/policies.js";
 import { sha256 } from "../dist/app/hash.js";
 import { ZipCache } from "../dist/app/zip-cache.js";
 import { luaFiles, zipFiles } from "./fixtures.mjs";
@@ -43,6 +44,71 @@ test("a lost connection is tried again, up to three tries, before and in the mid
   run = await served([dropped], () => downloadRelease(release, base, options));
   assert(run.value instanceof TypeError);
   assert.equal(run.calls, 3);
+});
+
+test("the page asks for its release list again after a lost connection, and not after an answer", async () => {
+  const list = { format: 1, generatedAt: "2026-12-23T00:00:00Z", packages: Object.values(policies), releases: [release] }, said = [];
+  const answer = (headers) => () => Response.json(list, { headers }), retrying = (_error, attempt, tries) => said.push(attempt + "/" + tries);
+  let run = await served([dropped, dropped, answer()], () => loadHostedCatalogue(base, { ...options, retrying }));
+  assert.deepEqual([run.value.source, run.value.catalogue.releases.length, run.calls, said], ["hosted", 1, 3, ["2/3", "3/3"]]);
+  run = await served([answer({ "x-updater-offline": "1" })], () => loadHostedCatalogue(base, options));
+  assert.deepEqual([run.value.source, run.calls], ["bundled-metadata", 1]);
+  run = await served([dropped], () => loadHostedCatalogue(base, options));
+  assert(run.value instanceof TypeError);
+  assert.equal(run.calls, 3);
+  // The service worker answers a lost connection with its last copy at once: asked again as well, and the copy
+  // is used only when no try comes through. On a computer that is offline it is used without a pause.
+  const kept = answer({ "x-updater-offline": "1", "x-updater-lost": "1" });
+  said.length = 0;
+  run = await served([kept, answer()], () => loadHostedCatalogue(base, { ...options, retrying }));
+  assert.deepEqual([run.value.source, run.calls, said], ["hosted", 2, ["2/3"]]);
+  run = await served([kept], () => loadHostedCatalogue(base, options));
+  assert.deepEqual([run.value.source, run.value.catalogue.releases.length, run.calls], ["bundled-metadata", 1, 3]);
+  run = await served([kept, dropped], () => loadHostedCatalogue(base, options));
+  assert.deepEqual([run.value.source, run.calls], ["bundled-metadata", 3]);
+  Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+  try { run = await served([kept], () => loadHostedCatalogue(base, options)); } finally { delete navigator.onLine; }
+  assert.deepEqual([run.value.source, run.calls], ["bundled-metadata", 1]);
+  for (const refused of [() => new Response("", { status: 404 }), () => new Response("{"), () => Response.json({})]) {
+    run = await served([refused, answer()], () => loadHostedCatalogue(base, options));
+    assert(run.value instanceof Error);
+    assert.equal(run.calls, 1);
+  }
+});
+
+test("a request for the release list ends when nothing arrives for a while, not when it is slow", async () => {
+  const text = JSON.stringify({ format: 1, generatedAt: "2026-12-23T00:00:00Z", packages: Object.values(policies), releases: [release] }), real = globalThis.fetch, signals = [];
+  const pieces = (count, pause, silent) => async (_url, { signal }) => {
+    signals.push(signal);
+    return new Response(new ReadableStream({ async start(controller) {
+      signal?.addEventListener("abort", () => controller.error(signal.reason));
+      const size = Math.ceil(text.length / count);
+      for (let i = 0; i < count && !signal?.aborted; i++) {
+        if (silent && i === 1) return; // the headers and a first piece, then nothing more
+        controller.enqueue(new TextEncoder().encode(text.slice(i * size, (i + 1) * size))); await new Promise((resolve) => setTimeout(resolve, pause));
+      }
+      if (!signal?.aborted) controller.close();
+    } }));
+  };
+  try {
+    globalThis.fetch = pieces(8, 30);
+    assert.equal((await loadHostedCatalogue(base, { ...options, silence: 120 })).catalogue.releases.length, 1, "240 ms in all, never 120 ms without a piece");
+    assert.equal(signals.length, 1);
+    globalThis.fetch = pieces(8, 1, true); signals.length = 0;
+    await assert.rejects(loadHostedCatalogue(base, { ...options, silence: 40 }), { name: "TimeoutError" });
+    assert.equal(new Set(signals).size, 3, "each try with a limit of its own");
+    // Where a service worker answers, the limit is its business: it hands over a whole answer or its copy.
+    Object.defineProperty(navigator, "serviceWorker", { value: { controller: {} }, configurable: true }); signals.length = 0;
+    globalThis.fetch = pieces(2, 60);
+    assert.equal((await loadHostedCatalogue(base, { ...options, silence: 20 })).source, "hosted");
+  } finally { globalThis.fetch = real; delete navigator.serviceWorker; }
+});
+
+test("a broken list after the kept copy is an error, not the copy", async () => {
+  const copy = () => Response.json({}, { headers: { "x-updater-offline": "1", "x-updater-lost": "1" } });
+  const run = await served([copy, () => new Response("{")], () => loadHostedCatalogue(base, options));
+  assert(run.value instanceof SyntaxError);
+  assert.equal(run.calls, 2);
 });
 
 test("an HTTP answer, a wrong SHA-256 and a ZIP too large are never tried again", async () => {

@@ -6,6 +6,7 @@ import { MAX_ARCHIVE_BYTES } from "./zip.js";
 import { validateNotes } from "./release-notes.js";
 import { debug, traced } from "./trace.js";
 import type { ZipCache } from "./zip-cache.js";
+import { connectionLost, limited, type RetryOptions, tryAgain } from "./retry.js";
 
 const channels: readonly Channel[] = ["release", "candidate", "snapshot", "local"];
 /** The version recorded for a local ZIP whose own files name none. */
@@ -137,41 +138,49 @@ export async function checkGithubDigest(release: Release): Promise<"github" | "c
   return "github";
 }
 
-/** Pauses before the second and the third try of a download, in milliseconds. */
-const retryPauses = [1_000, 3_000];
 /** A download that delivers nothing for this long counts as a lost connection. */
 const stalledAfterMs = 60_000;
 
-export interface DownloadOptions {
+export interface DownloadOptions extends RetryOptions {
   /** The kept ZIPs; without it every download goes to the network. */
   cache?: ZipCache;
-  /** Called before a lost download is tried again; an error it throws ends the download. */
-  retrying?: (error: unknown, attempt: number, tries: number) => void;
-  /** Called after the pause, right before the next try; an error it throws ends the download. */
-  resuming?: () => void;
   /** Called when a kept ZIP is used instead of a download. */
   kept?: () => void;
-  /** For tests: the pauses between the tries. */
-  pauses?: readonly number[];
 }
 
-/** One download; again after a lost connection only. The browser reports that as a TypeError, the
- * stall as an abort (both a DOMException or TypeError); an HTTP answer, a wrong size and a wrong
- * SHA-256 are errors of their own and end it at once. */
-async function fetchArchive(url: URL, release: Release, { retrying, resuming, pauses = retryPauses }: DownloadOptions): Promise<Uint8Array> {
-  for (let attempt = 1; ; attempt++) {
-    const stalled = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const alive = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new DOMException("No data for " + stalledAfterMs / 1000 + " s", "TimeoutError")), stalledAfterMs); };
-    alive();
-    try { return await readResponse(await fetch(url, { signal: stalled.signal }), release.size, alive); }
-    catch (error) {
-      if (!(error instanceof TypeError || error instanceof DOMException) || attempt > pauses.length) throw error;
-      retrying?.(error, attempt + 1, pauses.length + 1);
-      await new Promise((resolve) => setTimeout(resolve, pauses[attempt - 1]));
-      resuming?.();
-    } finally { clearTimeout(timer); }
-  }
+/** One download, tried again after a lost connection; a stall counts as one. */
+function fetchArchive(url: URL, release: Release, options: DownloadOptions): Promise<Uint8Array> {
+  return tryAgain(() => limited(stalledAfterMs, async (signal, alive) => readResponse(await fetch(url, { signal }), release.size, alive)), options);
+}
+
+/** A catalogue that delivers nothing for this long counts as a lost connection, as in the desktop app. */
+const silentAfterMs = 20_000;
+const maxCatalogueBytes = 8 * 1024 * 1024;
+
+/** The catalogue published beside the page, asked for again after a lost connection. The service worker
+ * hands over a whole answer or its last copy, and marks the copy: ZIPs cannot be downloaded then, so the page
+ * treats it as the offline catalogue. A copy given because the connection was lost is used only when no
+ * further try comes through, or at once when the computer knows that it is offline. */
+export async function loadHostedCatalogue(base: URL, { silence = silentAfterMs, ...options }: RetryOptions & { /** For tests. */ silence?: number } = {}):
+    Promise<{ catalogue: Catalog; source: "hosted" | "bundled-metadata" }> {
+  const url = new URL("catalog.json", base), copies: unknown[] = [];
+  const ask = async (signal?: AbortSignal, alive?: () => void) => {
+    const response = await fetch(url, { cache: "no-store", signal });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const listed: unknown = JSON.parse(new TextDecoder().decode(await readResponse(response, maxCatalogueBytes, alive)));
+    const offline = response.headers.get("x-updater-offline") === "1";
+    if (offline && response.headers.get("x-updater-lost") === "1" && navigator.onLine !== false) {
+      copies.push(listed);
+      throw new TypeError("Failed to fetch catalog.json");
+    }
+    return { listed, offline };
+  };
+  // The worker has a limit of its own, and nothing arrives here before it has the whole answer.
+  const found = await tryAgain(() => navigator.serviceWorker?.controller ? ask() : limited(silence, ask), options).catch((error: unknown) => {
+    if (!copies.length || !connectionLost(error)) throw error;
+    return { listed: copies[0], offline: true };
+  });
+  return { catalogue: validateCatalog(found.listed), source: found.offline ? "bundled-metadata" : "hosted" };
 }
 
 /** The kept ZIP of a release, only if its size and SHA-256 match the release again. */

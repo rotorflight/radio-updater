@@ -1,0 +1,1 @@
+- When the connection is lost while the updater asks for the list of versions, it asks again after 1 and after 3 seconds, as it already does for a download, and says so in the activity log.

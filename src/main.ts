@@ -614,7 +614,7 @@ function showCatalogueState() {
 
 async function loadCatalogue() {
   try {
-    const loaded = await service.loadCatalog(base);
+    const loaded = await service.loadCatalog(base, { retrying: (error, attempt, tries) => logActivity(t("status.listRetry", { error: errorText(error), attempt, tries })) });
     catalogueFailed = false;
     catalogue = loaded.catalogue;
     catalogueSource = loaded.source;

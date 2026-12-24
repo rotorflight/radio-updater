@@ -517,7 +517,7 @@ class Catalogue:
             records = []
             for page in range(1, RELEASE_PAGES + 1):
                 address = f"https://api.github.com/repos/{policy['repository']}/releases?per_page=100&page={page}"
-                listed = json.loads(fetch(address, 16 * 1024 * 1024))
+                listed = json.loads(fetch_list(address, 16 * 1024 * 1024))
                 if not isinstance(listed, list):
                     raise ValueError("Unexpected GitHub release listing.")
                 records += listed
@@ -566,7 +566,7 @@ class Catalogue:
                 or parsed.query or parsed.fragment):
             raise ValueError("Hosted catalogue must be an HTTPS directory.")
         base = self.hosted_url.rstrip("/") + "/"
-        source = json.loads(fetch(urljoin(base, "catalog.json"), 8 * 1024 * 1024))
+        source = json.loads(fetch_list(urljoin(base, "catalog.json"), 8 * 1024 * 1024))
         policies = {policy["id"]: policy for policy in source["packages"]}
         if source.get("format") != 1 or policies != self.policies:
             raise ValueError("Hosted catalogue ownership differs from the reviewed policy.")
@@ -655,29 +655,41 @@ def fetch(url, limit, timeout=20):
     return data
 
 
-RETRY_PAUSES = (1, 3)  # seconds before the second and the third try of a download
+RETRY_PAUSES = (1, 3)  # seconds before the second and the third try of a request
 
 
 def connection_lost(error):
-    """Whether a download ended because of the network: no answer, a broken or a stalled connection.
+    """Whether a request ended because of the network: no answer, a broken or a stalled connection.
     An HTTP answer, a refused certificate, a wrong size and a wrong SHA-256 are not."""
     if isinstance(error, HTTPError) or isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError):
         return False
     return isinstance(error, (OSError, http.client.HTTPException))
 
 
-def fetch_archive(url, release, retrying=lambda *_: None):
-    """One release ZIP, tried again after a lost connection only (the web page's fetchArchive)."""
+def try_again(request, message, retrying=lambda *_: None):
+    """One request, tried again after a lost connection only (the web page's tryAgain). `message`: the
+    translation key and its values for the activity log; `retrying` is called before and after the pause."""
     for attempt in range(1, len(RETRY_PAUSES) + 2):
         try:
-            return fetch(url, release["size"], timeout=120)
+            return request()
         except Exception as error:
             if not connection_lost(error) or attempt > len(RETRY_PAUSES):
                 raise
-            note(t("status.downloadRetry", asset=release["asset"], error=error, attempt=attempt + 1, tries=len(RETRY_PAUSES) + 1))
+            key, values = message
+            note(t(key, **values, error=error, attempt=attempt + 1, tries=len(RETRY_PAUSES) + 1))
             retrying()
             time.sleep(RETRY_PAUSES[attempt - 1])
             retrying()  # Cancel may have been pressed during the pause
+
+
+def fetch_archive(url, release, retrying=lambda *_: None):
+    """One release ZIP (the web page's fetchArchive)."""
+    return try_again(lambda: fetch(url, release["size"], timeout=120), ("status.downloadRetry", {"asset": release["asset"]}), retrying)
+
+
+def fetch_list(url, limit):
+    """A list of releases, from GitHub or from the hosted catalogue."""
+    return try_again(lambda: fetch(url, limit), ("status.listRetry", {}))
 
 
 def assert_archive(release, data):

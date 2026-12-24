@@ -43,14 +43,41 @@ async function keepCatalogue() {
   }
 }
 
-function offlineCopy() {
+/** The last copy of the catalogue; `lost`: because no answer came, not because of the answer. */
+function offlineCopy(lost) {
   return caches.open(CACHE_VERSION).then((cache) => cache.match(CATALOGUE)).then((hit) => {
     if (!hit) return null;
     // Tells the page this is the last copy, not the live catalogue.
     const headers = new Headers(hit.headers);
     headers.set("x-updater-offline", "1");
+    if (lost) headers.set("x-updater-lost", "1");
     return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers });
   });
+}
+
+const SILENT_AFTER_MS = 15_000; // a catalogue that delivers nothing for this long counts as a lost connection
+
+/** The live catalogue once it is here as a whole, else the last copy, else what the server said. */
+async function catalogue(event) {
+  const stalled = new AbortController();
+  let timer;
+  const alive = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new DOMException("No data", "TimeoutError")), SILENT_AFTER_MS); };
+  alive();
+  try {
+    const response = await fetch(event.request, { signal: stalled.signal });
+    if (!response.ok) return await offlineCopy(false) ?? response;
+    const reader = response.body.getReader(), parts = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      alive();
+    }
+    const whole = new Response(new Blob(parts), { status: response.status, statusText: response.statusText, headers: response.headers }), copy = whole.clone();
+    event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(CATALOGUE, copy)));
+    return whole;
+  } catch { return await offlineCopy(true) ?? Response.error(); }
+  finally { clearTimeout(timer); }
 }
 
 self.addEventListener("fetch", (event) => {
@@ -59,15 +86,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.includes("/packages/")) return;
   if (url.pathname.endsWith("/catalog.json")) {
-    event.respondWith(fetch(request).then((response) => {
-      if (response.ok) {
-        const copy = response.clone();
-        event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(CATALOGUE, copy)));
-        return response;
-      }
-      // A server error answers with the last copy when there is one.
-      return offlineCopy().then((copy) => copy ?? response);
-    }).catch(() => offlineCopy().then((copy) => copy ?? Response.error())));
+    event.respondWith(catalogue(event));
     return;
   }
   event.respondWith(caches.open(CACHE_VERSION).then((cache) => cache.match(request, { ignoreSearch: true }))
