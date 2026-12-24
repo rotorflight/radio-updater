@@ -101,6 +101,23 @@ export function detectPackages(paths: readonly string[]): PackageId[] {
  */
 export const edgetxAdvice = { packageId: "edgetx-suite", floor: "2.11.0", recommended: "2.12.6" } as const;
 export type EdgetxLevel = "unsupported" | "older" | null;
+/**
+ * Radios with a display RFSuite for EdgeTX is not made for (it needs 480 pixels in width), by the `board:`
+ * of RADIO/radio.yml, as EdgeTX's radio/src/boards/hw_defs names them (main at 68d4858c32, 2026-12-20). The
+ * Rotorflight Lua Scripts support all of these displays, 320x240 from 2.3.0 on. A radio that is not named here gets no notice.
+ * `x9d` stands for its successors too, whose names go on after a plus sign. The desktop app holds the
+ * same table (standalone/core.py SMALL_DISPLAYS).
+ */
+export const smallDisplays: Record<string, readonly string[]> = {
+  "128x64": ["boxer", "bumblebee", "commando8", "gx12", "lr3pro", "mt12", "n14", "pocket", "t12", "t12max", "t14", "t20", "t20v2", "t8", "tlite",
+    "tpro", "tpros", "tprov2", "tx12", "tx12mk2", "v14", "v14lcd", "x7", "x7access", "x9lite", "x9lites", "xlite", "xlites", "zorro"],
+  "212x64": ["x9d", "x9e"],
+  "320x240": ["gx10", "pa01", "v12"],
+  "320x480": ["el18", "nb4p", "nv14"]
+};
+/** The size of a radio's display if RFSuite for EdgeTX is not made for it, else null. */
+export const smallDisplay = (board: string | null): string | null =>
+  Object.entries(smallDisplays).find(([, boards]) => board !== null && boards.includes(board.toLowerCase()))?.[0] ?? null;
 /** A release version as EdgeTX writes it to RADIO/radio.yml (`semver: 2.12.6`); anything else (a
  * nightly, a release candidate, a custom build) is not compared and gets no advice. */
 const edgetxVersion = (text: string | null): number[] | null => {

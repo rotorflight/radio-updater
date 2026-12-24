@@ -5,7 +5,7 @@ import { preparePackage } from "../dist/app/prepare.js";
 import { installPackage, resumeInstallation, cancelInstallation, pendingTransaction } from "../dist/app/transaction.js";
 import { recognise } from "../dist/app/recognise.js";
 import { matchAsset, channelForTag, validateCatalog } from "../dist/app/catalog.js";
-import { edgetxAdvice, edgetxLevel, policies } from "../dist/app/policies.js";
+import { edgetxAdvice, edgetxLevel, policies, smallDisplay, smallDisplays } from "../dist/app/policies.js";
 import { MemoryCard, zipFiles, localRelease, suiteFiles, luaFiles, ethosFiles, edgetxCard, ethosCard } from "./fixtures.mjs";
 
 const suite = zipFiles(suiteFiles), suiteRelease = localRelease("edgetx-suite", suite);
@@ -213,6 +213,23 @@ test("the EdgeTX on the card: below 2.11 a warning, below 2.12.6 a hint, from 2.
   }
   assert.equal(edgetxLevel(null), null);
   assert.equal(edgetxLevel("2.12"), null, "only a full release version is compared");
+});
+
+test("a radio whose display RFSuite for EdgeTX is not made for is known by its board", async () => {
+  for (const [board, size] of [["gx10", "320x240"], ["GX10", "320x240"], ["nv14", "320x480"], ["pocket", "128x64"], ["x9d+2019", "212x64"],
+    ["tx15", null], ["gx15", null], ["TX16S", null], ["tx16smk3", null], ["a-new-radio", null], ["", null]]) {
+    const card = new MemoryCard();
+    await card.put("RADIO/radio.yml", "board: " + board + "\nsemver: 2.12.6\n");
+    assert.equal(smallDisplay((await recognise(card)).board), size, board);
+  }
+  assert.equal(smallDisplay(null), null);
+  assert.equal(smallDisplay("constructor"), null);
+  for (const size of Object.keys(smallDisplays)) assert(Number(size.split("x")[0]) < 480, size);
+});
+
+test("the radios with a small display are the same in the web page and the desktop app", async () => {
+  const core = await readFile(new URL("../standalone/core.py", import.meta.url), "utf8");
+  assert.deepEqual(JSON.parse(core.match(/^SMALL_DISPLAYS = (\{[^}]*\})$/m)[1]), smallDisplays);
 });
 
 test("the EdgeTX advice numbers are the same in the web page and the desktop app", async () => {

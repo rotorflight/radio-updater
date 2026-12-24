@@ -20,6 +20,7 @@
  "card.previous": "Previous code",
  "card.edgetxUnsupported": "RFSuite for EdgeTX does not run on EdgeTX {found}; it needs EdgeTX {floor} or newer. Update EdgeTX first.",
  "card.edgetxOlder": "EdgeTX {found} found. EdgeTX {recommended} is recommended.",
+ "card.smallDisplay": "RFSuite for EdgeTX is made for displays at least 480 pixels wide. The display of this radio ({radio}) has {size} pixels. Use the Rotorflight Lua Scripts instead.",
  "card.versionUnknown": "Version unknown",
  "card.secure": "Open this page over HTTPS to verify downloads or access the card.",
  "card.permission": "The browser or desktop app will ask for permission to access the selected card.",

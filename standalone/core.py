@@ -47,6 +47,15 @@ CORE_LAYOUTS = ("SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/T
 # does not run, below "recommended" a newer EdgeTX is advised. The same numbers as the web page's
 # (src/policies.ts edgetxAdvice); they change with an updater release. The Lua Scripts have none.
 EDGETX_ADVICE = {"packageId": "edgetx-suite", "floor": "2.11.0", "recommended": "2.12.6"}
+# Radios with a display the suite is not made for (it needs 480 pixels in width), by the board: of
+# RADIO/radio.yml; the same table as the web page's (src/policies.ts smallDisplays, which says more).
+SMALL_DISPLAYS = {
+  "128x64": ["boxer", "bumblebee", "commando8", "gx12", "lr3pro", "mt12", "n14", "pocket", "t12", "t12max", "t14", "t20", "t20v2", "t8", "tlite",
+    "tpro", "tpros", "tprov2", "tx12", "tx12mk2", "v14", "v14lcd", "x7", "x7access", "x9lite", "x9lites", "xlite", "xlites", "zorro"],
+  "212x64": ["x9d", "x9e"],
+  "320x240": ["gx10", "pa01", "v12"],
+  "320x480": ["el18", "nb4p", "nv14"]
+}
 _EDGETX_RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)", re.ASCII)
 
 
@@ -55,6 +64,12 @@ def _edgetx_version(text):
     custom build is not compared and gets no advice (the web page's edgetxVersion)."""
     match = _EDGETX_RELEASE.fullmatch(text or "")
     return tuple(int(part) for part in match.groups()) if match else None
+
+
+def small_display(board):
+    """The size of a radio's display if RFSuite for EdgeTX is not made for it, else None (the web page's
+    smallDisplay)."""
+    return next((size for size, boards in SMALL_DISPLAYS.items() if (board or "").lower() in boards), None)
 
 
 def edgetx_level(firmware):
