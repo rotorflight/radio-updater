@@ -78,6 +78,12 @@ class CardCalls(unittest.TestCase):
         self.assertEqual(store.calls, {"entries": 3, "read": 7})
         self.assertNotIn("kind", store.calls, "no name is looked up on its own: no Ethos marker, no layout as a file and a folder")
 
+    def test_a_suite_with_a_fourth_number_or_a_candidate_is_read_as_such(self):
+        lines = "M.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\n"
+        for more, version in (("M.SUITE_PATCH = 1\nM.RC = 0\n", "2.4.0.1"), ("M.SUITE_PATCH = 0\nM.RC = 1\n", "2.4.0-RC1")):
+            info = recognise(self.card({**FIELD_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": lines + more}))
+            self.assertEqual(info["packages"]["edgetx-suite"], (version, "en"))
+
     def test_an_ethos_card_is_read_from_two_listings(self):
         store = self.card(FIELD_ETHOS)
         info = recognise(store)

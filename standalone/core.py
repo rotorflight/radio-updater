@@ -1136,9 +1136,15 @@ def _value(text, pattern):
 
 # The version a package names in its own files, read the same way from a card and from a ZIP.
 def suite_version(version_lua):
-    """RFSuite for EdgeTX: <layout>/lib/version.lua (M.MAJOR, M.MINOR, M.PATCH)."""
+    """RFSuite for EdgeTX: <layout>/lib/version.lua (M.MAJOR, M.MINOR, M.PATCH). Two more lines are optional
+    and count only above 0: M.SUITE_PATCH, the fourth number of a release of the suite alone (2.4.0.1), and
+    M.RC, the number of a release candidate (2.4.0-RC1)."""
     parts = [_value(version_lua, rf"M\.{k}\s*=\s*(\d+)") for k in ("MAJOR", "MINOR", "PATCH")]
-    return ".".join(parts) if all(parts) else None
+    if not all(parts):
+        return None
+    # The first line of each name counts, as in the suite's packager; "" for a missing line and for 0.
+    fourth, candidate = ((_value(version_lua, rf"M\.{k}\s*=\s*(\d+)") or "").lstrip("0") for k in ("SUITE_PATCH", "RC"))
+    return ".".join(parts) + (f".{fourth}" if fourth else "") + (f"-RC{candidate}" if candidate else "")
 
 
 def scripts_version(rf2_lua, ui_lua=None):
