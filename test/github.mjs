@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { discoverOfficialAssets, downloadOfficialAsset, remoteCatalogue } from "../dist/app/github.js";
+import { discoverVersionEntries } from "../dist/app/branches.js";
 import { policies } from "../dist/app/policies.js";
 import { sha256 } from "../dist/app/hash.js";
 import { zipFiles, suiteFiles, luaFiles, ethosFiles } from "./fixtures.mjs";
@@ -151,4 +152,11 @@ test("every release with a digest is kept, newest test versions only, across lis
   assert.equal(assets.filter((asset) => asset.channel === "release").length, 120);
   assert.deepEqual(assets.filter((asset) => asset.channel !== "release").map((asset) => asset.tag).sort(), ["release/2.0.0-RC2"]);
   assert.ok(calls.some((url) => url.includes("page=2")));
+});
+
+test("the branch of Rotorflight 1 is not listed", async () => {
+  const names = ["RF-1.0.x", "RF-2.2.x", "master"];
+  const fetcher = async (value) => { const url = String(value); return Response.json(url.includes("/branches?") ? names.map((name) => ({ name, commit: { sha: "a".repeat(40) } })) : { default_branch: "master" }); };
+  assert.deepEqual((await discoverVersionEntries("lua-scripts", fetcher)).map((entry) => entry.name), ["master", "RF-2.2.x"]);
+  assert.deepEqual((await discoverVersionEntries("edgetx-suite", fetcher)).map((entry) => entry.name), ["master", "RF-1.0.x", "RF-2.2.x"]);
 });

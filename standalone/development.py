@@ -83,7 +83,10 @@ def discover_branches(package):
         raise ValueError("Branch listing exceeds its supported size.")
     if not branches or len({b.name for b in branches}) != len(branches) or sum(b.default for b in branches) != 1:
         raise ValueError("The official default branch is missing or ambiguous.")
-    return sorted(branches, key=lambda branch: (not branch.default, branch.name.casefold()))
+    # Rotorflight 1 is not recognised on a card, so its branch of the Lua Scripts is not offered. Its layout
+    # stays known below to finish an installation that an earlier updater began, and for a ZIP exported earlier.
+    offered = [b for b in branches if b.default or package != "lua-scripts" or not b.name.startswith("RF-1.")]
+    return sorted(offered, key=lambda branch: (not branch.default, branch.name.casefold()))
 
 
 def commit_date(package, commit):

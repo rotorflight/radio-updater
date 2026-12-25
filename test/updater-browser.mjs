@@ -58,7 +58,7 @@ async function newContext(support = true) {
     const scripts = "https://api.github.com/repos/rotorflight/rotorflight-lua-scripts";
     const address = route.request().url();
     if (address === scripts) return json({ default_branch: "master" });
-    if (address.startsWith(scripts + "/branches?")) return json([{ name: "RF-1.0.x", commit: { sha: "b".repeat(40) } }, { name: "master", commit: { sha: "a".repeat(40) } }]);
+    if (address.startsWith(scripts + "/branches?")) return json([{ name: "RF-1.0.x", commit: { sha: "c".repeat(40) } }, { name: "RF-2.2.x", commit: { sha: "b".repeat(40) } }, { name: "master", commit: { sha: "a".repeat(40) } }]);
     if (address === scripts + "/commits/" + "a".repeat(40)) return json({ commit: { committer: { date: "2026-12-01T10:00:00Z" } } });
     const id = Number(route.request().url().split("/").at(-1));
     const release = catalog.releases.find((item) => item.githubAssetId === id);
@@ -211,9 +211,9 @@ try {
   await fallback.page.waitForFunction(() => document.querySelector('[data-package="lua-scripts"] option[data-development]')?.textContent.startsWith("master ("));
   const developmentEntries = (id) => fallback.page.locator('[data-package="' + id + '"] select[data-field=version] option[data-development]')
     .evaluateAll((options) => options.map((option) => [option.textContent, option.disabled]));
-  check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([ ["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-1.0.x (bbbbbbb) | desktop app only", true] ]) &&
+  check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([ ["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-2.2.x (bbbbbbb) | desktop app only", true] ]) &&
     (await versionNames()).slice(-2)[0].startsWith("master ("),
-    "with the box, master and the branches follow the releases, disabled, as entries of the desktop app");
+    "with the box, master and the branches follow the releases, disabled, as entries of the desktop app, without the one of Rotorflight 1");
   await tab(fallback.page, "Ethos").click();
   check(JSON.stringify(await developmentEntries("ethos-suite")) === JSON.stringify([ ["master / branches | desktop app only", true] ]),
     "where GitHub does not answer, a single disabled line stands for master and the branches");
