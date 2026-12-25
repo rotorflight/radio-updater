@@ -1,6 +1,7 @@
 """The steps of an installation as the pilot sees them: the shared cases, the sentences about the card
 against the card itself, and the window."""
 from pathlib import Path
+import gc
 import json
 import tempfile
 import threading
@@ -179,6 +180,7 @@ class Window(unittest.TestCase):
         i18n.load("en")
         populate(Path(self.card.name), EDGE_CARD)
         self.app = App(self.root, Catalogue(catalogue_path()), first=False)
+        gc.collect()  # what is left of an earlier test's window goes here, not in the thread of an action, where each of its variables would wait
         self.root.after(10, self.app.poll)
         self.app.store = CardStore(self.card.name)
         self.app.info = recognise(self.app.store)

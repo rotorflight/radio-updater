@@ -53,6 +53,7 @@ class Closing(unittest.TestCase):
         i18n.load("en")
         populate(Path(self.card.name), EDGE_CARD)
         self.app = App(self.root, Catalogue(catalogue_path()), first=False)
+        gc.collect()  # what is left of an earlier test's window goes here, not in the thread of an action, where each of its variables would wait
         self.root.after(10, self.app.poll)
         self.store = self.app.store = SlowStore(self.card.name)
         self.app.info = recognise(self.store)
