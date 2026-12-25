@@ -197,7 +197,7 @@ try {
   const panels = (page) => page.evaluate(() => [document.querySelector("#source-download").hidden, document.querySelector("#source-local").hidden].join());
   check(JSON.stringify(await fallback.page.locator("#source-tabs [role=tab]").allTextContents()) === '["Download","Local ZIP"]' &&
     await source(fallback.page) === "download" && await panels(fallback.page) === "false,true" &&
-    await fallback.page.locator("#local-panel").count() === 0, "Download | Local ZIP below the system tabs, Download open first, the local ZIP no longer folded");
+    await fallback.page.locator("#local-panel").count() === 0, "Download | Local ZIP beside the system tabs, Download open first, the local ZIP no longer folded");
   await fallback.page.locator("#tab-local").click();
   check(await source(fallback.page) === "local" && await panels(fallback.page) === "true,false" &&
     await fallback.page.locator("#local-form").isVisible() && await fallback.page.locator("#install-selected").isHidden(),
