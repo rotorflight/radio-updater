@@ -58,7 +58,7 @@ async function newContext(support = true) {
     const scripts = "https://api.github.com/repos/rotorflight/rotorflight-lua-scripts";
     const address = route.request().url();
     if (address === scripts) return json({ default_branch: "master" });
-    if (address.startsWith(scripts + "/branches?")) return json([{ name: "RF-1.0.x", commit: { sha: "b".repeat(40) } }, { name: "master", commit: { sha: "a".repeat(40) } }]);
+    if (address.startsWith(scripts + "/branches?")) return json([{ name: "RF-1.0.x", commit: { sha: "c".repeat(40) } }, { name: "RF-2.2.x", commit: { sha: "b".repeat(40) } }, { name: "master", commit: { sha: "a".repeat(40) } }]);
     if (address === scripts + "/commits/" + "a".repeat(40)) return json({ commit: { committer: { date: "2026-12-01T10:00:00Z" } } });
     const id = Number(route.request().url().split("/").at(-1));
     const release = catalog.releases.find((item) => item.githubAssetId === id);
@@ -211,9 +211,9 @@ try {
   await fallback.page.waitForFunction(() => document.querySelector('[data-package="lua-scripts"] option[data-development]')?.textContent.startsWith("master ("));
   const developmentEntries = (id) => fallback.page.locator('[data-package="' + id + '"] select[data-field=version] option[data-development]')
     .evaluateAll((options) => options.map((option) => [option.textContent, option.disabled]));
-  check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([ ["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-1.0.x (bbbbbbb) | desktop app only", true] ]) &&
+  check(JSON.stringify(await developmentEntries("lua-scripts")) === JSON.stringify([ ["master (aaaaaaa, 2026-12-01) | desktop app only", true], ["RF-2.2.x (bbbbbbb) | desktop app only", true] ]) &&
     (await versionNames()).slice(-2)[0].startsWith("master ("),
-    "with the box, master and the branches follow the releases, disabled, as entries of the desktop app");
+    "with the box, master and the branches follow the releases, disabled, as entries of the desktop app, without the one of Rotorflight 1");
   await tab(fallback.page, "Ethos").click();
   check(JSON.stringify(await developmentEntries("ethos-suite")) === JSON.stringify([ ["master / branches | desktop app only", true] ]),
     "where GitHub does not answer, a single disabled line stands for master and the branches");
@@ -318,6 +318,17 @@ try {
       await page.reload();
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
       await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
+      // The connection is lost while the list is read again: the kept copy is not taken for the answer. The server
+      // drops every request until the page says that it tries again.
+      const [serve] = site.listeners("request"); let dropping = true, dropped = 0;
+      site.removeAllListeners("request");
+      site.on("request", (request, response) => { if (dropping && request.url.endsWith("/catalog.json")) { dropped++; request.socket.destroy(); } else serve(request, response); });
+      await page.locator("#refresh-catalog").click();
+      await page.waitForFunction((text) => document.querySelector("#activity-text").textContent.includes(text), EN["status.listRetry"].split("(")[0]);
+      dropping = false;
+      await waitOperation(page);
+      check(dropped > 0 && (await page.locator("#catalog-state").textContent()).startsWith(EN["catalogue.hosted"]) && !await page.locator('[data-package="lua-scripts"] button').first().isDisabled(),
+        "a list lost on the way is asked for again, also where the service worker holds a copy");
       check(await page.locator("#page-update").isHidden(), "no update notice on the build the page started with (nor on the worker's first install)");
       const luaNotes = page.locator('[data-package="lua-scripts"] details.release-notes');
       check(await luaNotes.count() === 1 && !(await luaNotes.evaluate((box) => box.open)) && await luaNotes.evaluate((box) => box.name) === "release-notes",
@@ -434,6 +445,52 @@ try {
       check(JSON.stringify(await said()) === JSON.stringify({ text: fill("card.edgetxOlder", { found: "2.10.5", recommended: "2.12.6" }), hidden: false, warning: false }),
         "an old EdgeTX on such a radio: the quiet hint, not what the suite would need");
       await test.uncheck();
+    }
+    // A tick taken away stays away while the row has nothing to offer: here the catalogue holds test versions of the suite only.
+    {
+      const rows = catalog.releases.filter((release) => release.packageId !== "edgetx-suite" || release.channel !== "release");
+      if (!rows.some((release) => release.packageId === "edgetx-suite")) {
+        const first = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.language === "en"), number = first.version + "-RC1";
+        rows.push({ ...first, tag: "release/" + number, version: number, channel: "candidate", asset: first.asset.replace(first.version, number), file: first.file.replace(first.version, number) });
+      }
+      await page.route("**/catalog.json", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...catalog, releases: rows }) }));
+      await page.locator("#refresh-catalog").click(); await waitOperation(page);
+      const test = page.locator("#include-test"), tick = page.locator('[data-package="edgetx-suite"] input[type=checkbox]');
+      await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 0\nM.PATCH = 1\n", "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "en"' });
+      await card(named(newest.version)); await test.check();
+      check(await tick.isChecked(), "a suite with test versions only is ticked for its update");
+      await tick.uncheck(); await test.uncheck();
+      check(await tick.isDisabled() && !await tick.isChecked(), "without test versions its row offers nothing");
+      await page.locator("#ui-language").selectOption("de"); await page.locator("#ui-language").selectOption("en");
+      await test.check();
+      check(!await tick.isChecked(), "offered again, the tick the pilot took away stays away");
+      await test.uncheck(); await card(named(newest.version)); await test.check();
+      check(await tick.isChecked(), "another card starts over");
+      // The page reads the card again after an action that failed, here a local ZIP that is no package.
+      const readAgain = async (system) => {
+        await page.locator("#tab-local").click();
+        await page.locator("#local-file").setInputFiles({ name: "local.zip", mimeType: "application/zip", buffer: Buffer.from(zipFiles({ "README.md": "x" })) });
+        await page.locator("#install-local").click();
+        await page.waitForFunction((system) => !document.querySelector("#choose-card").disabled && document.querySelector("#card-name").textContent.endsWith("| " + system), system);
+        await page.locator("#tab-download").click();
+      };
+      const remove = (path) => page.evaluate(async (path) => {
+        const names = path.split("/"), name = names.pop();
+        let folder = await navigator.storage.getDirectory();
+        for (const part of names) folder = await folder.getDirectoryHandle(part);
+        await folder.removeEntry(name);
+      }, path);
+      await tick.uncheck(); await test.uncheck();
+      await readAgain("EdgeTX"); await test.check();
+      check(!await tick.isChecked(), "the same card read again, the tick taken away stays away");
+      await test.uncheck();
+      await remove("RADIO/radio.yml"); await seed(page, { "radio.bin": "x" });
+      await readAgain("Ethos");
+      await remove("radio.bin"); await seed(page, { "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n" });
+      await page.locator("#tab-ethos").click(); await readAgain("EdgeTX"); await page.locator("#tab-edgetx").click(); await test.check();
+      check(await tick.isChecked(), "read as a card of the other system in between, the row starts over");
+      await test.uncheck(); await page.unroute("**/catalog.json");
+      await page.locator("#refresh-catalog").click(); await waitOperation(page);
     }
     // A suite whose language file is there but cannot be read: no claim, no tick.
     await page.evaluate(async () => {

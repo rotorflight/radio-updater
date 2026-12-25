@@ -2548,6 +2548,204 @@
     "elsewhere": null,
     "test": null
    }
+  },
+  {
+   "name": "an installed version with a fourth number is up to date and not offered again",
+   "releases": [
+    {
+     "file": "s0",
+     "channel": "release",
+     "version": "2.4.0.1",
+     "tag": "release/2.4.0.1",
+     "language": "en",
+     "published": "2027-04-01"
+    },
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2027-03-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.4.0.1",
+    "language": "en"
+   },
+   "visible": [
+    "s0",
+    "s1"
+   ],
+   "preferred": "s0",
+   "hint": "",
+   "standing": {
+    "state": "current",
+    "version": "2.4.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a fourth number is an update of the version without it",
+   "releases": [
+    {
+     "file": "s0",
+     "channel": "release",
+     "version": "2.4.0.1",
+     "tag": "release/2.4.0.1",
+     "language": "en",
+     "published": "2027-04-01"
+    },
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2027-03-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.4.0",
+    "language": "en"
+   },
+   "visible": [
+    "s0",
+    "s1"
+   ],
+   "preferred": "s0",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.4.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a candidate of the fourth number is newer than the release without it",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2027-03-01"
+    },
+    {
+     "file": "s2",
+     "channel": "candidate",
+     "version": "2.4.0.1-RC2",
+     "tag": "release/2.4.0.1-RC2",
+     "language": "en",
+     "published": "2027-02-01"
+    }
+   ],
+   "includeTest": false,
+   "installed": {
+    "version": "2.4.0.1-RC2",
+    "language": "en"
+   },
+   "visible": [
+    "s1"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "newer",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a candidate of the fourth number becomes its release",
+   "releases": [
+    {
+     "file": "s0",
+     "channel": "release",
+     "version": "2.4.0.1",
+     "tag": "release/2.4.0.1",
+     "language": "en",
+     "published": "2027-04-01"
+    },
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2027-03-01"
+    },
+    {
+     "file": "s2",
+     "channel": "candidate",
+     "version": "2.4.0.1-RC2",
+     "tag": "release/2.4.0.1-RC2",
+     "language": "en",
+     "published": "2027-02-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.4.0.1-RC2",
+    "language": "en"
+   },
+   "visible": [
+    "s0",
+    "s1",
+    "s2"
+   ],
+   "preferred": "s0",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.4.0.1",
+    "elsewhere": null,
+    "test": null
+   }
+  },
+  {
+   "name": "a candidate of the release is older than the release",
+   "releases": [
+    {
+     "file": "s1",
+     "channel": "release",
+     "version": "2.4.0",
+     "tag": "release/2.4.0",
+     "language": "en",
+     "published": "2027-03-01"
+    },
+    {
+     "file": "s3",
+     "channel": "candidate",
+     "version": "2.4.0-RC2",
+     "tag": "release/2.4.0-RC2",
+     "language": "en",
+     "published": "2027-01-01"
+    }
+   ],
+   "includeTest": true,
+   "installed": {
+    "version": "2.4.0-RC2",
+    "language": "en"
+   },
+   "visible": [
+    "s1",
+    "s3"
+   ],
+   "preferred": "s1",
+   "hint": "",
+   "standing": {
+    "state": "update",
+    "version": "2.4.0",
+    "elsewhere": null,
+    "test": null
+   }
   }
  ],
  "labels": [
@@ -3159,6 +3357,52 @@
    },
    "ticked": true,
    "kept": true
+  }
+ ],
+ "suiteVersions": [
+  {
+   "text": "M.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\n",
+   "version": "2.4.0"
+  },
+  {
+   "text": "local M = {}\n\n--   SUITE_PATCH  a release of the suite alone; 0 is none and is not shown\n--   RC           the number of the release candidate\nM.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\nM.SUITE_PATCH = 0\nM.RC = 0\n\nM.VERSION = M.MAJOR .. \".\" .. M.MINOR .. \".\" .. M.PATCH\nif M.SUITE_PATCH > 0 then M.VERSION = M.VERSION .. \".\" .. M.SUITE_PATCH end\nif M.RC > 0 then M.VERSION = M.VERSION .. \"-RC\" .. M.RC end\n",
+   "version": "2.4.0"
+  },
+  {
+   "text": "local M = {}\n\n--   SUITE_PATCH  a release of the suite alone; 0 is none and is not shown\n--   RC           the number of the release candidate\nM.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\nM.SUITE_PATCH = 0\nM.RC = 1\n\nM.VERSION = M.MAJOR .. \".\" .. M.MINOR .. \".\" .. M.PATCH\nif M.SUITE_PATCH > 0 then M.VERSION = M.VERSION .. \".\" .. M.SUITE_PATCH end\nif M.RC > 0 then M.VERSION = M.VERSION .. \"-RC\" .. M.RC end\n",
+   "version": "2.4.0-RC1"
+  },
+  {
+   "text": "local M = {}\n\n--   SUITE_PATCH  a release of the suite alone; 0 is none and is not shown\n--   RC           the number of the release candidate\nM.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\nM.SUITE_PATCH = 1\nM.RC = 0\n\nM.VERSION = M.MAJOR .. \".\" .. M.MINOR .. \".\" .. M.PATCH\nif M.SUITE_PATCH > 0 then M.VERSION = M.VERSION .. \".\" .. M.SUITE_PATCH end\nif M.RC > 0 then M.VERSION = M.VERSION .. \"-RC\" .. M.RC end\n",
+   "version": "2.4.0.1"
+  },
+  {
+   "text": "local M = {}\n\n--   SUITE_PATCH  a release of the suite alone; 0 is none and is not shown\n--   RC           the number of the release candidate\nM.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\nM.SUITE_PATCH = 12\nM.RC = 20\n\nM.VERSION = M.MAJOR .. \".\" .. M.MINOR .. \".\" .. M.PATCH\nif M.SUITE_PATCH > 0 then M.VERSION = M.VERSION .. \".\" .. M.SUITE_PATCH end\nif M.RC > 0 then M.VERSION = M.VERSION .. \"-RC\" .. M.RC end\n",
+   "version": "2.4.0.12-RC20"
+  },
+  {
+   "text": "M.MAJOR = 2\r\nM.MINOR = 4\r\nM.PATCH = 0\r\nM.SUITE_PATCH=3\r\nM.RC=0\r\n",
+   "version": "2.4.0.3"
+  },
+  {
+   "text": "M.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\nM.SUITE_PATCH = 0 -- M.SUITE_PATCH = 1 for 2.4.0.1\nM.RC = 0 -- M.RC = 1 for a candidate\n",
+   "version": "2.4.0"
+  },
+  {
+   "text": "M.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\nM.SUITE_PATCH = 01\nM.RC = 010\n",
+   "version": "2.4.0.1-RC10"
+  },
+  {
+   "text": "M.MAJOR = 2\nM.MINOR = 4\nM.SUITE_PATCH = 1\nM.RC = 1\n",
+   "version": null
+  },
+  {
+   "text": "",
+   "version": null
+  },
+  {
+   "text": null,
+   "version": null
   }
  ]
 }

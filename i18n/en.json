@@ -283,6 +283,7 @@
  "packages.clearCache": "Clear cache",
  "status.cacheCleared": "The downloaded ZIPs were removed from the cache.",
  "status.downloadRetry": "The connection was lost while downloading {asset} ({error}). Trying again, {attempt} of {tries}.",
+ "status.listRetry": "The connection was lost while asking for the list of versions ({error}). Trying again, {attempt} of {tries}.",
  "status.fromCache": "{asset} was downloaded before and its SHA-256 still matches; it is not downloaded again.",
  "error.space": "There is not enough free space on the card. The installation needs {needed} MB, {missing} MB more than are free.",
  "error.spaceFull": "The card is full. The whole installation needs about {needed} MB of free space on it.",

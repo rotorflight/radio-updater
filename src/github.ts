@@ -5,6 +5,7 @@ import { policies, policyFor } from "./policies.js";
 import { MAX_ARCHIVE_BYTES } from "./zip.js";
 import { cleanNotes } from "./release-notes.js";
 import type { ReleaseNote } from "./model.js";
+import { type RetryOptions, tryAgain } from "./retry.js";
 
 export interface OfficialAsset extends Omit<Release, "sha256"> {
   digest: string | null;
@@ -13,7 +14,7 @@ export interface OfficialAsset extends Omit<Release, "sha256"> {
   notes: string;
 }
 
-interface DiscoveryOptions {
+interface DiscoveryOptions extends Omit<RetryOptions, "resuming"> {
   locale?: string;
   token?: string;
   requireDigest?: boolean;
@@ -51,11 +52,14 @@ export async function discoverOfficialAssets(options: DiscoveryOptions = {}): Pr
   for (const policy of Object.values(policies)) {
     const found: any[] = [];
     for (let page = 1; page <= RELEASE_PAGES; page++) {
-      const response = await request("https://api.github.com/repos/" + policy.repository + "/releases?per_page=100&page=" + page, {
-        headers, redirect: "error", signal: AbortSignal.timeout(15_000)
-      });
-      if (!response.ok) throw new Error(policy.repository + " release listing: HTTP " + response.status);
-      const listed = await response.json();
+      const listed: unknown = await tryAgain(async () => {
+        const response = await request("https://api.github.com/repos/" + policy.repository + "/releases?per_page=100&page=" + page, {
+          headers, redirect: "manual", signal: AbortSignal.timeout(15_000)
+        });
+        // A redirect is an answer too (not followed: the token stays here).
+        if (!response.ok) throw new Error(policy.repository + " release listing: HTTP " + response.status);
+        return response.json();
+      }, options);
       if (!Array.isArray(listed)) throw new Error("Unexpected release API response.");
       found.push(...listed);
       if (listed.length < 100) break;
@@ -119,11 +123,10 @@ export function remoteCatalogue(assets: readonly OfficialAsset[]): Catalog {
     }), notes: catalogueNotes(assets) });
 }
 
-export async function downloadOfficialAsset(asset: OfficialAsset, request: typeof fetch = globalThis.fetch): Promise<{ bytes: Uint8Array; release: Release }> {
+export async function downloadOfficialAsset(asset: OfficialAsset, request: typeof fetch = globalThis.fetch, options: RetryOptions = {}): Promise<{ bytes: Uint8Array; release: Release }> {
   const address = officialAddress(asset.packageId, asset.tag, asset.asset, asset.url);
   // Public assets redirect to GitHub's release CDN. Never send an API token or cookies.
-  const response = await request(address, { credentials: "omit", signal: AbortSignal.timeout(120_000) });
-  const bytes = await readResponse(response, asset.size);
+  const bytes = await tryAgain(async () => readResponse(await request(address, { credentials: "omit", signal: AbortSignal.timeout(120_000) }), asset.size), options);
   const digest = await sha256(bytes);
   if (bytes.length !== asset.size || (asset.digest && digest !== asset.digest)) throw new Error("GitHub asset verification failed: " + asset.asset);
   return { bytes, release: asRelease(asset, digest) };

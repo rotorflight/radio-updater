@@ -44,6 +44,8 @@ const packageLanguages: Record<string, string> = (() => {
 /** What a row installs. `picked`: the version or language was chosen by hand and stays until another card
  * is chosen; `tick`: the tick the pilot set or took away (also after an installation), with what it was given for. */
 const choices = new Map<PackageId, { release: Release; checked: boolean; picked: boolean; tick: Tick | null }>();
+/** The ticks the pilot took away from rows that offer nothing for now (`choices` holds only what can be installed). */
+const takenAway = new Map<PackageId, Tick>();
 const shownOf = (release: Release): Shown => ({ id: release.tag, language: release.language });
 // The radio system whose steps and packages are shown: the recognised card's, else the last one
 // chosen, else EdgeTX simply as the first in alphabetical order. The same rule as the desktop app.
@@ -413,7 +415,7 @@ function renderPackages() {
   }
   for (const id of ids) {
     if (session && session.card.system !== "unknown" && policyFor(id).system !== session.card.system) {
-      choices.delete(id); continue;
+      choices.delete(id); takenAway.delete(id); continue;
     }
     if (!onTab(id)) continue; // the choice stays for when its tab is open again
     const installed = session?.card.packages.find((p) => p.id === id);
@@ -431,6 +433,8 @@ function renderPackages() {
     head.append(name, status); row.append(head);
     if (note) row.append(note);
     if (!available.length) {
+      const tick = choices.get(id)?.tick;
+      if (tick && !tick.on) takenAway.set(id, tick);
       choices.delete(id); checkbox.disabled = true;
       const explanation = document.createElement("p"); explanation.className = "muted";
       explanation.textContent = t(emptyHint(all, includeTest));
@@ -445,11 +449,12 @@ function renderPackages() {
       }
       list.append(row); continue;
     }
-    const previous = choices.get(id);
+    const previous = choices.get(id), tick = previous?.tick ?? takenAway.get(id) ?? null;
+    takenAway.delete(id);
     const picked = previous?.picked ? previous.release.file : null;
     const preferred = preferredRelease(available, installed, picked, packageLanguages[id])!;
-    const now = ticked(!!installed, found.state, shownOf(preferred), previous?.tick);
-    const choice = { release: preferred, checked: now.ticked, picked: preferred.file === picked, tick: now.kept ? previous!.tick : null };
+    const now = ticked(!!installed, found.state, shownOf(preferred), tick);
+    const choice = { release: preferred, checked: now.ticked, picked: preferred.file === picked, tick: now.kept ? tick : null };
     choices.set(id, choice);
     checkbox.checked = choice.checked;
     checkbox.addEventListener("change", () => { choice.checked = checkbox.checked; choice.tick = { on: choice.checked, given: shownOf(choice.release) }; updateAvailability(); });
@@ -623,7 +628,7 @@ function showCatalogueState() {
 
 async function loadCatalogue() {
   try {
-    const loaded = await service.loadCatalog(base);
+    const loaded = await service.loadCatalog(base, { retrying: (error, attempt, tries) => logActivity(t("status.listRetry", { error: errorText(error), attempt, tries })) });
     catalogueFailed = false;
     catalogue = loaded.catalogue;
     catalogueSource = loaded.source;
@@ -768,7 +773,7 @@ button("choose-card").addEventListener("click", () => void runAction(async (sign
   try { chosen = await service.select(signal); }
   finally { el("progress-label").textContent = t("status.ready"); }
   if (chosen) {
-    session = chosen; choices.clear();
+    session = chosen; choices.clear(); takenAway.clear();
     ethosSwitched = false;
     showEthosState(null);
     if (chosen.card.system === "EdgeTX" || chosen.card.system === "Ethos") selectTab(chosen.card.system, true);

@@ -13,14 +13,26 @@ function version(text: string | null, patterns: RegExp[]): string | null {
 }
 
 // The version a package names in its own files, read the same way from a card and from a ZIP.
-/** RFSuite for EdgeTX: `<layout>/lib/version.lua` (M.MAJOR, M.MINOR, M.PATCH). */
-export const suiteVersion = (versionLua: string | null) =>
-  version(versionLua, [/M\.MAJOR\s*=\s*(\d+)/, /M\.MINOR\s*=\s*(\d+)/, /M\.PATCH\s*=\s*(\d+)/]);
-/** A suite built from source has a plain number in lib/version.lua; build.txt ("<16 hex digits>-<version>")
- * names the build behind it, for example 0.3.1-master-0123456789ab. Any other build.txt changes nothing. */
+/** RFSuite for EdgeTX: `<layout>/lib/version.lua` (M.MAJOR, M.MINOR, M.PATCH). Two more lines are optional
+ * and count only above 0: M.SUITE_PATCH, the fourth number of a release of the suite alone (2.4.0.1), and
+ * M.RC, the number of a release candidate (2.4.0-RC1). */
+export function suiteVersion(versionLua: string | null): string | null {
+  const plain = version(versionLua, [/M\.MAJOR\s*=\s*(\d+)/, /M\.MINOR\s*=\s*(\d+)/, /M\.PATCH\s*=\s*(\d+)/]);
+  // The first line of each name counts, as in the suite's packager; "" for a missing line and for 0.
+  const above0 = (pattern: RegExp) => pick(versionLua, pattern)?.replace(/^0+/, "") ?? "";
+  const fourth = above0(/M\.SUITE_PATCH\s*=\s*(\d+)/), candidate = above0(/M\.RC\s*=\s*(\d+)/);
+  return plain && plain + (fourth ? "." + fourth : "") + (candidate ? "-RC" + candidate : "");
+}
+/** A suite built from source has only its number in lib/version.lua; build.txt ("<16 hex digits>-<version>")
+ * names the build behind it, for example 0.3.1-master-0123456789ab. The desktop app up to 0.1.10 wrote only
+ * the first three numbers there. Where lib/version.lua names no version, only the name of a build from source
+ * counts. A build.txt that names neither that number nor such a build changes nothing. */
 function suiteBuildVersion(plain: string | null, build: string | null): string | null {
   const named = pick(build, /^[0-9a-f]{16}-([0-9][0-9A-Za-z.-]{0,80})$/);
-  return plain && named?.startsWith(plain + "-") ? named : plain;
+  // Only a build from source ends in its commit; a release whose version file cannot be read stays unknown.
+  if (plain === null) return named !== null && /-[0-9a-f]{12}$/.test(named) ? named : null;
+  const names = (number: string | null) => number !== null && !!named?.startsWith(number + "-");
+  return names(plain) || (names(pick(plain, /^(\d+\.\d+\.\d+)/)) && /-[0-9a-f]{12}$/.test(named!)) ? named : plain;
 }
 /** RFSuite for Ethos: scripts/rfsuite/main.lua (major, minor, revision and an optional suffix).
  * The published releases write the whole version into the suffix (suffix = "2.3.1-20260908"

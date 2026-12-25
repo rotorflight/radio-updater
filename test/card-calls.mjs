@@ -171,6 +171,37 @@ test("an unfinished installation is found on a card whose ui.lua cannot be read"
   } finally { if (before === undefined) delete globalThis.window; else globalThis.window = before; }
 });
 
+test("a suite with a fourth number or a candidate is read as such from the card, with no more reads", async () => {
+  const lines = "M.MAJOR = 2\nM.MINOR = 4\nM.PATCH = 0\n", commit = "0123456789ab", hash = "0123456789abcdef";
+  for (const [more, build, version] of [
+    ["M.SUITE_PATCH = 1\nM.RC = 0\n", hash + "-2.4.0.1", "2.4.0.1"],
+    ["M.SUITE_PATCH = 0\nM.RC = 1\n", hash + "-2.4.0-RC1", "2.4.0-RC1"],
+    ["M.SUITE_PATCH = 1\nM.RC = 0\n", hash + "-2.4.0.1-master-" + commit, "2.4.0.1-master-" + commit],
+    // The desktop app up to 0.1.10 named its builds from source by the first three numbers.
+    ["M.SUITE_PATCH = 1\nM.RC = 0\n", hash + "-2.4.0-master-" + commit, "2.4.0-master-" + commit],
+    ["M.SUITE_PATCH = 0\nM.RC = 1\n", hash + "-2.4.0-master-" + commit, "2.4.0-master-" + commit],
+    ["M.SUITE_PATCH = 1\nM.RC = 0\n", hash + "-2.4.01-master-" + commit, "2.4.0.1"],
+    // A build.txt that is left over from a release, or names no version, does not count.
+    ["M.SUITE_PATCH = 1\nM.RC = 0\n", hash + "-2.4.0-RC2", "2.4.0.1"],
+    ["M.SUITE_PATCH = 0\nM.RC = 1\n", "059fe7cd", "2.4.0-RC1"]
+  ]) {
+    const card = await countingCard({ ...fieldCardFiles, "SCRIPTS/RFSUITE/core/lib/version.lua": lines + more, "SCRIPTS/RFSUITE/core/build.txt": build + "\n" });
+    assert.deepEqual(taken(await recognise(card), "edgetx-suite"), ["edgetx-suite", version, "en", build], build);
+    assert.deepEqual(card.calls, { kind: 0, list: 3, read: 6, size: 0 });
+  }
+});
+
+test("a build from source whose version file names nothing is named by its build.txt; a release stays unknown", async () => {
+  const core = "SCRIPTS/RFSUITE/core/", file = core + "lib/version.lua";
+  for (const [build, version] of [["0123456789abcdef-0.3.1-master-0123456789ab", "0.3.1-master-0123456789ab"], ["0123456789abcdef-2.4.0-RC1-master-0123456789ab", "2.4.0-RC1-master-0123456789ab"], ["0123456789abcdef-2.4.0.1-master-0123456789ab", "2.4.0.1-master-0123456789ab"],
+    ["0123456789abcdef-0.3.1", null], ["0123456789abcdef-2.4.0.1", null], ["0123456789abcdef-2.4.0-RC1", null], ["0123456789abcdef-0.4.0-20260908", null], ["059fe7cd", null]]) {
+    const files = { ...fieldCardFiles, [core + "build.txt"]: build + "\n" }, card = await countingCard(files), plain = card.read.bind(card);
+    card.read = async (path) => { if (path === file) throw new DOMException("not readable", "NotReadableError"); return plain(path); };
+    assert.deepEqual(taken(await recognise(card), "edgetx-suite"), ["edgetx-suite", version, "en", build], build);
+    assert.deepEqual(taken(await recognise(await countingCard({ ...files, [file]: "" })), "edgetx-suite"), ["edgetx-suite", version, "en", build], build + ", an empty version file");
+  }
+});
+
 test("a suite built from source is told from the release of the same number by its build.txt, with no more reads", async () => {
   for (const [build, version] of [["0123456789abcdef-0.3.1-master-0123456789ab\n", "0.3.1-master-0123456789ab"], ["0123456789abcdef-0.3.1\n", "0.3.1"],
     ["0123456789abcdef-0.4.0-master-0123456789ab\n", "0.3.1"], ["059fe7cd\n", "0.3.1"]]) {

@@ -14,6 +14,9 @@ export interface VersionEntry {
 const COMMIT = /^[0-9a-f]{40}$/;
 const BRANCH_PAGES = 3; // 100 branches a page; the official repositories have far fewer
 
+/** Rotorflight 1 is not recognised on a card, so its branch of the Lua Scripts is not offered. */
+const leftOut = (id: PackageId, branch: VersionEntry) => id === "lua-scripts" && !branch.default && branch.name.startsWith("RF-1.");
+
 /** "master (abc1234, 2026-12-01)", or without the date when GitHub did not give one. */
 export function versionEntry(entry: VersionEntry): string {
   return entry.name + " (" + entry.commit.slice(0, 7) + (entry.date ? ", " + entry.date : "") + ")";
@@ -48,5 +51,5 @@ export async function discoverVersionEntries(id: PackageId, fetcher: typeof fetc
     const date = String(row?.commit?.committer?.date ?? "").slice(0, 10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(date)) branches[0].date = date;
   } catch { /* the entries still appear, only without the date */ }
-  return branches;
+  return branches.filter((branch) => !leftOut(id, branch));
 }

@@ -1,6 +1,7 @@
 """Rotorflight's portable Python desktop updater."""
 from datetime import datetime
 from pathlib import Path
+import http.client
 import json
 import os
 import queue
@@ -10,9 +11,11 @@ import threading
 import time
 import webbrowser
 import tkinter as tk
+import zipfile
+import zlib
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from core import (Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
+from core import (assert_archive, Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
                   changelog_page, notes_for, release_page,
                   recognise, small_display, standing, ticked as tick_for, visible_releases, version_label as release_label)
 import steps
@@ -224,7 +227,8 @@ class PackageRow:
             self.tick = None
 
     def forget(self):
-        """A new card, or nothing offered any more: the choice goes back to the rule, as on the web page."""
+        """A new card, one of the other radio system, or nothing offered any more (load() then keeps a tick
+        taken away): the choice goes back to the rule, as on the web page."""
         self.picked_file = None
         self.previous_development = None
         self.development_language = self.chosen_language = None
@@ -240,6 +244,7 @@ class PackageRow:
         # Only the open tab's packages; a card of the other radio system hides the package, as the web page does.
         if self.app.store is not None and self.app.info and self.app.info["system"] != "unknown" and not compatible:
             self.border.grid_remove()
+            self.forget()
             self.checked.set(False)
             return
         if not self.on_tab():
@@ -263,7 +268,9 @@ class PackageRow:
         if not self.visible and not self.development:
             self.hint.set(t(empty_hint(self.releases, include_test)))
             self.hint_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+            taken_away = self.tick if self.tick and not self.tick["on"] else None
             self.forget()
+            self.tick = taken_away  # as on the web page, a tick taken away stays away until a card is chosen again
             self.checked.set(False)
             self.changed()
             return
@@ -1500,8 +1507,8 @@ class App:
 
             def recover():
                 # Only asked for when a file is neither staged nor in place: the release again from
-                # its source, or the development build's kept ZIP; both are checked against the
-                # SHA-256 in the journal. Otherwise the pilot is asked for the file, as before.
+                # its source, or a development build's kept ZIP or its commit built again; all are checked
+                # against the SHA-256 in the journal. Otherwise the pilot is asked for the file, as before.
                 kept = self.catalog.kept(original)
                 if kept is not None:
                     return kept
@@ -1509,17 +1516,40 @@ class App:
                     self.events.put(("log", t("recovery.downloading", asset=original["asset"])))
                     self.tell_view("enter", "download")
                     return self.catalog.download(remote, installer.check_cancel)
-                return cached_development_zip(original)
+                kept = cached_development_zip(original)
+                if kept is not None or not source or source["builder"] != DEVELOPMENT_BUILDER:
+                    return kept
+                return built_again()
+
+            def built_again():
+                """The development build from its commit, or None where that does not give the same file."""
+                self.events.put(("log", t("development.building", branch=source["branch"], commit=source["commit"][:7])))
+                # The kind of the source stands in the package's own record, so it belongs to the same bytes.
+                branch = Branch(source["branch"], source["commit"], kind=source.get("kind", "branch"),
+                                fork="headRepository" in source, source=source.get("headRepository", ""))
+                try:
+                    # Cancel stops it at the next progress, as it stops the installer.
+                    data = download_and_build(self.catalog.policies, original["packageId"], branch, source["language"], installer.progress)[1]
+                    # Another system may pack the same files into other bytes.
+                    assert_archive(original, data)
+                    return data
+                except (OSError, ValueError, http.client.HTTPException, zipfile.BadZipFile, zlib.error) as error:
+                    # No connection, one that broke off, a commit that is gone, or not the same file.
+                    self.events.put(("log", str(error) or type(error).__name__))
+                    installer.check_cancel()  # pressed while the connection it waited for broke off
+                    return None
 
             def run():
                 self.tell_view("begin", **self.package_about(original), way="resume", journal=tx["phase"])
+                installer.journal = steps.KEEP  # building again says nothing about the card
                 if path:
                     data = read_zip(path)
                 elif rebuild:
                     data = cached_development_zip(original)
                     if data is None:
-                        _, data = download_and_build(self.catalog.policies, original["packageId"],
-                            Branch(source["branch"], source["commit"]), source["language"], self.report)
+                        data = built_again()
+                    if data is None:
+                        raise ValueError(t("error.originalUnavailable"))
                 elif tx["phase"] == "staging":
                     self.tell_view("enter", "download")
                     data = kept_zip if kept_zip is not None else self.catalog.download(remote, installer.check_cancel)

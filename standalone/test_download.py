@@ -1,6 +1,7 @@
 """Downloads: tried again after a lost connection only, and the last verified ZIP of each package kept."""
 import http.client
 import io
+import json
 import os
 from pathlib import Path
 import ssl
@@ -63,6 +64,45 @@ class Downloads(unittest.TestCase):
                     self.download(answer, DATA)
                 self.assertEqual((self.calls, self.slept), (1, []))
                 self.assertIsNone(self.catalogue.zips.get(RELEASE), "nothing unverified is kept")
+
+    def listing(self, *answers):
+        """Asks GitHub for the release list; each request gets the next answer, then the list of its repository."""
+        self.calls, self.slept[:] = 0, []
+        listed = lambda package, name: json.dumps([dict(tag_name="release/1.0.0", published_at="2026-01-01T00:00:00Z", assets=[dict(
+            name=name, id=1, size=10, digest="sha256:" + "a" * 64, browser_download_url=f"https://github.com/{package}/releases/download/release/1.0.0/{name}")])]).encode()
+        names = {"edgetx-suite": "rfsuite-radio-install-v1.0.0_en.zip", "lua-scripts": "rotorflight-lua-scripts-1.0.0.zip", "ethos-suite": "rotorflight-lua-ethos-suite-1.0.0-en.zip"}
+
+        def answer(url, limit, timeout=20):
+            self.calls += 1
+            if self.calls <= len(answers):
+                if isinstance(answers[self.calls - 1], Exception):
+                    raise answers[self.calls - 1]
+                return answers[self.calls - 1]
+            policy = next(policy for policy in self.catalogue.policies.values() if f"/{policy['repository']}/" in url)
+            return listed(policy["repository"], names[policy["id"]])
+        with patch.object(core, "fetch", answer):
+            return self.catalogue.refresh()
+
+    def test_the_release_list_is_asked_for_again_after_a_lost_connection(self):
+        self.assertEqual(len(self.listing(URLError(TimeoutError("timed out")), ConnectionResetError())), 3)
+        self.assertEqual((self.calls, self.slept), (5, [1, 3]))
+        with self.assertRaises(URLError):
+            self.listing(*[URLError(TimeoutError("timed out"))] * 4)
+        self.assertEqual((self.calls, self.slept), (3, [1, 3]))
+
+    def test_the_hosted_catalogue_is_asked_for_again_as_well(self):
+        self.catalogue.hosted_url = "https://example.invalid/updater/"
+        listed = json.dumps(dict(format=1, packages=list(self.catalogue.policies.values()), releases=[RELEASE])).encode()
+        refused = HTTPError("u", 403, "x", {}, io.BytesIO())
+        self.assertEqual(self.listing(refused, ConnectionResetError(), listed), [RELEASE])
+        self.assertEqual((self.catalogue.source, self.calls, self.slept), ("Hosted catalogue", 3, [1]))
+
+    def test_an_answer_to_the_release_list_is_final(self):
+        for answer in (HTTPError("u", 403, "x", {}, io.BytesIO()), HTTPError("u", 503, "x", {}, io.BytesIO()), b"not json", b"{}"):
+            with self.subTest(answer=str(answer)[:40]):
+                with self.assertRaises((ValueError, OSError)):
+                    self.listing(answer)
+                self.assertEqual((self.calls, self.slept), (1, []))
 
     def test_cancel_ends_a_download_before_its_next_try(self):
         def stop():

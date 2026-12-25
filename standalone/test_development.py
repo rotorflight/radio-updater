@@ -72,6 +72,39 @@ class DevelopmentTests(unittest.TestCase):
             self.assertEqual(branches[1], BRANCH)
             self.assertEqual(discover_languages("edgetx-suite", BRANCH), ["en"])
 
+    def test_the_branch_of_rotorflight_1_is_not_offered(self):
+        names = ["RF-1.0.x", "RF-2.2.x", "master"]
+        rows = json.dumps([{"name": name, "commit": {"sha": SHA}} for name in names]).encode()
+        with patch("development.fetch", side_effect=lambda url, _limit: rows if "/branches?" in url else b'{"default_branch":"master"}'):
+            self.assertEqual([branch.name for branch in discover_branches("lua-scripts")], ["master", "RF-2.2.x"])
+            self.assertEqual([branch.name for branch in discover_branches("edgetx-suite")], ["master", "RF-1.0.x", "RF-2.2.x"])
+
+    def test_an_unfinished_installation_of_rotorflight_1_can_still_be_finished_or_discarded(self):
+        """One begun by an earlier updater: the card stays usable, and the same commit gives the same ZIP. A
+        first installation goes straight to its place and can only be finished; over an older one it is prepared
+        first and can also be discarded."""
+        source = source_archive("lua-scripts", RF1)
+        release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source)
+        older = {"SCRIPTS/TOOLS/rf.lua": "older", "SCRIPTS/RF/ui.lua": "older"}
+        for before, phase, finish in (({}, "applying", True), (older, "staging", True), (older, "staging", False)):
+            with self.subTest(phase, finish=finish), tempfile.TemporaryDirectory() as directory:
+                populate(Path(directory), {**EDGE_CARD, **before})
+                store = FaultStore(Path(directory))
+                store.fault = lambda path: path.endswith("ui.lua")
+                with self.assertRaises(OSError):
+                    Installer(self.policies, store).install(release, data)
+                store.fault = None
+                self.assertEqual(recognise(store)["system"], "EdgeTX")
+                installer = Installer(self.policies, store)
+                self.assertEqual((installer.pending()["release"]["sourceBuild"]["layout"], installer.pending()["phase"]), ("rf1", phase))
+                if finish:
+                    installer.resume(build_archive(self.policies, "lua-scripts", BRANCH, "all", source)[1])
+                    self.assertEqual(store.read("SCRIPTS/RF/ui.lua"), b"return 2")
+                else:
+                    installer.cancel()
+                    self.assertEqual(store.read("SCRIPTS/RF/ui.lua"), b"older")
+                self.assertIsNone(installer.pending())
+
     def test_exact_commit_archive_and_traversal(self):
         with zipfile.ZipFile(io.BytesIO(source_archive("lua-scripts", LUA, "a" * 40))) as archive:
             with self.assertRaisesRegex(ValueError, "selected commit"):
@@ -112,6 +145,14 @@ class DevelopmentTests(unittest.TestCase):
             self.assertIn(SHA[:12], recognise(store)["packages"]["lua-scripts"][0])
             self.assertEqual(store.read("SCRIPTS/RF2/settings.lua"), b"rf2 settings")
             self.assertIsNone(installer.pending())
+
+    def test_a_suite_build_carries_the_fourth_number_and_the_candidate(self):
+        for more, base in (("", "1.0.0"), ("\nM.SUITE_PATCH = 0\nM.RC = 0", "1.0.0"), ("\nM.SUITE_PATCH = 1\nM.RC = 0", "1.0.0.1"),
+                           ("\nM.SUITE_PATCH = 0\nM.RC = 2", "1.0.0-RC2")):
+            with self.subTest(base, more=more):
+                source = source_archive("edgetx-suite", {**EDGE, "src/rfsuite/lib/version.lua": EDGE["src/rfsuite/lib/version.lua"] + more})
+                release, _ = build_archive(self.policies, "edgetx-suite", BRANCH, "en", source)
+                self.assertEqual(release["version"], f"{base}-feature-test-branch-{SHA[:12]}")
 
     def test_rf1_policy_preserves_rf2_and_other_audio(self):
         release, data = build_archive(self.policies, "lua-scripts", BRANCH, "all", source_archive("lua-scripts", RF1))

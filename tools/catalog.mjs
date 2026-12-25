@@ -19,6 +19,9 @@ const token = process.env.GITHUB_TOKEN;
 const releases = [];
 let deploymentBytes = 0;
 
+// A lost connection does not end the build at once; the log names every further try.
+const retrying = (error, attempt, tries) => console.log("Connection lost (" + (error.cause?.message || error.cause?.code || error.message) + "), try " + attempt + " of " + tries);
+
 const skipped = [];
 let discovered = []; // the live listing, for the release notes
 
@@ -65,7 +68,7 @@ async function preview() {
 
 async function live() {
   // Only releases with a digest GitHub publishes, as the desktop app requires; newest first.
-  const assets = await discoverOfficialAssets({ token, locale, requireDigest: true });
+  const assets = await discoverOfficialAssets({ token, locale, requireDigest: true, retrying });
   discovered = assets;
   const newest = new Map();
   for (const asset of assets) if (!newest.has(asset.packageId + asset.channel)) newest.set(asset.packageId + asset.channel, asset.tag);
@@ -82,7 +85,7 @@ async function live() {
         if (cachedBytes.length === asset.size && await sha256(cachedBytes) === asset.digest) bytes = cachedBytes;
       } catch (error) { if (error.code !== "ENOENT") throw error; }
     }
-    const result = bytes ? { bytes, release: asRelease(asset, asset.digest) } : await downloadOfficialAsset(asset);
+    const result = bytes ? { bytes, release: asRelease(asset, asset.digest) } : await downloadOfficialAsset(asset, undefined, { retrying });
     // The newest of each channel must fit; older ones are offered when they do.
     await publish(result.release, result.bytes, { optional: newest.get(asset.packageId + asset.channel) !== asset.tag });
   }
@@ -90,7 +93,7 @@ async function live() {
 }
 
 if (metadataOnly) {
-  const assets = await discoverOfficialAssets({ token, locale, requireDigest: true });
+  const assets = await discoverOfficialAssets({ token, locale, requireDigest: true, retrying });
   const catalog = remoteCatalogue(assets);
   await writeFile(path.join(dist, "catalog.json"), JSON.stringify(catalog, null, 2) + "\n");
   console.log("Catalogue:", catalog.releases.length, "official asset digests (metadata only)");

@@ -124,6 +124,52 @@ class StandingRow(unittest.TestCase):
         self.include_test(True)
         self.assertEqual((self.shown()[2], self.shown()[4]), ("2.4.0-RC2", True))
 
+    def test_a_tick_taken_away_outlives_an_empty_row_until_another_card_is_chosen(self):
+        releases = self.app.catalog.releases
+        self.app.catalog.releases = [dict(releases[0], tag="release/2.4.0-RC1", version="2.4.0-RC1", file="rc1")]
+        self.include_test(True)
+        self.card("2.3.0", "en")
+        self.assertTrue(self.row().checked.get())
+        self.row().check.invoke()
+        self.include_test(False)
+        self.app.render()
+        self.assertEqual((self.row().versions.get(), self.row().checked.get()), ("", False), "nothing is offered")
+        self.include_test(True)
+        self.assertEqual((self.shown()[2], self.shown()[4]), ("2.4.0-RC1", False), "taken away it stays away")
+        self.app.render()
+        self.assertFalse(self.row().checked.get())
+        self.row().check.invoke()
+        self.assertTrue(self.row().checked.get(), "the pilot can set it again")
+        self.row().check.invoke()
+        self.include_test(False)
+        self.card("2.3.0", "en")
+        self.include_test(True)
+        self.assertTrue(self.row().checked.get(), "another card starts over")
+
+    def read_again(self, system):
+        """The card read again without being chosen, as after an action that did not finish."""
+        self.app.info = dict(self.app.info, system=system)
+        self.app.render()
+
+    def test_a_card_read_as_the_other_system_in_between_starts_over(self):
+        releases = self.app.catalog.releases
+        self.app.catalog.releases = [dict(releases[0], tag="release/2.4.0-RC1", version="2.4.0-RC1", file="rc1")]
+        for empty in (True, False):
+            with self.subTest(row="empty" if empty else "with a version"):
+                self.include_test(True)
+                self.card("2.3.0", "en")
+                self.row().check.invoke()
+                self.include_test(not empty)
+                self.read_again("EdgeTX")
+                self.include_test(True)
+                self.assertFalse(self.row().checked.get(), "the same card")
+                self.include_test(not empty)
+                self.read_again("Ethos")
+                self.assertFalse(self.row().checked.get())
+                self.read_again("EdgeTX")
+                self.include_test(True)
+                self.assertEqual((self.shown()[2], self.shown()[4]), ("2.4.0-RC1", True), "the other system in between")
+
     def test_a_development_build_that_was_only_shown_gives_way_to_a_release(self):
         releases, self.app.catalog.releases = self.app.catalog.releases, []
         self.app.language_lists = {("edgetx-suite", "a" * 40): ("en",)}  # nothing is looked up

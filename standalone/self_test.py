@@ -240,7 +240,7 @@ class NativeTests(unittest.TestCase):
             if "/releases/assets/" in url:
                 return json.dumps(dict(name=release["asset"], size=release["size"], digest="sha256:" + release["sha256"])).encode()
             raise OSError("GitHub offline")
-        with patch("core.fetch", side_effect=response):
+        with patch("core.fetch", side_effect=response), patch("core.time.sleep"):
             self.assertEqual(len(catalogue.refresh()), len(source["releases"]))
             self.assertEqual(catalogue.source, "Hosted catalogue")
             self.assertEqual(catalogue.download(release), package.read_bytes())
@@ -324,7 +324,7 @@ def smoke_development(catalogue_path, result):
         app.store = CardStore(card)
         app.info = recognise(app.store)
         app.render()
-        targets = ["master", "RF-1.0.x"]
+        targets = ["RF-2.0.x", "master"]
         stage = "open"
         chosen = None
         dialog = None
@@ -382,8 +382,8 @@ def smoke_development(catalogue_path, result):
             if errors or len(completed) != 2:
                 raise RuntimeError("; ".join(errors) or "Both development installations did not complete.")
             assert app.store.read("SCRIPTS/RF2/rf2.lua") is not None
-            assert app.store.read("SCRIPTS/TOOLS/rf.lua") is not None
-            result.write_text(json.dumps({"installed": completed, "checks": "actual branch dialog, pinned HTTPS source download, build, install, legacy coexistence, protected data, journal cleanup"}), encoding="utf-8")
+            assert app.store.read("SCRIPTS/TOOLS/rf2.lua") is not None
+            result.write_text(json.dumps({"installed": completed, "checks": "actual branch dialog, pinned HTTPS source download, build, install, older branch, protected data, journal cleanup"}), encoding="utf-8")
         finally:
             root.destroy()
 

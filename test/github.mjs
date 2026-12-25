@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { discoverOfficialAssets, downloadOfficialAsset, remoteCatalogue } from "../dist/app/github.js";
+import { discoverVersionEntries } from "../dist/app/branches.js";
 import { policies } from "../dist/app/policies.js";
 import { sha256 } from "../dist/app/hash.js";
 import { zipFiles, suiteFiles, luaFiles, ethosFiles } from "./fixtures.mjs";
@@ -50,6 +51,60 @@ test("standalone discovers metadata from all three repositories and downloads on
   assert.equal(calls[3].options.headers, undefined);
 });
 
+// What Node reports when no connection comes about, as in two of this repository's own builds.
+const lost = () => { throw new TypeError("fetch failed", { cause: new Error("Connect Timeout Error (attempted address: api.github.com:443, timeout: 10000ms)") }); };
+/** The mock above; the requests with these numbers (from 1) are answered by `answer` instead. */
+function failing(numbers, answer) {
+  const { calls, fetcher } = mock(); let count = 0;
+  return { calls, count: () => count, signals: [], modes: [], fetcher(value, options) {
+    this.signals.push(options.signal); this.modes.push(options.redirect);
+    return numbers.includes(++count) ? Promise.resolve().then(answer) : fetcher(value, options);
+  } };
+}
+
+test("the release list is asked for again after a lost connection, up to three tries, each with its own time limit", async (t) => {
+  const limits = t.mock.method(AbortSignal, "timeout"), said = [], source = failing([1, 2, 5], lost);
+  const assets = await discoverOfficialAssets({ requireDigest: true, fetcher: source.fetcher.bind(source), pauses: [1, 1], retrying: (_error, attempt, tries) => said.push(attempt + "/" + tries) });
+  assert.equal(assets.length, 3);
+  assert.equal(source.count(), 6, "three packages, three requests lost");
+  assert.deepEqual(said, ["2/3", "3/3", "2/3"]);
+  assert.equal(new Set(source.signals).size, 6);
+  assert.deepEqual(limits.mock.calls.map((call) => call.arguments[0]), Array(6).fill(15_000));
+  assert(source.modes.every((mode) => mode === "manual"), "a redirect is an answer; with \"error\" it would look like a lost connection");
+  const gone = failing([1, 2, 3, 4], lost);
+  await assert.rejects(discoverOfficialAssets({ requireDigest: true, fetcher: gone.fetcher.bind(gone), pauses: [1, 1] }), TypeError);
+  assert.equal(gone.count(), 3);
+});
+
+test("an answer cut off in the middle and one that takes too long are lost connections too", async () => {
+  const cut = () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("[")); controller.error(new TypeError("terminated")); } }));
+  for (const answer of [cut, () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }]) {
+    const source = failing([1], answer);
+    assert.equal((await discoverOfficialAssets({ requireDigest: true, fetcher: source.fetcher.bind(source), pauses: [1, 1] })).length, 3);
+    assert.equal(source.count(), 4);
+  }
+});
+
+test("an answer from GitHub is never asked for again", async () => {
+  for (const answer of [() => new Response("", { status: 403 }), () => new Response("", { status: 503 }), () => new Response(null, { status: 301, headers: { Location: "https://api.github.com/x" } }), () => new Response("not json"), () => Response.json({})]) {
+    const source = failing([1], answer);
+    await assert.rejects(discoverOfficialAssets({ requireDigest: true, fetcher: source.fetcher.bind(source), pauses: [1, 1] }));
+    assert.equal(source.count(), 1);
+  }
+});
+
+test("a build downloads a ZIP again after a lost connection, and not after a wrong digest", async (t) => {
+  const { fetcher } = mock(), [asset] = await discoverOfficialAssets({ requireDigest: true, fetcher }); let count = 0;
+  const limits = t.mock.method(AbortSignal, "timeout");
+  const { bytes } = await downloadOfficialAsset(asset, async () => ++count < 3 ? lost() : new Response(fixtures[0].bytes), { pauses: [1, 1] });
+  assert.deepEqual([count, bytes.length], [3, fixtures[0].bytes.length]);
+  assert.deepEqual(limits.mock.calls.map((call) => call.arguments[0]), Array(3).fill(120_000));
+  const changed = fixtures[0].bytes.slice(); changed[0] ^= 1; // the same size, so that only the digest is wrong
+  count = 0;
+  await assert.rejects(downloadOfficialAsset(asset, async () => { count++; return new Response(changed); }, { pauses: [1, 1] }), /GitHub asset verification failed/);
+  assert.equal(count, 1);
+});
+
 test("no-digest source is excluded and untrusted release URL is rejected", async () => {
   const missing = mock((release, id) => {
     if (id === "lua-scripts") release.assets[0].digest = null;
@@ -97,4 +152,11 @@ test("every release with a digest is kept, newest test versions only, across lis
   assert.equal(assets.filter((asset) => asset.channel === "release").length, 120);
   assert.deepEqual(assets.filter((asset) => asset.channel !== "release").map((asset) => asset.tag).sort(), ["release/2.0.0-RC2"]);
   assert.ok(calls.some((url) => url.includes("page=2")));
+});
+
+test("the branch of Rotorflight 1 is not listed", async () => {
+  const names = ["RF-1.0.x", "RF-2.2.x", "master"];
+  const fetcher = async (value) => { const url = String(value); return Response.json(url.includes("/branches?") ? names.map((name) => ({ name, commit: { sha: "a".repeat(40) } })) : { default_branch: "master" }); };
+  assert.deepEqual((await discoverVersionEntries("lua-scripts", fetcher)).map((entry) => entry.name), ["master", "RF-2.2.x"]);
+  assert.deepEqual((await discoverVersionEntries("edgetx-suite", fetcher)).map((entry) => entry.name), ["master", "RF-1.0.x", "RF-2.2.x"]);
 });
