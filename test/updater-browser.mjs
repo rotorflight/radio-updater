@@ -14,6 +14,9 @@ const quick = process.argv.includes("--quick");
 const catalog = JSON.parse(await readFile(new URL("../dist/catalog.json", import.meta.url), "utf8"));
 const de = JSON.parse(await readFile(new URL("../i18n/de.json", import.meta.url), "utf8"));
 const EN = JSON.parse(await readFile(new URL("../i18n/en.json", import.meta.url), "utf8"));
+// Every language of the updater, by its code.
+const languages = Object.fromEntries(await Promise.all(Object.keys(JSON.parse(await readFile(new URL("../i18n/languages.json", import.meta.url), "utf8")))
+  .map(async (code) => [code, JSON.parse(await readFile(new URL("../i18n/" + code + ".json", import.meta.url), "utf8"))])));
 const server = await serveSite(0);
 const url = "http://127.0.0.1:" + server.address().port + "/";
 const browser = await chromium.launch({ channel });
@@ -23,8 +26,8 @@ const channelRank = { release: 0, candidate: 1, snapshot: 2 };
 const byId = (id) => catalog.releases.filter((r) => r.packageId === id && (r.language === "en" || r.language === "all"))
   .sort((a, b) => channelRank[a.channel] - channelRank[b.channel] || Date.parse(b.published ?? "1970-01-01") - Date.parse(a.published ?? "1970-01-01"))[0];
 
-async function newContext(support = true) {
-  const context = await browser.newContext({ acceptDownloads: true, locale: "en-US" });
+async function newContext(support = true, options = {}, from = browser) {
+  const context = await from.newContext({ acceptDownloads: true, locale: "en-US", ...options });
   await context.addInitScript((enabled) => {
     Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: enabled ? async () => navigator.storage.getDirectory() : undefined });
     Object.defineProperty(navigator, "hid", { configurable: true, value: {
@@ -114,6 +117,36 @@ async function choose(page, id) {
   await row.locator("select[data-field=language]").selectOption(release.language);
   await row.locator("input[type=checkbox]").check();
 }
+// What sticks out of a page of this width or is cut off in it, by its id, class or text.
+async function cutOff(page, width) {
+  return page.evaluate((width) => {
+    const seen = [...document.querySelectorAll("header *, main *, footer *")].filter((item) => item.getClientRects().length && !item.closest("option, .visually-hidden, #progress-label, pre"));
+    const named = (item) => item.id || item.className || item.textContent.trim().slice(0, 30);
+    return [...(document.documentElement.scrollWidth > width ? ["the page: " + document.documentElement.scrollWidth] : []),
+      ...seen.filter((item) => { const box = item.getBoundingClientRect(); return box.width && (box.left < -.5 || box.right > width + .5); }).map(named),
+      ...seen.filter((item) => !/^(INPUT|SELECT|PROGRESS)$/.test(item.tagName) && getComputedStyle(item).display !== "inline" && item.scrollWidth > item.clientWidth + 1).map((item) => named(item) + " (cut)")];
+  }, width);
+}
+// The page as it stands, on a tablet upright and at the narrowest width of the closer layout, in these languages.
+// `parts` make up the state and have to be in the page at every measurement; `prepare` puts back what a
+// change of the language takes away.
+async function fitsTablet(page, state, parts, { codes = Object.keys(languages), prepare } = {}) {
+  const size = page.viewportSize(), before = await page.locator("#ui-language").inputValue(), cut = [];
+  for (const width of [751, 800]) for (const code of codes) {
+    await page.setViewportSize({ width, height: 1280 });
+    if (codes.length > 1) { await speak(page, code); await page.waitForFunction(() => !document.querySelector("#ui-language").disabled); }
+    await prepare?.();
+    for (const part of parts) assert(await page.locator(part).isVisible(), part + " is measured " + state);
+    cut.push(...(await cutOff(page, width)).map((item) => width + " px, " + code + ": " + item));
+  }
+  await page.setViewportSize(size);
+  if (codes.length > 1) await speak(page, before);
+  check(cut.length === 0, "nothing is cut off at 751 and 800 px, " + state + (cut.length ? ": " + cut.join("; ") : ""));
+}
+async function speak(page, code) {
+  await page.locator("#ui-language").selectOption(code);
+  await page.waitForFunction((text) => document.querySelector("#refresh-catalog").textContent === text, languages[code]["header.refresh"]);
+}
 async function cardSelected(page, name) {
   await page.locator("#choose-card").click();
   await page.waitForFunction((name) => document.querySelector("#card-name").textContent.includes(name) &&
@@ -168,7 +201,7 @@ try {
   const panels = (page) => page.evaluate(() => [document.querySelector("#source-download").hidden, document.querySelector("#source-local").hidden].join());
   check(JSON.stringify(await fallback.page.locator("#source-tabs [role=tab]").allTextContents()) === '["Download","Local ZIP"]' &&
     await source(fallback.page) === "download" && await panels(fallback.page) === "false,true" &&
-    await fallback.page.locator("#local-panel").count() === 0, "Download | Local ZIP below the system tabs, Download open first, the local ZIP no longer folded");
+    await fallback.page.locator("#local-panel").count() === 0, "Download | Local ZIP beside the system tabs, Download open first, the local ZIP no longer folded");
   await fallback.page.locator("#tab-local").click();
   check(await source(fallback.page) === "local" && await panels(fallback.page) === "true,false" &&
     await fallback.page.locator("#local-form").isVisible() && await fallback.page.locator("#install-selected").isHidden(),
@@ -510,6 +543,60 @@ try {
     await context.close();
   }
 
+  // Tablets: the install button is in view with every package of a system listed, both rows
+  // of tabs share one line, and fingers find every button and list at least 40 px high.
+  {
+    const { context, page, errors } = await newContext(true, { viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: true });
+    check(await page.evaluate(() => matchMedia("(pointer:coarse)").matches), "this page is used with fingers");
+    await page.locator("#include-test").check();
+    const measure = (of = page) => of.evaluate(() => {
+      const box = (query) => { const { top, bottom } = document.querySelector(query).getBoundingClientRect(); return { top, bottom }; };
+      return { lists: document.querySelectorAll(".package select").length, install: box("#install-selected"), systems: box("#system-tabs"), sources: box("#source-tabs"), title: box("h1"), sentence: box(".intro p"),
+        low: [...document.querySelectorAll("button, select, input:not([type=checkbox])")].filter((item) => item.getClientRects().length && item.getBoundingClientRect().height < 40).map((item) => item.id || item.textContent.slice(0, 30)) };
+    });
+    // The tab of the other system lists nothing once a card is chosen, so Ethos comes first, without one.
+    for (const [system, lists] of [ ["Ethos", 2], ["EdgeTX", 4] ]) {
+      await tab(page, system).click();
+      if (system === "EdgeTX") {
+        await seed(page, { "RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n", "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.2.0"' });
+        await cardSelected(page, "EdgeTX");
+      }
+      for (const [width, height] of [ [1280, 800], [800, 1280] ]) for (const code of Object.keys(languages)) {
+        await page.setViewportSize({ width, height }); await speak(page, code); await page.evaluate(() => window.scrollTo(0, 0));
+        const at = await measure(), where = ", " + system + " at " + width + "x" + height + " (" + code + ")";
+        check(at.lists === lists && at.install.bottom > at.install.top && at.install.bottom <= height, "the install button is in view with the lists of every package" + where);
+        check(at.systems.top === at.sources.top, "both rows of tabs share one line" + where);
+        // Upright the sentence may go below the title: how wide it is depends on the computer's fonts.
+        const beside = at.title.bottom > at.sentence.top && at.sentence.bottom > at.title.top;
+        check(beside || width === 800 && at.sentence.top >= at.title.bottom, "the title and its sentence share one line, or stand below each other where it is too narrow" + where);
+        check(at.low.length === 0, "every button and list is at least 40 px high" + where + (at.low.length ? ": " + at.low.join(", ") : ""));
+      }
+    }
+    await fitsTablet(page, "with a card", ["#card-details", "#install-selected"]);
+    // On a phone the rows of tabs stay one below the other, and the title above its sentence.
+    await page.setViewportSize({ width: 750, height: 1000 });
+    const phone = await measure();
+    check(phone.sources.top >= phone.systems.bottom && phone.sentence.top >= phone.title.bottom, "at 750 px the rows of tabs stay one below the other");
+    // Longer words than those of today's languages: the lines wrap, nothing is cut off.
+    await page.evaluate(() => { for (const item of document.querySelectorAll(".topbar button, .top-subtitle, .intro *, .tab-row button, .packages-panel button, .packages-panel h2")) item.textContent = Array(item.role === "tab" ? 4 : 2).fill(item.textContent).join(" "); });
+    await fitsTablet(page, "with labels two to four times as long", ["#tab-local", "#install-selected"], { codes: ["en"] });
+    await page.setViewportSize({ width: 751, height: 1280 });
+    const long = await measure();
+    check(long.sources.top >= long.systems.bottom, "where the two rows of tabs do not fit beside each other, the second one goes below");
+    check(errors.length === 0, "the tablet page has no uncaught errors");
+    await context.close();
+    // A laptop with a mouse and a touch screen: the mouse is its main pointer (4: fine), a finger the other one (2: coarse).
+    const laptop = await chromium.launch({ channel, args: ["--blink-settings=primaryPointerType=4,availablePointerTypes=6"] });
+    try {
+      const both = await newContext(true, { viewport: { width: 1366, height: 768 } }, laptop);
+      check(await both.page.evaluate(() => matchMedia("(pointer:fine)").matches && matchMedia("(any-pointer:coarse)").matches), "this page is used with a mouse and with fingers");
+      await seed(both.page, { "RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n", "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.2.0"' });
+      await both.page.locator("#include-test").check(); await cardSelected(both.page, "EdgeTX"); await both.page.evaluate(() => window.scrollTo(0, 0));
+      const at = await measure(both.page);
+      check(at.low.length === 0 && at.lists === 4 && at.install.bottom <= 768, "a touch screen beside a mouse gets buttons and lists of 40 px too, with the install button in view" + (at.low.length ? ": " + at.low.join(", ") : ""));
+    } finally { await laptop.close(); }
+  }
+
   const edge = await newContext();
   await edge.page.locator("#activity-log summary").click();
   await seed(edge.page, {
@@ -622,6 +709,11 @@ try {
   check(await edge.page.locator("#action-bar").isVisible() && !await edge.page.locator("#action-bar").evaluate((bar) => bar.classList.contains("busy")) &&
     await edge.page.locator("#cancel-action").isHidden() && await edge.page.locator("#keep-open").isHidden(),
     "Cancel and the notice go once the action is over; the steps and the result stay in the status bar");
+  // The steps with what an action shows beside them while it runs.
+  check(await edge.page.locator("#run-steps .step").count() > 1, "the steps are shown");
+  await fitsTablet(edge.page, "with the steps of an installation", ["#run-steps", "#cancel-action", "#keep-open"], { prepare: () =>
+    edge.page.evaluate(() => { for (const id of ["cancel-action", "keep-open"]) document.getElementById(id).hidden = false; }) });
+  await edge.page.evaluate(() => { for (const id of ["cancel-action", "keep-open"]) document.getElementById(id).hidden = true; });
   const ended = await edge.page.evaluate(() => ({ steps: [...document.querySelectorAll("#run-steps .step")].map((row) => row.className + " " + row.dataset.step),
     title: document.querySelector("#run-title").textContent, time: document.querySelector("#run-time").textContent, outcome: document.querySelector("#run-outcome").textContent }));
   check(ended.steps.length >= 6 && ended.steps.every((row) => row.startsWith("step done ")) && ended.steps[0].endsWith(" download"), "every step is ticked at the end");
@@ -760,6 +852,7 @@ try {
   check(moved > 0, "staged files are moved into place in the browser (FileSystemHandle.move)");
   await cardSelected(edge.page, "EdgeTX");
   check(await edge.page.locator("#recovery").isVisible() && await edge.page.locator("#cancel").isHidden(), "applying transaction displayed as recovery-only");
+  await fitsTablet(edge.page, "with an interrupted installation", ["#recovery", "#resume"]);
   // rf2.lua names another version in the same size, so the interrupted run had left it to its final
   // check: only the ZIP has the new one, and this ZIP is in no catalogue.
   await edge.page.locator("#resume").click();
@@ -841,6 +934,7 @@ try {
   const downloadInView = await inView("install-selected");
   await edge.page.locator("#tab-local").click();
   check(downloadInView && await inView("install-local"), "at 1366x768 the install button of each source tab is in view");
+  await fitsTablet(edge.page, "on the local ZIP tab", ["#local-form"]);
   await edge.page.setViewportSize(size);
   await edge.page.locator("#tab-download").click();
   await edge.page.locator("#include-test").setChecked(testShown);
@@ -965,6 +1059,8 @@ try {
   await advice("2.12.6", "gx10");
   local = await installLocal(zipFiles(suiteFiles));
   check(edge.page.dialogs[0].endsWith("\n\n" + small("gx10", "320x240")), "the confirmation for RFSuite for EdgeTX carries the notice about the display");
+  check(await edge.page.locator("#card-advice").isVisible(), "the notice about the display is shown");
+  await fitsTablet(edge.page, "with the notice about a small display", ["#card-advice"]);
   local = await installLocal(zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.3.0"' }));
   check(!edge.page.dialogs[0].includes("320x240"), "the Lua Scripts are installed without it");
   await advice("2.12.6");

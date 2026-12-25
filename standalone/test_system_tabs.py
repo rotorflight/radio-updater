@@ -165,7 +165,7 @@ class TabsWithCard(Window):
 
 
 class SourceTabs(Window):
-    """Download | Local ZIP below the system tabs: the same rule as the web page."""
+    """Download | Local ZIP beside the system tabs: the same rule as the web page."""
     def source(self):
         return "local" if self.app.local.winfo_manager() else "download" if self.app.download.winfo_manager() else None
 
@@ -223,22 +223,59 @@ class SourceTabs(Window):
         self.assertEqual(self.source(), "download")
         self.assertEqual(self.app.system_tab.get(), "EdgeTX", "the system tab is not touched")
 
-    def test_both_install_buttons_are_in_view_in_the_default_window(self):
+    def test_both_install_buttons_are_in_view_without_scrolling(self):
+        """In the window as it opens and in its smallest size, with a card and every EdgeTX package listed."""
         card = tempfile.TemporaryDirectory()
         self.addCleanup(card.cleanup)
         populate(Path(card.name), EDGE_CARD)
         self.app.store = CardStore(card.name)
         self.app.info = recognise(self.app.store)
+        self.app.include_test.set(True)
         self.root.deiconify()
-        self.root.geometry("1100x880")
         self.app.render()
+        self.assertEqual([row.versions.winfo_manager() for row in self.app.rows if row.border.winfo_manager()], ["grid", "grid"])
         bottom = lambda widget: widget.winfo_rooty() + widget.winfo_height()
-        for source, button in (("download", self.app.install_button), ("local", self.app.local_button)):
-            with self.subTest(source=source):
-                self.app.source_buttons[source].invoke()
+        page = self.app.page_layout.master.master.master  # the scrolling part of the window
+        for size in ("1100x880", "900x700"):
+            for source, button in (("download", self.app.install_button), ("local", self.app.local_button)):
+                with self.subTest(size=size, source=source):
+                    self.root.geometry(size)
+                    self.app.source_buttons[source].invoke()
+                    self.root.update()
+                    self.assertTrue(button.winfo_ismapped())
+                    self.assertLessEqual(bottom(button), bottom(page))
+
+    def test_both_rows_of_tabs_share_one_line_and_nothing_is_cut_off_in_the_smallest_window(self):
+        self.root.deiconify()
+        for code, name in i18n.languages.items():
+            with self.subTest(language=code):
+                self.app.language.set(name)
+                self.app.change_language()
+                self.root.geometry("900x700")
                 self.root.update()
-                self.assertTrue(button.winfo_ismapped())
-                self.assertLessEqual(bottom(button), self.root.winfo_rooty() + self.root.winfo_height())
+                self.assertEqual(i18n.current(), code)
+                tabs = [*self.app.tab_buttons.values(), *self.app.source_buttons.values()]
+                self.assertEqual(len({tab.winfo_rooty() for tab in tabs}), 1)
+                self.assertLess(self.app.tab_buttons["Ethos"].winfo_rootx(), self.app.source_buttons["download"].winfo_rootx())
+                title, sentence = self.app.intro.winfo_children()
+                self.assertGreater(sentence.winfo_rootx(), title.winfo_rootx() + title.winfo_width())
+                self.assertLess(sentence.winfo_rooty(), title.winfo_rooty() + title.winfo_height())
+                right = self.root.winfo_rootx() + self.root.winfo_width()
+                for widget in (*tabs, title, sentence):
+                    self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth(), widget["text"])
+                    self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight(), widget["text"])
+                    self.assertLessEqual(widget.winfo_rootx() + widget.winfo_width(), right, widget["text"])
+
+    def test_a_long_sentence_beside_the_title_takes_a_second_line(self):
+        self.root.deiconify()
+        self.root.geometry("900x700")
+        self.root.update()
+        title, sentence = self.app.intro.winfo_children()
+        one = sentence.winfo_height()
+        sentence.configure(text=sentence["text"] * 3)
+        self.root.update()
+        self.assertGreater(sentence.winfo_height(), one)
+        self.assertLessEqual(sentence.winfo_rootx() + sentence.winfo_width(), self.root.winfo_rootx() + self.root.winfo_width())
 
     def test_disabled_while_busy(self):
         self.app.busy = True

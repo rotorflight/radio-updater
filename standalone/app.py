@@ -51,7 +51,7 @@ def version_label(path=None):
 
 
 SYSTEMS = ("EdgeTX", "Ethos")  # the tabs, in alphabetical order
-SOURCES = ("download", "local")  # below them, where the package comes from; Download first
+SOURCES = ("download", "local")  # beside them, where the package comes from; Download first
 
 # One-off steps whose duration says nothing.
 UNTIMED = ("Unchanged files", "Installation complete")
@@ -169,8 +169,8 @@ class PackageRow:
         self.hint = tk.StringVar()
         self.metadata = tk.StringVar()
         self.border = tk.Frame(parent, background=theme.LINE)
-        self.border.grid(row=index, column=0, sticky="ew", pady=4)
-        self.frame = ttk.Frame(self.border, style="Row.TFrame", padding=(12, 9))
+        self.border.grid(row=index, column=0, sticky="ew", pady=3)
+        self.frame = ttk.Frame(self.border, style="Row.TFrame", padding=(12, 5))
         self.frame.pack(fill="x", padx=1, pady=1)
         self.frame.columnconfigure(0, weight=1)
         self.frame.columnconfigure(1, weight=1)
@@ -274,12 +274,12 @@ class PackageRow:
             self.checked.set(False)
             self.changed()
             return
-        self.version_label.grid(row=2, column=0, sticky="w", pady=(6, 0))
-        self.language_label.grid(row=2, column=1, sticky="w", pady=(6, 0), padx=(8, 0))
+        self.version_label.grid(row=2, column=0, sticky="w", pady=(3, 0))
+        self.language_label.grid(row=2, column=1, sticky="w", pady=(3, 0), padx=(8, 0))
         self.versions.grid(row=3, column=0, sticky="ew")
         self.languages.grid(row=3, column=1, sticky="ew", padx=(8, 0))
-        self.footer.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(7, 0))
-        self.notes.outer.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.footer.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.notes.outer.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(1, 0))
         self.groups = {}
         for release in self.visible:
             self.groups.setdefault(release["tag"], []).append(release)
@@ -441,7 +441,7 @@ class App:
             root.createcommand("::tk::mac::Quit", self.close)  # Cmd-Q and Quit in the menu
         family = theme.apply(root)
         # Header bar: the same wordmark, subtitle and refresh action as the web page.
-        header = ttk.Frame(root, style="Header.TFrame", padding=(22, 12))
+        header = ttk.Frame(root, style="Header.TFrame", padding=(18, 6))
         header.pack(fill="x")
         icon = catalogue_path().with_name("images") / "favicon-192.png"
         if icon.is_file():
@@ -466,21 +466,24 @@ class App:
         self.development_button.pack(side="right", padx=8)
         # The activity log and the footer stay at the bottom; the page above them scrolls when the
         # window is too short, so the log is never pushed out of sight.
-        bottom = ttk.Frame(root, padding=(22, 0, 22, 0))
+        bottom = ttk.Frame(root, padding=(18, 0, 18, 0))
         bottom.pack(side="bottom", fill="x")
         # Above the scrolling page and fixed: the intro, the tab rows and right below them the status
         # of the running action with its progress and Cancel, as on the web page.
-        top = ttk.Frame(root, padding=(22, 16, 22, 0))
+        top = ttk.Frame(root, padding=(18, 8, 18, 0))
         top.pack(fill="x")
         area, page_holder = theme.scrollable(root)
         area.pack(fill="both", expand=True)
-        page = ttk.Frame(page_holder, padding=(22, 0, 22, 8))
+        page = ttk.Frame(page_holder, padding=(18, 0, 18, 4))
         page.pack(fill="both", expand=True)
         self.intro = ttk.Frame(top)
         self.intro.pack(fill="x")
-        ttk.Label(self.intro, text=t("intro.title"), style="Intro.TLabel").pack(anchor="w")
-        ttk.Label(self.intro, text=t("intro.text"),
-                  style="PageMuted.TLabel").pack(anchor="w", pady=(0, 12))
+        # The sentence stands beside the title and takes a second line where a language needs it.
+        title = ttk.Label(self.intro, text=t("intro.title"), style="Intro.TLabel")
+        title.grid(row=0, column=0, sticky="w", pady=(0, 5))
+        sentence = ttk.Label(self.intro, text=t("intro.text"), style="PageMuted.TLabel")
+        sentence.grid(row=0, column=1, sticky="sw", padx=(14, 0), pady=(0, 8))
+        self.intro.bind("<Configure>", lambda event: sentence.configure(wraplength=max(200, event.width - title.winfo_reqwidth() - 14)))
         self.top_first = ttk.Frame(top)  # keeps the place of the intro
         self.top_first.pack()
         # Filled by the start-up check when a newer updater is published.
@@ -493,27 +496,28 @@ class App:
         stored = i18n.setting("systemTab")
         self.system_tab = tk.StringVar(value=getattr(self, "kept_tab", None) or (stored if stored in SYSTEMS else SYSTEMS[0]))
         self.shown_tab = self.system_tab.get()
-        self.tab_buttons = self.tab_row(top, {system: system for system in SYSTEMS}, self.system_tab,
+        self.tab_line = ttk.Frame(top)  # both rows of tabs side by side, as on the web page
+        self.tab_line.pack(fill="x", pady=(0, 7))
+        self.tab_buttons = self.tab_row("left", {system: system for system in SYSTEMS}, self.system_tab,
                                         lambda: self.choose_tab(self.system_tab.get()))
-        # Below them, where the package comes from: the published releases or a ZIP the pilot has.
+        # On the right, where the package comes from: the published releases or a ZIP the pilot has.
         # Download first; the choice is kept per system tab. The same rule as the web page.
         stored = i18n.setting("sourceTabs")
         stored = stored if isinstance(stored, dict) else {}
         self.source_tabs = getattr(self, "kept_sources", None) or {
             system: "local" if stored.get(system) == "local" else "download" for system in SYSTEMS}
         self.source_tab = tk.StringVar(value=self.source_tabs[self.system_tab.get()])
-        self.source_buttons = self.tab_row(top, {"download": t("source.download"), "local": t("source.local")},
+        self.source_buttons = self.tab_row("right", {"download": t("source.download"), "local": t("source.local")},
                                            self.source_tab, lambda: self.choose_source(self.source_tab.get()))
-        self.first_tab_row = self.tab_buttons[SYSTEMS[0]].master
         # The status of the running action, its progress and Cancel (shown while an installation runs).
-        _, action = theme.panel(top, fill="x", pady=(0, 10))
-        action.configure(padding=(14, 8))
+        _, action = theme.panel(top, fill="x", pady=(0, 7))
+        action.configure(padding=(14, 5))
         line = ttk.Frame(action, style="Panel.TFrame")
         line.pack(fill="x")
         self.status = tk.StringVar(value=t("status.ready"))
         self.stop_button = ttk.Button(line, text=t("action.cancel"), command=self.stop_action)
         self.status_label = ttk.Label(line, textvariable=self.status, style="Panel.TLabel", wraplength=900)
-        self.status_label.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        self.status_label.grid(row=0, column=0, sticky="ew", pady=(0, 3))
         line.columnconfigure(0, weight=1)  # a long status gives way; Cancel keeps its own column
         self.progress = ttk.Progressbar(action, mode="determinate")
         self.progress.pack(fill="x")
@@ -532,11 +536,11 @@ class App:
         layout.columnconfigure(1, weight=8, uniform="columns")
         # Radio card panel.
         card_outer, card = theme.panel(layout)
-        card_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        card_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         ttk.Label(card, text=t("card.title"), style="Title.TLabel").pack(anchor="w")
         theme.divider(card)
         state = ttk.Frame(card, style="Panel.TFrame")
-        state.pack(fill="x", pady=(10, 4))
+        state.pack(fill="x", pady=(5, 3))
         self.card_dot = tk.Canvas(state, width=11, height=11, background=theme.SURFACE, highlightthickness=0)
         self.dot = self.card_dot.create_oval(1, 1, 10, 10, fill=theme.IDLE, outline="")
         self.card_dot.pack(side="left", padx=(0, 7))
@@ -553,7 +557,7 @@ class App:
         # Cards found on this computer, as the EdgeTX suite updater lists them; only recognised
         # radio cards are offered, and one is chosen by itself only when it is the only one.
         found = ttk.Frame(card, style="Panel.TFrame")
-        found.pack(fill="x", pady=(12, 0))
+        found.pack(fill="x", pady=(8, 0))
         self.found_frame = found
         # In the desktop app the list is the second step; the button below is only the way to a
         # folder the search did not find. On the web page the button is the step itself.
@@ -572,7 +576,7 @@ class App:
         self.usb_hint = tk.StringVar()
         ttk.Label(found, textvariable=self.usb_hint, style="Muted.TLabel", wraplength=300).pack(anchor="w", pady=(4, 0))
         self.choose = ttk.Button(card, text=t("card.otherFolder"), command=self.choose_card)
-        self.choose.pack(fill="x", pady=(10, 0))
+        self.choose.pack(fill="x", pady=(7, 0))
         self.recovery = ttk.Frame(card, style="Panel.TFrame")
         ttk.Label(self.recovery, text=t("recovery.title"), style="Strong.TLabel").pack(anchor="w", pady=(12, 2))
         self.recovery_detail = tk.StringVar()
@@ -603,7 +607,7 @@ class App:
         self.include_test = tk.BooleanVar(value=i18n.setting("includeTest") is True)
         self.test_toggle = ttk.Checkbutton(self.download, text=t("packages.includeTest"),
                                            variable=self.include_test, command=self.toggle_test)
-        self.test_toggle.pack(anchor="w", pady=(8, 2))
+        self.test_toggle.pack(anchor="w", pady=(3, 1))
         group = ttk.Frame(self.download, style="Panel.TFrame")
         group.pack(fill="x")
         self.package_group = group
@@ -612,7 +616,7 @@ class App:
         for i, policy in enumerate(catalog.policies.values()):
             self.rows.append(PackageRow(self, group, i, policy, self.availability))
         actions = ttk.Frame(self.download, style="Panel.TFrame")
-        actions.pack(fill="x", pady=(8, 0))
+        actions.pack(fill="x", pady=(5, 0))
         self.install_button = ttk.Button(actions, text=t("packages.install"), command=self.install, style="Primary.TButton")
         self.install_button.pack(side="right")
         # Why the install button is grey, beside it (the web page's install-reason).
@@ -622,7 +626,7 @@ class App:
         self.clear_button.pack(side="left")
         # Install from a local ZIP.
         self.local = ttk.Frame(self.source_body, style="Panel.TFrame")
-        ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(8, 0))
+        ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(4, 0))
         local_row = ttk.Frame(self.local, style="Panel.TFrame")
         local_row.pack(fill="x", pady=(6, 0))
         self.local_button = ttk.Button(local_row, text=t("local.install"), command=self.install_local, style="Primary.TButton")
@@ -634,7 +638,8 @@ class App:
         self.local_notes = NotesView(self, self.local, style="Panel.TFrame")  # a published release's notes
         self.show_source()
         # The activity log; the status itself is below the tabs, and the page gets the room.
-        status_outer, status = theme.panel(bottom, fill="x", pady=(4, 0))
+        status_outer, status = theme.panel(bottom, fill="x", pady=(3, 0))
+        status.configure(padding=(14, 3))
         # Closed until the pilot opens it or something goes wrong, as on the web page.
         self.log_toggle = ttk.Button(status, style="Link.TButton", command=lambda: self.open_log(not self.log_open))
         self.log_toggle.pack(anchor="w")
@@ -650,7 +655,7 @@ class App:
         self.debug_toggle.pack(side="bottom", anchor="w", pady=(4, 0))
         ttk.Button(self.log_body, text=t("status.saveLog"), command=self.save_log).pack(side="bottom", anchor="w", pady=(6, 0))
         self.log.pack(fill="both", expand=True)
-        ttk.Label(bottom, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(4, 8))
+        ttk.Label(bottom, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(2, 4))
         self.render()
         if first:
             root.after(100, self.poll)
@@ -662,16 +667,16 @@ class App:
         elif getattr(self, "newer", None):
             self.show_update(self.newer)
 
-    def tab_row(self, parent, labels, variable, command):
+    def tab_row(self, side, labels, variable, command):
         """One row of tabs alike, for the radio systems and for the package source: the web page's
         markRow and wireRow. Returns the buttons by value."""
-        row = ttk.Frame(parent)
-        row.pack(fill="x", pady=(0, 10))
+        row = ttk.Frame(self.tab_line)
+        row.pack(side=side)
         buttons = {}
         for column, (value, label) in enumerate(labels.items()):
-            row.columnconfigure(column, weight=1, uniform="tabs")
+            row.columnconfigure(column, weight=1, uniform="tabs", minsize=130)
             button = ttk.Radiobutton(row, text=label, value=value, variable=variable, command=command, style="Tab.Toolbutton")
-            button.grid(row=0, column=column, sticky="ew", padx=(0, 6) if column == 0 else (6, 0))
+            button.grid(row=0, column=column, sticky="ew", padx=(0, 3) if column == 0 else (3, 0))
             # Keyboard as on the web page (the WAI-ARIA tabs pattern): Tab reaches the tabs, the
             # arrows and Home/End move between them, Enter or Space opens the focused one.
             button.configure(takefocus=True)
@@ -704,7 +709,7 @@ class App:
         """The Ethos storage-mode step belongs to the Ethos tab only."""
         steps = ethos_usb.available() and self.system_tab.get() == "Ethos"
         if steps:
-            self.switch_ethos.pack(fill="x", pady=(12, 0), before=self.found_frame)
+            self.switch_ethos.pack(fill="x", pady=(8, 0), before=self.found_frame)
         else:
             self.switch_ethos.pack_forget()
         self.found_label.configure(text=t("card.step2found") if steps else t("card.found"))
@@ -781,7 +786,7 @@ class App:
         if newer:
             self.update_url = newer["url"]
             self.update_notice.configure(text=t("update.available", version=newer["version"]))
-            self.update_notice.pack(anchor="w", pady=(0, 10), before=self.first_tab_row)
+            self.update_notice.pack(anchor="w", pady=(0, 7), before=self.tab_line)
 
     def change_language(self):
         """Rebuild the window in the chosen language; the card and the catalogue stay."""

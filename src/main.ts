@@ -55,7 +55,7 @@ let systemTab: SystemTab = (() => {
   try { const stored = localStorage.getItem(TAB_KEY); return stored === "Ethos" || stored === "EdgeTX" ? stored : "EdgeTX"; }
   catch { return "EdgeTX"; }
 })();
-// Below them, where the package comes from: "download" (the published releases) or "local" (a ZIP
+// Beside them (below on a narrow page), where the package comes from: "download" (the published releases) or "local" (a ZIP
 // the pilot has). Download first; the choice is kept per system tab. The same rule as the desktop app.
 type SourceTab = "download" | "local";
 const SOURCE_KEY = "updater.sourceTab";

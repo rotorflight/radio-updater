@@ -49,8 +49,8 @@ def apply(root):
     style.configure("Warning.TLabel", background=SURFACE, foreground=WARNING, font=(name, 9, "bold"))
     style.configure("PageMuted.TLabel", background=BG, foreground=MUTED, font=(name, 9))
     style.configure("Notice.TLabel", background=ACCENT_SOFT, foreground=ACCENT_DARK, font=(name, 10, "bold"), padding=(10, 6))
-    style.configure("Title.TLabel", background=SURFACE, foreground=TEXT, font=(name, 12, "bold"))
-    style.configure("Intro.TLabel", background=BG, foreground=TEXT, font=(name, 20, "bold"))
+    style.configure("Title.TLabel", background=SURFACE, foreground=TEXT, font=(name, 11, "bold"))
+    style.configure("Intro.TLabel", background=BG, foreground=TEXT, font=(name, 14, "bold"))
     style.configure("Strong.TLabel", background=SURFACE, foreground=TEXT, font=(name, 10, "bold"))
     style.configure("StepMark.TLabel", background=SURFACE, foreground=ACCENT, font=base)
     style.configure("StepFailed.TLabel", background=SURFACE, foreground=DANGER, font=(name, 10, "bold"))
@@ -62,7 +62,7 @@ def apply(root):
     style.configure("Package.TCheckbutton", background=SURFACE, font=(name, 10, "bold"))
     style.map("Package.TCheckbutton", background=[("active", SURFACE)])
     style.configure("TButton", background=SURFACE, foreground=TEXT, bordercolor=BORDER, lightcolor=SURFACE, darkcolor=SURFACE,
-                    padding=(10, 5), font=(name, 10, "bold"), focuscolor=SURFACE)
+                    padding=(10, 3), font=(name, 10, "bold"), focuscolor=SURFACE)
     style.map("TButton", background=[("disabled", SUNKEN), ("active", SUNKEN)], foreground=[("disabled", IDLE)])
     style.configure("Primary.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, lightcolor=ACCENT,
                     darkcolor=ACCENT, focuscolor=ACCENT)
@@ -73,7 +73,7 @@ def apply(root):
                     darkcolor=CHROME, focuscolor=CHROME)
     style.map("Chrome.TButton", background=[("active", "#2b3136"), ("disabled", CHROME)], foreground=[("disabled", CHROME_MUTED)])
     style.configure("Link.TButton", background=SURFACE, foreground=TEXT, bordercolor=SURFACE, lightcolor=SURFACE,
-                    darkcolor=SURFACE, padding=(0, 4))
+                    darkcolor=SURFACE, padding=(0, 1))
     style.map("Link.TButton", background=[("active", SURFACE)])
     style.configure("TCombobox", fieldbackground=SURFACE, background=SURFACE, bordercolor=BORDER, lightcolor=SURFACE,
                     darkcolor=SURFACE, arrowcolor=MUTED)
@@ -81,7 +81,7 @@ def apply(root):
               selectbackground=[("readonly", SURFACE)], selectforeground=[("readonly", TEXT)])
     # The radio-system tabs: two alike buttons, the open one marked by the accent.
     style.configure("Tab.Toolbutton", background=SURFACE, foreground=TEXT, bordercolor=BORDER, lightcolor=SURFACE,
-                    darkcolor=SURFACE, padding=(10, 7), font=(name, 11, "bold"), anchor="center", focuscolor=SURFACE)
+                    darkcolor=SURFACE, padding=(16, 4), font=(name, 10, "bold"), anchor="center", focuscolor=SURFACE)
     style.map("Tab.Toolbutton", background=[("selected", ACCENT_SOFT), ("active", SUNKEN)],
               foreground=[("selected", ACCENT_DARK), ("disabled", IDLE)], bordercolor=[("selected", ACCENT)])
     style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor="#dce7e8", bordercolor="#dce7e8")
@@ -92,7 +92,7 @@ def panel(parent, **pack):
     """A white panel with a thin border, like the web page's .panel."""
     outer = tk.Frame(parent, background=LINE, highlightthickness=0)
     outer.pack(**pack) if pack else None
-    inner = ttk.Frame(outer, style="Panel.TFrame", padding=(16, 14))
+    inner = ttk.Frame(outer, style="Panel.TFrame", padding=(14, 8))
     inner.pack(fill="both", expand=True, padx=1, pady=1)
     return outer, inner
 
@@ -100,7 +100,7 @@ def panel(parent, **pack):
 def divider(parent):
     """The line under a panel title, as in the Configurator's cards."""
     line = tk.Frame(parent, background=LINE, height=1)
-    line.pack(fill="x", pady=(8, 6))
+    line.pack(fill="x", pady=(4, 3))
     return line
 
 

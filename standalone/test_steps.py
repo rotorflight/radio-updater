@@ -1,6 +1,7 @@
 """The steps of an installation as the pilot sees them: the shared cases, the sentences about the card
 against the card itself, and the window."""
 from pathlib import Path
+import gc
 import json
 import tempfile
 import threading
@@ -179,6 +180,7 @@ class Window(unittest.TestCase):
         i18n.load("en")
         populate(Path(self.card.name), EDGE_CARD)
         self.app = App(self.root, Catalogue(catalogue_path()), first=False)
+        gc.collect()  # what is left of an earlier test's window goes here, not in the thread of an action, where each of its variables would wait
         self.root.after(10, self.app.poll)
         self.app.store = CardStore(self.card.name)
         self.app.info = recognise(self.app.store)
@@ -269,7 +271,7 @@ class Window(unittest.TestCase):
         self.app.view.clear()
         self.root.update()
         self.assertTrue(self.app.intro.winfo_ismapped())
-        self.assertLess(self.app.intro.winfo_rooty(), self.app.first_tab_row.winfo_rooty())
+        self.assertLess(self.app.intro.winfo_rooty(), self.app.tab_line.winfo_rooty())
 
     def test_after_an_error_the_steps_follow_the_height_of_the_window(self):
         def broken(installer, *_):
