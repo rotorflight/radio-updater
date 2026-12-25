@@ -318,6 +318,17 @@ try {
       await page.reload();
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
       await page.waitForFunction(() => !document.querySelector("#catalog-state").textContent.includes("..."));
+      // The connection is lost while the list is read again: the kept copy is not taken for the answer. The server
+      // drops every request until the page says that it tries again.
+      const [serve] = site.listeners("request"); let dropping = true, dropped = 0;
+      site.removeAllListeners("request");
+      site.on("request", (request, response) => { if (dropping && request.url.endsWith("/catalog.json")) { dropped++; request.socket.destroy(); } else serve(request, response); });
+      await page.locator("#refresh-catalog").click();
+      await page.waitForFunction((text) => document.querySelector("#activity-text").textContent.includes(text), EN["status.listRetry"].split("(")[0]);
+      dropping = false;
+      await waitOperation(page);
+      check(dropped > 0 && (await page.locator("#catalog-state").textContent()).startsWith(EN["catalogue.hosted"]) && !await page.locator('[data-package="lua-scripts"] button').first().isDisabled(),
+        "a list lost on the way is asked for again, also where the service worker holds a copy");
       check(await page.locator("#page-update").isHidden(), "no update notice on the build the page started with (nor on the worker's first install)");
       const luaNotes = page.locator('[data-package="lua-scripts"] details.release-notes');
       check(await luaNotes.count() === 1 && !(await luaNotes.evaluate((box) => box.open)) && await luaNotes.evaluate((box) => box.name) === "release-notes",

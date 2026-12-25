@@ -1,9 +1,10 @@
 import type { CardInfo, Catalog, ProgressListener, Release, Transaction } from "./model.js";
-import { type DownloadOptions, downloadRelease, keptArchive, validateCatalog } from "./catalog.js";
+import { type DownloadOptions, downloadRelease, keptArchive, loadHostedCatalogue, validateCatalog } from "./catalog.js";
 import { BrowserCardStore } from "./browser-store.js";
 import { arrayBuffer } from "./hash.js";
 import { recognise } from "./recognise.js";
 import { Cancelled } from "./store.js";
+import type { RetryOptions } from "./retry.js";
 import { note, traced } from "./trace.js";
 import { ZipCache } from "./zip-cache.js";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "./transaction.js";
@@ -65,17 +66,12 @@ export class UpdaterService {
     return this.read(this.requireStore());
   }
 
-  async loadCatalog(base: URL): Promise<LoadedCatalogue> {
+  async loadCatalog(base: URL, options: RetryOptions = {}): Promise<LoadedCatalogue> {
     if (this.native) {
       const { catalogue, source } = await this.native.loadCatalog();
       return { catalogue: validateCatalog(catalogue), source };
     }
-    const response = await fetch(new URL("catalog.json", base), { cache: "no-store" });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    // The service worker marks the copy it answers with when the network is gone: ZIPs cannot be
-    // downloaded then, so the page treats it as the offline catalogue.
-    const offline = response.headers.get("x-updater-offline") === "1";
-    return { catalogue: validateCatalog(await response.json()), source: offline ? "bundled-metadata" : "hosted" };
+    return loadHostedCatalogue(base, options);
   }
 
   /** The kept ZIP of a release that the catalogue may no longer offer, checked by its SHA-256. */
