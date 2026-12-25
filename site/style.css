@@ -57,5 +57,5 @@ button,select,input{min-height:2.2rem;padding:.3rem .6rem}
 .package{padding:.55rem .75rem;margin:.45rem 0}.package .fields{margin:.35rem 0}.package-footer button{min-height:1.9rem}.release-notes{margin-top:.3rem;padding-top:.4rem}.actions{margin-top:.6rem}#install-selected{margin-left:auto}
 .action-bar,.notice,.recovery{margin-bottom:.7rem}.desktop-panel,.progress-panel,.recovery{margin-top:.7rem}.progress-panel details{margin:0;border:0;padding:0}.capabilities{margin-top:.4rem;padding-top:.4rem}.help{margin:.7rem 0}footer{padding:.5rem}
 }
-/* For fingers buttons and lists stay at least 40 px high. */
-@media(min-width:751px) and (pointer:coarse){button,select,input:not([type=checkbox]),.system-tabs button,.package-footer button,.action-line button,.language-switch select,#activity-log button{min-height:2.7rem}.desktop-builds a.primary-link{padding-block:.75rem}}
+/* For fingers buttons and lists are at least 40 px high, also on a touch screen beside a mouse. */
+@media(min-width:751px) and (any-pointer:coarse){button,select,input:not([type=checkbox]),.system-tabs button,.package-footer button,.action-line button,.language-switch select,#activity-log button{min-height:2.7rem}.desktop-builds a.primary-link{padding-block:.75rem}}
