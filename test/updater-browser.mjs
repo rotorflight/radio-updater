@@ -551,17 +551,20 @@ try {
         low: [...document.querySelectorAll("button, select, input:not([type=checkbox])")].filter((item) => item.getClientRects().length && item.getBoundingClientRect().height < 40).map((item) => item.id || item.textContent.slice(0, 30)) };
     });
     // The tab of the other system lists nothing once a card is chosen, so Ethos comes first, without one.
-    for (const [system, lists] of [["Ethos", 2], ["EdgeTX", 4]]) {
+    for (const [system, lists] of [ ["Ethos", 2], ["EdgeTX", 4] ]) {
       await tab(page, system).click();
       if (system === "EdgeTX") {
         await seed(page, { "RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n", "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.2.0"' });
         await cardSelected(page, "EdgeTX");
       }
-      for (const [width, height] of [[1280, 800], [800, 1280]]) for (const code of Object.keys(languages)) {
+      for (const [width, height] of [ [1280, 800], [800, 1280] ]) for (const code of Object.keys(languages)) {
         await page.setViewportSize({ width, height }); await speak(page, code); await page.evaluate(() => window.scrollTo(0, 0));
         const at = await measure(), where = ", " + system + " at " + width + "x" + height + " (" + code + ")";
         check(at.lists === lists && at.install.bottom > at.install.top && at.install.bottom <= height, "the install button is in view with the lists of every package" + where);
-        check(at.systems.top === at.sources.top && at.title.bottom > at.sentence.top && at.sentence.bottom > at.title.top, "both rows of tabs share one line, and so do the title and its sentence" + where);
+        check(at.systems.top === at.sources.top, "both rows of tabs share one line" + where);
+        // Upright the sentence may go below the title: how wide it is depends on the computer's fonts.
+        const beside = at.title.bottom > at.sentence.top && at.sentence.bottom > at.title.top;
+        check(beside || width === 800 && at.sentence.top >= at.title.bottom, "the title and its sentence share one line, or stand below each other where it is too narrow" + where);
         check(at.low.length === 0, "every button and list is at least 40 px high" + where + (at.low.length ? ": " + at.low.join(", ") : ""));
       }
     }

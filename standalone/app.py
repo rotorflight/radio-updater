@@ -51,7 +51,7 @@ def version_label(path=None):
 
 
 SYSTEMS = ("EdgeTX", "Ethos")  # the tabs, in alphabetical order
-SOURCES = ("download", "local")  # below them, where the package comes from; Download first
+SOURCES = ("download", "local")  # beside them, where the package comes from; Download first
 
 # One-off steps whose duration says nothing.
 UNTIMED = ("Unchanged files", "Installation complete")

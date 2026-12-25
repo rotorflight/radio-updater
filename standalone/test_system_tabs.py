@@ -165,7 +165,7 @@ class TabsWithCard(Window):
 
 
 class SourceTabs(Window):
-    """Download | Local ZIP below the system tabs: the same rule as the web page."""
+    """Download | Local ZIP beside the system tabs: the same rule as the web page."""
     def source(self):
         return "local" if self.app.local.winfo_manager() else "download" if self.app.download.winfo_manager() else None
 
