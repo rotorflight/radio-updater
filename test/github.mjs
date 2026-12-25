@@ -61,13 +61,14 @@ function failing(numbers, answer) {
   } };
 }
 
-test("the release list is asked for again after a lost connection, up to three tries, each with its own time limit", async () => {
-  const said = [], source = failing([1, 2, 5], lost);
+test("the release list is asked for again after a lost connection, up to three tries, each with its own time limit", async (t) => {
+  const limits = t.mock.method(AbortSignal, "timeout"), said = [], source = failing([1, 2, 5], lost);
   const assets = await discoverOfficialAssets({ requireDigest: true, fetcher: source.fetcher.bind(source), pauses: [1, 1], retrying: (_error, attempt, tries) => said.push(attempt + "/" + tries) });
   assert.equal(assets.length, 3);
   assert.equal(source.count(), 6, "three packages, three requests lost");
   assert.deepEqual(said, ["2/3", "3/3", "2/3"]);
   assert.equal(new Set(source.signals).size, 6);
+  assert.deepEqual(limits.mock.calls.map((call) => call.arguments[0]), Array(6).fill(15_000));
   assert(source.modes.every((mode) => mode === "manual"), "a redirect is an answer; with \"error\" it would look like a lost connection");
   const gone = failing([1, 2, 3, 4], lost);
   await assert.rejects(discoverOfficialAssets({ requireDigest: true, fetcher: gone.fetcher.bind(gone), pauses: [1, 1] }), TypeError);
@@ -91,10 +92,12 @@ test("an answer from GitHub is never asked for again", async () => {
   }
 });
 
-test("a build downloads a ZIP again after a lost connection, and not after a wrong digest", async () => {
+test("a build downloads a ZIP again after a lost connection, and not after a wrong digest", async (t) => {
   const { fetcher } = mock(), [asset] = await discoverOfficialAssets({ requireDigest: true, fetcher }); let count = 0;
+  const limits = t.mock.method(AbortSignal, "timeout");
   const { bytes } = await downloadOfficialAsset(asset, async () => ++count < 3 ? lost() : new Response(fixtures[0].bytes), { pauses: [1, 1] });
   assert.deepEqual([count, bytes.length], [3, fixtures[0].bytes.length]);
+  assert.deepEqual(limits.mock.calls.map((call) => call.arguments[0]), Array(3).fill(120_000));
   const changed = fixtures[0].bytes.slice(); changed[0] ^= 1; // the same size, so that only the digest is wrong
   count = 0;
   await assert.rejects(downloadOfficialAsset(asset, async () => { count++; return new Response(changed); }, { pauses: [1, 1] }), /GitHub asset verification failed/);
