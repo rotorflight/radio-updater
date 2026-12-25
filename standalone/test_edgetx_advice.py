@@ -11,15 +11,15 @@ from unittest.mock import patch
 
 import i18n
 from app import App, catalogue_path
-from core import EDGETX_ADVICE, CardStore, Catalogue, edgetx_level, recognise
+from core import EDGETX_ADVICE, CardStore, Catalogue, edgetx_level, recognise, small_display
 from self_test import EDGE_CARD, LUA, SUITE, archive, populate
 
 FIXTURES = [("2.10.5", "unsupported"), ("2.11.0", "older"), ("2.12.5", "older"), ("2.12.6", None), ("3.0.0", None),
             ("2.12.6-nightly", None), ("2.10.5+custom", None), ("custom", None)]
 
 
-def radio_yml(root, semver):
-    (Path(root) / "RADIO" / "radio.yml").write_text(f"board: gx15\nsemver: {semver}\n", encoding="utf-8")
+def radio_yml(root, semver, board="gx15"):
+    (Path(root) / "RADIO" / "radio.yml").write_text(f"board: {board}\nsemver: {semver}\n", encoding="utf-8")
 
 
 class Levels(unittest.TestCase):
@@ -34,6 +34,15 @@ class Levels(unittest.TestCase):
         self.assertIsNone(edgetx_level(None))
         self.assertIsNone(edgetx_level("2.12"), "only a full release version is compared")
         self.assertIsNone(edgetx_level("２.１２.５"), "only ASCII digits, as in the web page")
+
+    def test_a_display_the_suite_is_not_made_for_is_known_by_the_board(self):
+        for board, size in (("gx10", "320x240"), ("GX10", "320x240"), ("nv14", "320x480"), ("pocket", "128x64"), ("x9d+2019", "212x64"),
+                            ("tx15", None), ("gx15", None), ("TX16S", None), ("tx16smk3", None), ("a-new-radio", None)):
+            with self.subTest(board=board), tempfile.TemporaryDirectory() as card:
+                populate(Path(card), EDGE_CARD)
+                radio_yml(card, "2.12.6", board)
+                self.assertEqual(small_display(recognise(CardStore(card))["board"]), size)
+        self.assertIsNone(small_display(None))
 
     def test_the_numbers(self):
         self.assertEqual(EDGETX_ADVICE, {"packageId": "edgetx-suite", "floor": "2.11.0", "recommended": "2.12.6"})
@@ -79,8 +88,8 @@ class AdviceWindow(unittest.TestCase):
             for folder in (self.card, self.settings, self.files):
                 folder.cleanup()
 
-    def card_runs(self, semver):
-        radio_yml(self.card.name, semver)
+    def card_runs(self, semver, board="gx15"):
+        radio_yml(self.card.name, semver, board)
         self.app.info = recognise(self.app.store)
         self.app.render()
 
@@ -122,6 +131,43 @@ class AdviceWindow(unittest.TestCase):
                 else:
                     self.assertFalse(shown)
                     self.assertEqual(self.app.card_advice.get(), "")
+
+    def test_a_display_the_suite_is_not_made_for(self):
+        """The card summary warns and names the Lua Scripts instead, whatever the EdgeTX; so does the confirmation."""
+        for board, semver, size in (("gx10", "2.12.6", "320x240"), ("pocket", "2.10.5", "128x64")):
+            with self.subTest(board):
+                self.card_runs(semver, board)
+                notice = i18n.t("card.smallDisplay", radio=board, size=size)
+                self.assertEqual((self.app.card_advice.get(), str(self.app.card_advice_label.cget("style"))), (notice, "Warning.TLabel"))
+                self.assertEqual(self.app.card_advice_label.winfo_manager(), "pack")
+                self.assertTrue(self.install_local(SUITE).endswith("\n\n" + notice))
+                self.assertNotIn(size, self.install_local(LUA))
+
+    def test_without_the_suite_on_the_card_or_ticked_nothing_is_said_about_the_display(self):
+        shown = lambda: (self.app.card_advice.get(), str(self.app.card_advice_label.cget("style")), self.app.card_advice_label.winfo_manager())
+        self.app.include_test.set(True)
+        for board, semver, size, quiet in (("gx10", "2.12.6", "320x240", ""), ("pocket", "2.10.5", "128x64", i18n.t("card.edgetxOlder", found="2.10.5", recommended="2.12.6"))):
+            with self.subTest(board):
+                radio_yml(self.card.name, semver, board)
+                self.app.info = recognise(self.app.store)
+                del self.app.info["packages"]["edgetx-suite"]
+                row = next(row for row in self.app.rows if row.policy["id"] == "edgetx-suite")
+                row.forget()
+                self.app.render()
+                before = (quiet, "Muted.TLabel", "pack" if quiet else "")
+                self.assertEqual(shown(), before)
+                row.check.invoke()
+                self.assertTrue(row.checked.get())
+                self.assertEqual(shown(), (i18n.t("card.smallDisplay", radio=board, size=size), "Warning.TLabel", "pack"), "the notice comes with the tick")
+                row.check.invoke()
+                self.assertEqual(shown(), before, "and goes with it")
+                # One of several packages is on the card now: its tick goes, the card is read again at the end.
+                row.check.invoke()
+                self.app.events.put(("installed", "edgetx-suite"))
+                self.settle(lambda: not row.checked.get())
+                self.assertEqual(shown()[1:], ("Warning.TLabel", "pack"), "the notice stays while the next package is installed")
+                self.assertIn(size, shown()[0])
+                self.assertIn(size, self.install_local(SUITE), "before an installation it always stands")
 
     def test_the_german_strings(self):
         english = i18n.t("card.edgetxOlder", found="2.12.5", recommended="2.12.6")

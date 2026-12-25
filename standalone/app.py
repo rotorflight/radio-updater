@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from core import (assert_archive, Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
                   changelog_page, notes_for, release_page,
-                  recognise, standing, ticked as tick_for, visible_releases, version_label as release_label)
+                  recognise, small_display, standing, ticked as tick_for, visible_releases, version_label as release_label)
 import steps
 import theme
 from run_view import RunView
@@ -968,6 +968,8 @@ class App:
                     continue
                 if event == "installed":
                     self.installed_now += 1
+                    if self.info:  # as read before the installation; it is read again after the last package
+                        self.info.setdefault("installedNow", set()).add(value)
                     for row in self.rows:
                         if row.policy["id"] == value:
                             row.checked.set(False)
@@ -1192,19 +1194,12 @@ class App:
                 details.append(f"{self.catalog.policies[package]['name']}: {installed[0] or t('card.versionUnknown')}" +
                                (f" | {installed[1]}" if installed[1] else ""))
             self.card_label.set("\n".join(x for x in details if x) or t("card.hint.ready"))
-            level = self.edgetx_level()
-            self.card_advice.set(self.edgetx_advice(level) if level else "")
-            self.card_advice_label.configure(style="Warning.TLabel" if level == "unsupported" else "Muted.TLabel")
-            if level:
-                self.card_advice_label.pack(anchor="w", fill="x", pady=(6, 0), after=self.card_label_widget)
-            else:
-                self.card_advice_label.pack_forget()
+            self.show_advice()
             self.card_dot.itemconfigure(self.dot, fill=theme.SUCCESS if ready else theme.WARNING)
         else:
             self.card_name.set(t("card.none"))
             self.card_label.set(t("card.hint.none"))
-            self.card_advice.set("")
-            self.card_advice_label.pack_forget()
+            self.show_advice()
             self.card_dot.itemconfigure(self.dot, fill=theme.IDLE)
         if self.pending:
             release = self.pending["release"]
@@ -1230,6 +1225,7 @@ class App:
     def availability(self):
         if not hasattr(self, "install_button"):
             return
+        self.show_advice()
         # Cancel is the one control that works while an action runs.
         stoppable = self.busy and getattr(self, "stop", None) is not None
         if stoppable and not self.stop_button.winfo_manager():
@@ -1266,20 +1262,42 @@ class App:
         state(self.repair_button, enabled and self.pending is not None and self.pending["phase"] != "complete")
         state(self.cancel_button, enabled and self.pending is not None and self.pending["phase"] in ("staging", "ready"))
 
-    def edgetx_level(self):
-        """The advice on the EdgeTX the card's radio runs (the web page's edgetxAdviceLevel)."""
-        return edgetx_level(self.info["firmware"]) if self.info and self.info["system"] == "EdgeTX" else None
+    def edgetx_notice(self, wanted):
+        """What is to be said about RFSuite for EdgeTX on the card's radio, and whether it is a warning:
+        about its display, else about its EdgeTX, or a hint that a newer EdgeTX is recommended. wanted: the
+        suite is on the card, ticked or about to be installed. Without it a radio whose display it is not
+        made for gets the hint only (the web page's edgetxNotice)."""
+        if not self.store or not self.info or self.info["system"] != "EdgeTX":
+            return "", False
+        size, level = small_display(self.info["board"]), edgetx_level(self.info["firmware"])
+        if size and wanted:
+            return t("card.smallDisplay", radio=self.info["board"], size=size), True
+        if not level:
+            return "", False
+        warning = level == "unsupported" and not size
+        return t("card.edgetxUnsupported" if warning else "card.edgetxOlder", found=self.info["firmware"],
+                 floor=EDGETX_ADVICE["floor"], recommended=EDGETX_ADVICE["recommended"]), warning
 
-    def edgetx_advice(self, level):
-        return t("card.edgetxUnsupported" if level == "unsupported" else "card.edgetxOlder", found=self.info["firmware"],
-                 floor=EDGETX_ADVICE["floor"], recommended=EDGETX_ADVICE["recommended"])
+    def show_advice(self):
+        """The card summary's notice; it follows the tick of the package (the web page's showAdvice)."""
+        package = EDGETX_ADVICE["packageId"]
+        info = self.info or {}
+        notice, warning = self.edgetx_notice(package in info.get("packages", ()) or package in info.get("installedNow", ()) or
+                                             any(row.checked.get() for row in self.rows if row.policy["id"] == package))
+        if notice == self.card_advice.get() and bool(notice) == bool(self.card_advice_label.winfo_manager()):
+            return
+        self.card_advice.set(notice)
+        self.card_advice_label.configure(style="Warning.TLabel" if warning else "Muted.TLabel")
+        if notice:
+            self.card_advice_label.pack(anchor="w", fill="x", pady=(6, 0), after=self.card_label_widget)
+        else:
+            self.card_advice_label.pack_forget()
 
     def with_edgetx_warning(self, question, packages):
-        """A confirmation that installs RFSuite for EdgeTX on a radio whose EdgeTX it does not run on
-        carries the warning (the web page's withEdgetxWarning)."""
-        if EDGETX_ADVICE["packageId"] in packages and self.edgetx_level() == "unsupported":
-            return question + "\n\n" + self.edgetx_advice("unsupported")
-        return question
+        """A confirmation that installs RFSuite for EdgeTX on a radio it is not made for carries the
+        warning (the web page's withEdgetxWarning)."""
+        notice, warning = self.edgetx_notice(True)
+        return question + "\n\n" + notice if warning and EDGETX_ADVICE["packageId"] in packages else question
 
     def confirm(self, title, packages=()):
         return messagebox.askyesno(t("app.title"), self.with_edgetx_warning(t("confirm.card", action=title, card=self.store.root), packages))

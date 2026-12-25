@@ -395,6 +395,13 @@ try {
     await page.setViewportSize({ width: 360, height: 740 });
     const place = await status.evaluate((element) => { const own = element.getBoundingClientRect(), row = element.closest(".package"), around = row.getBoundingClientRect(); return { inside: own.left >= around.left && own.right <= around.right && around.right <= innerWidth, fits: row.scrollWidth <= row.clientWidth && element.scrollWidth <= element.clientWidth }; });
     check((await status.textContent()).startsWith(fill("packages.updateAvailable", values, de)) && place.inside && place.fits, "the whole line is readable at 360 px in German, within its row");
+    // The page header fits a phone, also a narrow one: nothing sticks out to the side.
+    for (const width of [320, 360, 390]) for (const [code, texts] of Object.entries({ de, en: EN })) {
+      await page.setViewportSize({ width, height: 740 }); await page.locator("#ui-language").selectOption(code);
+      await page.waitForFunction((text) => document.querySelector("#refresh-catalog").textContent === text, texts["header.refresh"]);
+      const beyond = await page.evaluate(() => [...document.querySelectorAll(".topbar-inner > *")].filter((part) => { const own = part.getBoundingClientRect(); return own.width && (own.left < 0 || own.right > innerWidth); }).map((part) => part.id || part.className));
+      check(beyond.length === 0, "the page header fits " + width + " px (" + code + ")");
+    }
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.locator("#ui-language").selectOption("en");
     // Only a choice made by hand outlives a redraw: here the older version, over the box and back.
@@ -420,6 +427,24 @@ try {
       check(await box.isChecked(), "a test version picked by hand is ticked");
       await page.locator("#include-test").uncheck();
       check(await version.inputValue() === newest.tag && !await box.isChecked(), "hidden again, no older version takes over its tick");
+    }
+    // A radio whose display the suite is not made for: nothing is said about it while the suite is neither on
+    // the card nor ticked, only the quiet hint about EdgeTX.
+    {
+      const test = page.locator("#include-test"), suite = page.locator('[data-package="edgetx-suite"] input[type=checkbox]'), advice = page.locator("#card-advice");
+      const said = async () => ({ text: await advice.textContent(), hidden: await advice.isHidden(), warning: await advice.evaluate((box) => box.classList.contains("warning")) });
+      const radio = async (board, semver) => { await seed(page, { "RADIO/radio.yml": "board: " + board + "\nsemver: " + semver + "\n" }); await cardSelected(page, "EdgeTX"); };
+      const small = { text: fill("card.smallDisplay", { radio: "gx10", size: "320x240" }), hidden: false, warning: true }, nothing = { text: "", hidden: true, warning: false };
+      await test.check(); await radio("gx10", "2.12.6");
+      check(JSON.stringify(await said()) === JSON.stringify(nothing), "a radio with a small display and without the suite: no notice");
+      await suite.check();
+      check(JSON.stringify(await said()) === JSON.stringify(small), "the notice comes with the tick of the suite");
+      await suite.uncheck();
+      check(JSON.stringify(await said()) === JSON.stringify(nothing), "and goes with it");
+      await radio("pocket", "2.10.5");
+      check(JSON.stringify(await said()) === JSON.stringify({ text: fill("card.edgetxOlder", { found: "2.10.5", recommended: "2.12.6" }), hidden: false, warning: false }),
+        "an old EdgeTX on such a radio: the quiet hint, not what the suite would need");
+      await test.uncheck();
     }
     // A tick taken away stays away while the row has nothing to offer: here the catalogue holds test versions of the suite only.
     {
@@ -901,10 +926,10 @@ try {
   // 2.11 a warning that the suite does not run, below 2.12.6 a quiet hint, else nothing.
   const fill = (key, values) => Object.entries(values).reduce((text, [name, value]) => text.replace("{" + name + "}", value), en[key]);
   const unsupported = (found) => fill("card.edgetxUnsupported", { found, floor: "2.11.0" });
-  const advice = async (semver) => {
-    await seed(edge.page, { "RADIO/radio.yml": "board: tx16smk3\nsemver: " + semver + "\n" });
+  const advice = async (semver, board = "tx16smk3") => {
+    await seed(edge.page, { "RADIO/radio.yml": "board: " + board + "\nsemver: " + semver + "\n" });
     await cardSelected(edge.page, "EdgeTX");
-    await edge.page.waitForFunction((semver) => [...document.querySelectorAll("#card-details dd")].some((d) => d.textContent === semver), semver);
+    await edge.page.waitForFunction((named) => named.every((text) => [...document.querySelectorAll("#card-details dd")].some((d) => d.textContent === text)), [semver, board]);
     const box = edge.page.locator("#card-advice");
     return { hidden: await box.isHidden(), text: await box.textContent(), warning: await box.evaluate((b) => b.classList.contains("warning")) };
   };
@@ -930,6 +955,18 @@ try {
   await edge.page.locator("#tab-local").click();
   local = await installLocal(zipFiles(suiteFiles));
   check(!edge.page.dialogs[0].includes(unsupported("2.12.5")) && !edge.page.dialogs[0].includes("EdgeTX 2.12.6 is recommended"), "from EdgeTX 2.11 on the confirmation has no warning");
+  // A radio whose display the suite is not made for: a warning that names the Lua Scripts instead, in
+  // the place of the one about EdgeTX, and in the confirmation. Installing stays possible.
+  const small = (board, size) => fill("card.smallDisplay", { radio: board, size });
+  for (const [board, semver, size] of [ ["gx10", "2.12.6", "320x240"], ["pocket", "2.10.5", "128x64"], ["tx15", "2.12.6", null] ]) {
+    const shown = await advice(semver, board);
+    check(size ? !shown.hidden && shown.warning && shown.text === small(board, size) : shown.hidden && shown.text === "", board + " on the card: " + (size ?? "no notice about its display"));
+  }
+  await advice("2.12.6", "gx10");
+  local = await installLocal(zipFiles(suiteFiles));
+  check(edge.page.dialogs[0].endsWith("\n\n" + small("gx10", "320x240")), "the confirmation for RFSuite for EdgeTX carries the notice about the display");
+  local = await installLocal(zipFiles({ ...luaFiles, "SCRIPTS/RF2/rf2.lua": 'luaVersion = "1.3.0"' }));
+  check(!edge.page.dialogs[0].includes("320x240"), "the Lua Scripts are installed without it");
   await advice("2.12.6");
   edge.page.answerDialog = undefined;
   check(edge.errors.length === 0, "EdgeTX UI no uncaught errors");

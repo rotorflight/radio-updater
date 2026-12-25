@@ -3,7 +3,7 @@ import { arrayBuffer } from "./hash.js";
 import { canSwitchEthos, ethosUsbState, switchEthosToStorage, watchEthos } from "./hid.js";
 import { capabilities, environment } from "./capabilities.js";
 import { bestBuild, type DesktopRelease, pickRelease, rankBuilds, thisComputer } from "./desktop-download.js";
-import { edgetxAdvice, edgetxLevel, type EdgetxLevel, policies, policyFor } from "./policies.js";
+import { edgetxAdvice, edgetxLevel, policies, policyFor, smallDisplay } from "./policies.js";
 import type { Shown, Standing, Tick } from "./selection.js";
 import { emptyHint, installReason, preferredRelease, standing, ticked, versionLabel, visibleReleases } from "./selection.js";
 import { language, languages, loadLanguage, phase, t, translatePage } from "./i18n.js";
@@ -273,17 +273,31 @@ function compatible(id: PackageId) { return session?.card.system === policyFor(i
 /** Only the open tab's packages are installed; a tick on the other tab is kept for when it is open again. */
 function onTab(id: PackageId) { return policyFor(id).system === systemTab; }
 
-/** The advice on the EdgeTX the card's radio runs (card summary), the same as the desktop app's. */
-function edgetxAdviceLevel(): EdgetxLevel {
-  return session?.card.system === "EdgeTX" ? edgetxLevel(session.card.firmware) : null;
+/** What is to be said about RFSuite for EdgeTX on the card's radio, the same as in the desktop app: a warning
+ * about its display, else one about its EdgeTX, or a hint that a newer EdgeTX is recommended. `wanted`: the
+ * suite is on the card, ticked or about to be installed. Without it a radio whose display it is not made for
+ * gets the hint only: what the suite would need does not concern that pilot. */
+function edgetxNotice(wanted: boolean): { text: string; warning: boolean } | null {
+  if (session?.card.system !== "EdgeTX") return null;
+  const { board, firmware } = session.card, size = smallDisplay(board), level = edgetxLevel(firmware);
+  if (size && wanted) return { text: t("card.smallDisplay", { radio: board!, size }), warning: true };
+  if (!level) return null;
+  const values = { found: firmware!, floor: edgetxAdvice.floor, recommended: edgetxAdvice.recommended }, warning = level === "unsupported" && !size;
+  return { text: t(warning ? "card.edgetxUnsupported" : "card.edgetxOlder", values), warning };
 }
-function edgetxAdviceText(level: Exclude<EdgetxLevel, null>) {
-  const values = { found: session!.card.firmware!, floor: edgetxAdvice.floor, recommended: edgetxAdvice.recommended };
-  return t(level === "unsupported" ? "card.edgetxUnsupported" : "card.edgetxOlder", values);
+/** The card summary's notice; it follows the tick of the package. Guarded: a page served from an older
+ * cached index.html has no such paragraph. */
+function showAdvice() {
+  const id = edgetxAdvice.packageId, advice = document.getElementById("card-advice");
+  if (!advice) return;
+  const found = edgetxNotice(!!session?.card.packages.some((installed) => installed.id === id) || !!choices.get(id)?.checked);
+  advice.hidden = !found; advice.classList.toggle("warning", !!found?.warning);
+  advice.textContent = found?.text ?? "";
 }
-/** A confirmation that installs RFSuite for EdgeTX on a radio whose EdgeTX it does not run on carries the warning. */
+/** A confirmation that installs RFSuite for EdgeTX on a radio it is not made for carries the warning. */
 function withEdgetxWarning(question: string, ids: readonly PackageId[]) {
-  return ids.includes(edgetxAdvice.packageId) && edgetxAdviceLevel() === "unsupported" ? question + "\n\n" + edgetxAdviceText("unsupported") : question;
+  const found = edgetxNotice(true);
+  return ids.includes(edgetxAdvice.packageId) && found?.warning ? question + "\n\n" + found.text : question;
 }
 
 function showCard() {
@@ -308,12 +322,7 @@ function showCard() {
   if (session?.card.firmware) add(t("card.firmware"), session.card.firmware);
   for (const installed of session?.card.packages ?? []) add(policyFor(installed.id).name, (installed.version ?? t("card.versionUnknown")) + (installed.language ? " | " + installed.language : ""));
   if (session?.card.leftovers.length) add(t("card.previous"), session.card.leftovers.join(", "));
-  // Guarded: a page served from an older cached index.html has no such paragraph.
-  const level = edgetxAdviceLevel(), advice = document.getElementById("card-advice");
-  if (advice) {
-    advice.hidden = !level; advice.classList.toggle("warning", level === "unsupported");
-    advice.textContent = level ? edgetxAdviceText(level) : "";
-  }
+  showAdvice();
   const pending = session?.pending;
   el("recovery").hidden = !pending;
   if (pending) {
@@ -327,7 +336,7 @@ function showCard() {
 }
 
 function updateAvailability() {
-  showActionBar();
+  showActionBar(); showAdvice();
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
   const clear = document.getElementById("clear-cache") as HTMLButtonElement | null; // not in an older cached page

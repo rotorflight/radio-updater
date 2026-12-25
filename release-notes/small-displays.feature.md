@@ -1,0 +1,2 @@
+- If RFSuite for EdgeTX is on the card or ticked, and the radio's display is less than 480 pixels wide (such as the RadioMaster GX10 and Pocket), the updater says that the suite is not made for it and names the Rotorflight Lua Scripts instead; the question before the suite is installed says it too. Installing stays possible. Without the suite such a radio gets no notice about it; on an older EdgeTX it gets only the short hint that a newer one is recommended.
+- The Refresh catalogue button in the header of the web page no longer sticks out on a phone.
