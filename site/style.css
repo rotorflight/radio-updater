@@ -30,7 +30,7 @@ footer{padding:1rem 1.6rem;text-align:center;color:var(--muted);font-size:.8rem}
 .capabilities{margin-top:.6rem;border-top:1px solid var(--line);padding-top:.6rem}.capabilities ul{list-style:none;padding:0;margin:.5rem 0;display:grid;gap:.3rem}.capabilities li{display:grid;grid-template-columns:1.2rem 1fr;gap:.4rem;font-size:.86rem}.capabilities li .mark-yes{color:var(--success);font-weight:700}.capabilities li .mark-no{color:var(--danger);font-weight:700}.capabilities li small{display:block;color:var(--muted);font-size:.8rem}button.attention{box-shadow:0 0 0 3px var(--soft),0 0 0 5px var(--accent);animation:attention 1.6s ease-in-out 3}@keyframes attention{50%{box-shadow:0 0 0 3px var(--soft),0 0 0 9px var(--accent)}}.card-step{background:var(--soft);border-radius:8px;padding:.6rem .75rem;color:var(--text);font-weight:550}
 .desktop-panel{margin-top:1rem}.desktop-panel.highlight{border-color:var(--accent);box-shadow:0 0 0 2px var(--soft)}.desktop-builds{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}.desktop-builds a{font-size:.86rem;color:var(--accent-dark)}.desktop-builds a.primary-link{display:inline-block;background:var(--accent);color:#fff;border-radius:6px;padding:.55rem .9rem;font-weight:620;text-decoration:none}
 .system-tabs{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin:0 0 1rem}.system-tabs button{min-height:2.6rem;font-size:1rem;background:#fff;color:var(--text)}.system-tabs button[aria-selected=true]{border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}.system-tabs button:hover:not(:disabled){background:#e8eff0}
-/* The package source row sits close under the system tabs and a little lower, so the install buttons stay in view on a 1366x768 screen. */
+/* On a phone the package source row sits close under the system tabs and is a little lower. */
 .source-tabs{margin:-.5rem 0 .75rem}.source-tabs button{min-height:2.2rem}
 .local-found{white-space:pre-line;border-radius:8px;border:1px solid #b9d8d6;padding:.6rem .75rem;background:var(--soft);margin:.6rem 0;font-size:.88rem}.local-found.warning{border-color:#e3c48a;background:#fff7e6;color:#6b4a00}
 .release-notes{margin-top:.5rem;font-size:.86rem}.release-notes summary{cursor:pointer;color:var(--muted)}.notes-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:.6rem;background:#f5f8fa;font:0.8rem/1.45 ui-monospace,Consolas,monospace;margin:.45rem 0}.notes-links{margin:.2rem 0 0;font-size:.82rem}
@@ -43,3 +43,19 @@ footer{padding:1rem 1.6rem;text-align:center;color:var(--muted);font-size:.8rem}
 .actions .install-reason{flex:1;align-self:center;margin:0;text-align:right;font-size:.88rem}.actions .install-reason[hidden]{display:none}@media(max-width:750px){.actions .install-reason{flex-basis:100%;text-align:left}}
 /* On a phone the page header closes up, and wraps where that is not enough. */
 @media(max-width:480px){.topbar-inner{gap:.5rem;flex-wrap:wrap}.topbar .quiet{margin-left:0}}
+/* Tablets and computers: smaller and closer, so the install button is in view without scrolling. Phones keep the layout above. */
+@media(min-width:751px){
+html{font-size:15px;line-height:1.45}
+.topbar-inner{padding:.45rem 1.2rem}.mark{width:1.7rem;height:1.7rem}
+main{padding:.8rem 1.2rem}
+/* The title and its sentence on one line, and the two rows of tabs; each wraps where a language needs more room. */
+.intro{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem 1rem;margin-bottom:.6rem}h1{font-size:1.35rem;letter-spacing:-.02em;margin:0}.intro p{font-size:.92rem}
+.tab-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem 1rem;margin-bottom:.7rem}
+.system-tabs{grid-template-columns:repeat(2,minmax(8.5rem,1fr));margin:0}.system-tabs button{min-height:2.3rem;font-size:.95rem}
+.layout{gap:.7rem}.panel{padding:.8rem 1rem}h2{font-size:1.05rem;margin-bottom:.6rem}.panel>h2,.panel>.section-head{padding-bottom:.45rem}.panel p{margin:.35rem 0 .6rem}.card-state{margin:.4rem 0}
+button,select,input{min-height:2.2rem;padding:.3rem .6rem}
+.package{padding:.55rem .75rem;margin:.45rem 0}.package .fields{margin:.35rem 0}.package-footer button{min-height:1.9rem}.release-notes{margin-top:.3rem;padding-top:.4rem}.actions{margin-top:.6rem}#install-selected{margin-left:auto}
+.action-bar,.notice,.recovery{margin-bottom:.7rem}.desktop-panel,.progress-panel,.recovery{margin-top:.7rem}.progress-panel details{margin:0;border:0;padding:0}.capabilities{margin-top:.4rem;padding-top:.4rem}.help{margin:.7rem 0}footer{padding:.5rem}
+}
+/* For fingers buttons and lists stay at least 40 px high. */
+@media(min-width:751px) and (pointer:coarse){button,select,input:not([type=checkbox]),.system-tabs button,.package-footer button,.action-line button,.language-switch select,#activity-log button{min-height:2.7rem}.desktop-builds a.primary-link{padding-block:.75rem}}

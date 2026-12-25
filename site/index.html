@@ -18,10 +18,13 @@
     <div class="intro"><h1 data-i18n="intro.title">Update your radio</h1><p data-i18n="intro.text">Choose your radio card, select the software and install verified packages.</p></div>
     <div id="notice" role="status" class="notice" hidden></div>
     <div id="page-update" role="status" class="notice" hidden><span data-i18n="update.newBuild">A newer version of the updater is available.</span> <button type="button" id="page-reload" class="secondary" data-i18n="update.reload">Reload</button></div>
+    <!-- From 751 px up both rows of tabs share one line. -->
+    <div class="tab-row">
     <!-- One tab per radio system, in alphabetical order and alike, so neither brand comes first by design. -->
     <div class="system-tabs" role="tablist" id="system-tabs"><button type="button" role="tab" id="tab-edgetx" data-system="EdgeTX" aria-selected="false" aria-controls="system-main">EdgeTX</button><button type="button" role="tab" id="tab-ethos" data-system="Ethos" aria-selected="false" aria-controls="system-main">Ethos</button></div>
     <!-- Where the package comes from, per system tab: a published release, or a ZIP the pilot has. -->
     <div class="system-tabs source-tabs" role="tablist" id="source-tabs"><button type="button" role="tab" id="tab-download" data-source="download" aria-selected="true" aria-controls="source-download" data-i18n="source.download">Download</button><button type="button" role="tab" id="tab-local" data-source="local" aria-selected="false" aria-controls="source-local" data-i18n="source.local">Local ZIP</button></div>
+    </div>
     <!-- The status of the running action, right below the tabs: shown while an action runs, and kept at the top of the window then. -->
     <div id="action-bar" class="action-bar" hidden><div class="action-line"><p id="progress-label" role="status" aria-live="polite">Ready.</p><div id="run-head" class="run-head"><strong id="run-title"></strong><span id="run-time" class="muted"></span></div><button type="button" id="cancel-action" class="secondary" hidden data-i18n="action.cancel">Cancel</button></div>
       <progress id="progress" value="0" max="1" hidden></progress><p id="progress-file" class="muted current-file"></p>

@@ -269,7 +269,7 @@ class Window(unittest.TestCase):
         self.app.view.clear()
         self.root.update()
         self.assertTrue(self.app.intro.winfo_ismapped())
-        self.assertLess(self.app.intro.winfo_rooty(), self.app.first_tab_row.winfo_rooty())
+        self.assertLess(self.app.intro.winfo_rooty(), self.app.tab_line.winfo_rooty())
 
     def test_after_an_error_the_steps_follow_the_height_of_the_window(self):
         def broken(installer, *_):
