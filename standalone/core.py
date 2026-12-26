@@ -866,6 +866,18 @@ def prepare(policy, release, data):
 
 
 TREES = ("rfupdate/staging", "rfupdate/native-writes")  # the only trees removed recursively
+# On a FAT card macOS keeps what belongs to a file or folder and has no place there in a companion file,
+# "._name" beside "name". It removes and moves the companion together with its file; on a card that was
+# taken to another computer the companions stay behind. The Finder keeps the view of a folder it showed in
+# ".DS_Store". These are the files macOS may leave in RFUPDATE: that one, and the companions of it and of the
+# updater's own names.
+MAC_FILES = {".ds_store"} | {"._" + name for name in (
+    "transaction.json", "transaction.json.crswap", "staging", "native-writes", "reserve.bin", ".ds_store")}
+
+
+def mac_file(name, kind):
+    """Whether an entry of RFUPDATE is one of the files macOS may leave there."""
+    return kind == "file" and name.lower() in MAC_FILES
 
 
 class SourceMissing(ValueError):
@@ -1105,14 +1117,32 @@ class CardStore:
         # Each entry is checked again right before it goes (see check_chain): a folder replaced by
         # a link or junction since the walk can never send a removal outside the card folder.
         for item in files:
-            if not stat.S_ISREG(self.check_chain(item).st_mode):
-                raise ValueError(f"Unexpected entry in updater staging: {item.name}")
-            traced(f"remove {item.relative_to(self.root).as_posix()}", item.unlink)
+            with self.gone_is_removed(item):
+                if not stat.S_ISREG(self.check_chain(item).st_mode):
+                    raise ValueError(f"Unexpected entry in updater staging: {item.name}")
+                traced(f"remove {item.relative_to(self.root).as_posix()}", item.unlink)
             tick()
         for folder in folders:
-            if not stat.S_ISDIR(self.check_chain(folder).st_mode):
-                raise ValueError(f"Unexpected entry in updater staging: {folder.name}")
-            folder.rmdir()
+            with self.gone_is_removed(folder):
+                if not stat.S_ISDIR(self.check_chain(folder).st_mode):
+                    raise ValueError(f"Unexpected entry in updater staging: {folder.name}")
+                folder.rmdir()
+
+    @contextlib.contextmanager
+    def gone_is_removed(self, item):
+        """An entry that is gone when its turn comes counts as removed: macOS removes a companion file
+        (see MAC_FILES) together with the file it belongs to. If the entry is still there after all, or
+        the card itself is gone, it stays the error it is."""
+        try:
+            yield
+        except FileNotFoundError:
+            self.check_root()
+            try:
+                self.check_chain(item)
+            except FileNotFoundError:
+                debug(f"remove {item.relative_to(self.root).as_posix()}: already gone")
+                return
+            raise
 
 
 class SpaceError(ValueError):
@@ -1456,7 +1486,7 @@ class Installer:
             raise ValueError("The card already contains a file named RFUPDATE.")
         state = self.store.read(STATE)
         if state is None:
-            entries = self.store.list(WORKSPACE)
+            entries = [entry for entry in self.store.list(WORKSPACE) if not mac_file(*entry)]
             if not entries:
                 return None
             # Interrupted while the first journal was written: the scratch folder
@@ -1667,8 +1697,13 @@ class Installer:
             self.store.clear_tree(path, files, folders, tick)
             self.store.remove(path)
         self.store.remove(RESERVE)  # written by older versions of the web page
-        if any(name.lower() not in ("transaction.json", "transaction.json.crswap") for name, _ in self.store.list(WORKSPACE)):
+        left = self.store.list(WORKSPACE)
+        if any(name.lower() not in ("transaction.json", "transaction.json.crswap") and not mac_file(name, kind) for name, kind in left):
             raise ValueError("Unexpected files remain in RFUPDATE; inspect them before clearing.")
+        # Before the journal: an interruption here leaves a journal, not a folder without one.
+        for name, kind in left:
+            if mac_file(name, kind):
+                self.store.remove(f"{WORKSPACE}/{name}")
         self.store.remove(STATE + ".crswap")
         self.store.remove(STATE)
         if not self.store.list(WORKSPACE):
@@ -1811,7 +1846,8 @@ class Installer:
             debug(f"remove obsolete {path}")
             self.progress("Removing obsolete package files", i, len(stale), path)
         if self.counts:
-            self.counts["removed"] = len(removed)
+            # A companion (see MAC_FILES) is no file of the package: it goes, but does not count.
+            self.counts["removed"] = sum(1 for path in removed if not path.rsplit("/", 1)[-1].startswith("._"))
         for tree in policy["replaceTrees"]:
             self.prune_empty(tree, policy)
 
