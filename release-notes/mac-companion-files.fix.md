@@ -1,0 +1,1 @@
+- On a Mac, an installation or its last step no longer stops at the companion files (`._name`) macOS keeps beside the files on a FAT card, nor at the `.DS_Store` the Finder leaves in the updater's folder `RFUPDATE`, neither on the web page nor in the desktop app. A card on which an earlier version stopped this way is finished with "Resume installation".

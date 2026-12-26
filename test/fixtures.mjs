@@ -244,22 +244,45 @@ export async function countingCard(files) {
 
 /** A File System Access folder tree, case-insensitive like a FAT card, that counts the calls Chrome
  * would answer through Android's storage access: getDirectoryHandle, getFileHandle and listings
- * (each with the kind asked for: a TypeMismatchError is counted as such). Files can move(). */
-export function countingRoot(files, { sensitive = false, onRead = () => {} } = {}) {
+ * (each with the kind asked for: a TypeMismatchError is counted as such). Files can move().
+ *
+ * `mac`: a FAT card as Chrome shows it on macOS. The system keeps a companion `._name` beside every file
+ * and folder made there, removes it with `name` and takes it along when `name` is moved (xnu,
+ * bsd/vfs/kpi_vfs.c); an operation on `._name` itself touches nothing else. Chrome lists companions and
+ * counts them when it asks whether a folder is empty (storage/browser/file_system/native_file_util.cc).
+ * "first": a listing names the companions before their files. onMac(false): the card is in another
+ * computer now, where the companions are ordinary files that nothing looks after. `before` is called
+ * ahead of every change of the card; it throws to cut the work short there. */
+export function countingRoot(files, { sensitive = false, onRead = () => {}, mac = false, before = () => {} } = {}) {
+  let follows = !!mac;
+  const own = (name) => follows && !name.startsWith("._");
+  const companion = (entries, name) => {
+    if (own(name)) entries.set(id("._" + name), { kind: "file", name: "._" + name, data: encoder.encode("AppleDouble") });
+  };
   const id = (name) => sensitive ? name : name.toLowerCase();
   const counts = { getDirectoryHandle: 0, getFileHandle: 0, values: 0, mismatch: 0 };
   const dir = (name) => ({ kind: "directory", name, entries: new Map() });
   const tree = dir("card");
+  const listed = (raw) => {
+    const all = [...raw.entries.values()], beside = (entry) => entry.name.startsWith("._");
+    return mac === "first" ? [...all.filter(beside), ...all.filter((entry) => !beside(entry))] : all;
+  };
   const fileHandle = (parentDir, entry) => ({
     kind: "file", get name() { return entry.name; },
     async getFile() { onRead(entry.name); return { size: entry.data.length, arrayBuffer: async () => entry.data.slice().buffer }; },
     async createWritable() {
       let data = new Uint8Array(0);
-      return { async write(buffer) { data = new Uint8Array(buffer); }, async close() { entry.data = data; }, async abort() {} };
+      return { async write(buffer) { data = new Uint8Array(buffer); }, async close() { before(); entry.data = data; }, async abort() {} };
     },
     async move(target, name) {
       if (parentDir.entries.get(id(entry.name)) !== entry) throw new DOMException("gone", "NotFoundError");
+      before();
       parentDir.entries.delete(id(entry.name));
+      if (own(entry.name)) {
+        const beside = parentDir.entries.get(id("._" + entry.name));
+        parentDir.entries.delete(id("._" + entry.name)); target.raw.entries.delete(id("._" + name));
+        if (beside) { beside.name = "._" + name; target.raw.entries.set(id("._" + name), beside); }
+      }
       entry.name = name; target.raw.entries.set(id(name), entry); parentDir = target.raw;
     }
   });
@@ -269,7 +292,7 @@ export function countingRoot(files, { sensitive = false, onRead = () => {} } = {
     async getFileHandle(name, options = {}) {
       counts.getFileHandle++; gone();
       let entry = raw.entries.get(id(name));
-      if (!entry && options.create) raw.entries.set(id(name), entry = { kind: "file", name, data: new Uint8Array(0) });
+      if (!entry && options.create) { before(); raw.entries.set(id(name), entry = { kind: "file", name, data: new Uint8Array(0) }); companion(raw.entries, name); }
       if (!entry) throw new DOMException("missing", "NotFoundError");
       if (entry.kind !== "file") { counts.mismatch++; throw new DOMException("mismatch", "TypeMismatchError"); }
       return fileHandle(raw, entry);
@@ -277,7 +300,7 @@ export function countingRoot(files, { sensitive = false, onRead = () => {} } = {
     async getDirectoryHandle(name, options = {}) {
       counts.getDirectoryHandle++; gone();
       let entry = raw.entries.get(id(name));
-      if (!entry && options.create) raw.entries.set(id(name), entry = dir(name));
+      if (!entry && options.create) { before(); raw.entries.set(id(name), entry = dir(name)); companion(raw.entries, name); }
       if (!entry) throw new DOMException("missing", "NotFoundError");
       if (entry.kind !== "directory") { counts.mismatch++; throw new DOMException("mismatch", "TypeMismatchError"); }
       return handle(entry);
@@ -287,10 +310,12 @@ export function countingRoot(files, { sensitive = false, onRead = () => {} } = {
       const entry = raw.entries.get(id(name));
       if (!entry) throw new DOMException("missing", "NotFoundError");
       if (entry.kind === "directory" && entry.entries.size) throw new DOMException("not empty", "InvalidModificationError");
+      before();
       raw.entries.delete(id(name));
+      if (own(name)) raw.entries.delete(id("._" + name));
       if (entry.kind === "directory") entry.removed = true;
     },
-    async *values() { gone(); counts.values++; for (const entry of [...raw.entries.values()]) yield entry.kind === "file" ? fileHandle(raw, entry) : handle(entry); }
+    async *values() { gone(); counts.values++; for (const entry of listed(raw)) yield entry.kind === "file" ? fileHandle(raw, entry) : handle(entry); }
   });
   for (const [path, content] of Object.entries(files)) {
     const parts = path.split("/");
@@ -312,5 +337,14 @@ export function countingRoot(files, { sensitive = false, onRead = () => {} } = {
     current.entries.delete(id(parts.at(-1)));
     entry.removed = true;
   };
-  return { root: handle(tree), counts, reset, removeBehind };
+  /** Puts a new folder with the same entries in the place of one: what is held of the old one is gone. */
+  const replaceBehind = (path) => {
+    const parts = path.split("/"), name = parts.pop();
+    let current = tree;
+    for (const part of parts) current = current.entries.get(id(part));
+    const before = current.entries.get(id(name));
+    current.entries.set(id(name), { ...before, entries: new Map(before.entries) });
+    before.removed = true;
+  };
+  return { root: handle(tree), counts, reset, removeBehind, replaceBehind, onMac: (on) => { follows = on; } };
 }

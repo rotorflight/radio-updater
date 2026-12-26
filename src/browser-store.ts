@@ -426,12 +426,34 @@ export class BrowserCardStore implements CardStore {
       for (const entry of entries) {
         const inner = where + "/" + entry.name;
         if (entry.kind === "directory") await empty(entry as FileSystemDirectoryHandle, inner);
-        await traced("remove " + inner, () => dir.removeEntry(entry.name));
+        await this.removeEntry(dir, entry.name, inner);
         if (entry.kind === "file") removed();
       }
     };
     await empty(handle as FileSystemDirectoryHandle, path);
-    await traced("remove " + path, () => outer.removeEntry(handle.name));
+    await this.removeEntry(outer, handle.name, path);
+  }
+
+  /** An entry that is gone when its turn comes counts as removed: on a FAT card macOS keeps a companion
+   * file "._name" beside "name" and removes it together with that file. If the entry is still there after
+   * all, or the card itself is gone (the first folder of the path is not found), it stays the error it is. */
+  private async removeEntry(dir: FileSystemDirectoryHandle, name: string, path: string): Promise<void> {
+    try { await traced("remove " + path, () => dir.removeEntry(name)); }
+    catch (error) {
+      if (!isMissing(error)) throw error;
+      if (!await this.isGone(path).catch(() => false)) throw error;
+      debug("remove " + path + ": already gone");
+    }
+  }
+
+  /** Whether the card is there and the entry is not, asked from the card root with nothing kept from before. */
+  private async isGone(path: string): Promise<boolean> {
+    const [top, ...below] = path.split("/"), name = below.pop();
+    let dir = await this.root.getDirectoryHandle(top);
+    if (name === undefined) return false;
+    try { for (const part of below) dir = await dir.getDirectoryHandle(part); }
+    catch (error) { if (isMissing(error)) return true; throw error; }
+    return !await lookup(dir, name, path, "file", false);
   }
 
   /** A retry looks the entry up again: one an earlier attempt removed is simply not there. */
@@ -454,7 +476,7 @@ export class BrowserCardStore implements CardStore {
     if (recursive && handle.kind === "directory") {
       for (const entry of await this.listOnce(path)) await this.removeOnce(path + "/" + entry.name, true, entry.kind);
     }
-    await traced("remove " + path, () => dir.removeEntry(handle.name));
+    await this.removeEntry(dir, handle.name, path);
     // What was known below a removed folder goes with it; the folder that held it only loses the name.
     if (this.known) for (const map of [this.known.folders, this.known.listings, this.known.written]) {
       for (const cached of [...map.keys()]) if (within(cached, path)) map.delete(cached);

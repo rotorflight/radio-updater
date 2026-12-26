@@ -1,4 +1,4 @@
-import type { CardStore, FileRecord, PackagePolicy, Phase, PreparedFile, PreparedPackage, ProgressListener, Release, RunCounts, Transaction } from "./model.js";
+import type { CardStore, Entry, FileRecord, PackagePolicy, Phase, PreparedFile, PreparedPackage, ProgressListener, Release, RunCounts, Transaction } from "./model.js";
 import { validateRelease } from "./catalog.js";
 import { decoder, encoder, isHash, sha256 } from "./hash.js";
 import { basename, checkUniquePaths, key, parent, validPath, within } from "./paths.js";
@@ -13,6 +13,14 @@ const STATE = WORKSPACE + "/transaction.json";
 const STAGING = WORKSPACE + "/staging";
 const RESERVE = WORKSPACE + "/reserve.bin";
 const SCRATCH = WORKSPACE + "/native-writes";
+// On a FAT card macOS keeps what belongs to a file or folder and has no place there in a companion file,
+// "._name" beside "name". It removes and moves the companion together with its file; on a card that was
+// taken to another computer the companions stay behind. The Finder keeps the view of a folder it showed in
+// ".DS_Store". These are the files macOS may leave in RFUPDATE: that one, and the companions of it and of the
+// updater's own names.
+const macFiles = new Set([".ds_store", ...[STATE, STATE + ".crswap", STAGING, SCRATCH, RESERVE, ".ds_store"].map((path) => "._" + key(basename(path)))]);
+/** Whether an entry of RFUPDATE is one of the files macOS may leave there. */
+const isMacFile = (entry: Entry) => entry.kind === "file" && macFiles.has(key(entry.name));
 const phases: readonly Phase[] = ["staging", "ready", "applying", "complete"];
 const maxStateBytes = 8 * 1024 * 1024;
 const maxFileCount = 20_000;
@@ -55,7 +63,7 @@ export async function pendingTransaction(store: CardStore): Promise<Transaction 
   if (kind !== "directory") throw new Error("The card already contains a file named " + WORKSPACE + ".");
   const state = await store.read(STATE);
   if (!state) {
-    const entries = await store.list(WORKSPACE);
+    const entries = (await store.list(WORKSPACE)).filter((entry) => !isMacFile(entry));
     if (entries.length === 0) return null;
     // Interrupted while the desktop app wrote its first journal: the scratch
     // folder only ever holds temporary copies, and the next cleanup removes it.
@@ -447,9 +455,11 @@ async function cleanup(store: CardStore, listener: ProgressListener): Promise<vo
   }
   await store.remove(RESERVE); // written by older versions of the page
   const remaining = await store.list(WORKSPACE);
-  if (remaining.some((entry) => key(entry.name) !== "transaction.json" && key(entry.name) !== "transaction.json.crswap")) {
+  if (remaining.some((entry) => key(entry.name) !== "transaction.json" && key(entry.name) !== "transaction.json.crswap" && !isMacFile(entry))) {
     throw new Error("Unexpected files remain in RFUPDATE; inspect them before clearing the transaction.");
   }
+  // Before the journal: an interruption here leaves a journal, not a folder without one.
+  for (const entry of remaining) if (isMacFile(entry)) await store.remove(WORKSPACE + "/" + entry.name);
   await store.remove(STATE + ".crswap");
   await store.remove(STATE);
   if ((await store.list(WORKSPACE)).length === 0) await store.remove(WORKSPACE, false, "directory");
@@ -549,7 +559,8 @@ async function apply(store: CardStore, tx: Transaction, moving: Moving, listener
   if (counts) {
     const replaced = tx.files.filter((file) => entries.has(key(file.path))).length;
     counts.added -= replaced; counts.replaced += replaced; // An entry file inside a folder of the package is in both lists.
-    counts.removed = new Set([...stale.map(key), ...entries]).size - replaced;
+    // A companion (see macFiles) is no file of the package: it goes, but does not count.
+    counts.removed = new Set([...stale.map(key), ...entries].filter((path) => !basename(path).startsWith("._"))).size - replaced;
   }
   await placeGroup(store, tx, policy, where, moving, listener);
   // Every code and resource file, the unchanged ones too, is verified where it now is before the
