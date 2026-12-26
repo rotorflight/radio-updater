@@ -177,4 +177,17 @@ test("only what is gone counts as removed", async () => {
       if (removed) await done; else await assert.rejects(done, { name, message: "refused" });
     }
   }
+  // On a card that tells upper from lower case, the entry is looked for again as it was found before.
+  const asked = "SCRIPTS/RFSUITE/core/a";
+  for (const there of ["SCRIPTS/RFSUITE/Core/a", "SCRIPTS/RFSUITE/core/A", "Scripts/RFSUITE/core/A"]) {
+    for (const really of [false, true]) {
+      let first = true;
+      const card = countingRoot({ [there]: "1" }, { sensitive: true, before: () => {
+        if (first) { first = false; if (really) card.removeBehind(there); card.reset(); throw new DOMException("refused", "NotFoundError"); } } });
+      const done = new BrowserCardStore(card.root).remove(asked);
+      if (really) await done; else await assert.rejects(done, { name: "NotFoundError", message: "refused" }, there);
+      assert.equal(first, false, "the removal was tried");
+      if (there === "SCRIPTS/RFSUITE/core/A") assert.equal(card.counts.values, 0, "no folder is listed to look for an entry again");
+    }
+  }
 });

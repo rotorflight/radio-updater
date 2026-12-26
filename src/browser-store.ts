@@ -441,19 +441,25 @@ export class BrowserCardStore implements CardStore {
     try { await traced("remove " + path, () => dir.removeEntry(name)); }
     catch (error) {
       if (!isMissing(error)) throw error;
-      if (!await this.isGone(path).catch(() => false)) throw error;
+      if (!await this.isGone(path, name).catch(() => false)) throw error;
       debug("remove " + path + ": already gone");
     }
   }
 
-  /** Whether the card is there and the entry is not, asked from the card root with nothing kept from before. */
-  private async isGone(path: string): Promise<boolean> {
-    const [top, ...below] = path.split("/"), name = below.pop();
-    let dir = await this.root.getDirectoryHandle(top);
-    if (name === undefined) return false;
-    try { for (const part of below) dir = await dir.getDirectoryHandle(part); }
-    catch (error) { if (isMissing(error)) return true; throw error; }
-    return !await lookup(dir, name, path, "file", false);
+  /** Whether the card is there and the entry is not, asked from the card root with nothing kept from
+   * before; without the first folder of the path that is not known, and the answer is no. Folders are
+   * found in any casing. `name` is the one the removal used, already the card's casing where that
+   * matters, so the entry's folder is not listed for every companion that is gone. */
+  private async isGone(path: string, name: string): Promise<boolean> {
+    const folders = path.split("/").slice(0, -1);
+    let dir = this.root;
+    for (const [depth, part] of folders.entries()) {
+      const next = await lookup(dir, part, folders.slice(0, depth + 1).join("/"), "directory");
+      if (!next) return depth > 0;
+      if (next.kind !== "directory") return false;
+      dir = next as FileSystemDirectoryHandle;
+    }
+    return folders.length > 0 && !await lookup(dir, name, path, "file", false);
   }
 
   /** A retry looks the entry up again: one an earlier attempt removed is simply not there. */
