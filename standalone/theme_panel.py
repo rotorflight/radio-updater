@@ -16,6 +16,7 @@ from themes import ADDRESS, ThemeInstaller, ThemesChanged, download, installed_t
 OLD_AFTER = timedelta(days=7)  # the page is built every day
 PHASES = ("preflight", "inflight", "postflight")
 DOWNLOADS = 4  # pictures at a time
+EDGE = 4  # pixels a label is wider than its text
 
 
 class Lines:
@@ -26,7 +27,7 @@ class Lines:
 
     def add(self, label, beside=0):
         """`beside`: what stands beside it in its row, in pixels."""
-        label.configure(wraplength=max(150, self.width - beside), justify="left")
+        label.configure(wraplength=max(150, self.width - beside - EDGE), justify="left")
         self.found.append((label, beside))
         return label
 
@@ -37,7 +38,7 @@ class Lines:
         self.width = width
         self.found = [(label, beside) for label, beside in self.found if label.winfo_exists()]
         for label, beside in self.found:
-            label.configure(wraplength=max(150, width - beside))
+            label.configure(wraplength=max(150, width - beside - EDGE))
         for work in self.after:
             work()
 
@@ -538,11 +539,14 @@ class ThemeDialog:
         head = ttk.Frame(page, style="Panel.TFrame")
         head.pack(fill="x")
         first = close = ttk.Button(head, text=t("themes.close"), command=self.close)
-        close.pack(side="right")
+        close.pack(side="right", padx=(10, 0))
+        beside = close.winfo_reqwidth() + 10
         if back:
             first = ttk.Button(head, text="‹ " + t("themes.back"), command=self.back)
             first.pack(side="left", padx=(0, 10))
-        ttk.Label(head, text=title, style="Title.TLabel").pack(side="left")
+            beside += first.winfo_reqwidth() + 10
+        name = ttk.Label(head, text=title, style="Title.TLabel")
+        name.pack(side="left")
         look.divider(page)
         area, inner = look.scrollable(page)
         inner.master.configure(background=look.SURFACE)
@@ -551,7 +555,9 @@ class ThemeDialog:
         body.pack(fill="both", expand=True)
         self.pages.append((page, title, None))
         first.focus_set()
-        return body, Lines(body, self.WIDTH - 32)
+        lines = Lines(body, self.WIDTH - 32)
+        lines.add(name, beside)  # a long name in a wide font takes a second line
+        return body, lines
 
     def back(self):
         if len(self.pages) < 2:

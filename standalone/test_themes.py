@@ -609,7 +609,7 @@ class Panel(Window):
         with patch("tkinter.messagebox.askyesno", return_value=False) as question:
             everything.invoke()
         self.assertEqual(question.call_args.args[1], "Files of the theme Demo Tiles on the card were changed or added by hand. They will be lost.\n\n"
-                         f"Update 2 themes on {path}? Keep the card connected.\n\nDemo Gauge 0.9.0 → 0.9.2\nDemo Tiles 1.0.0 → 1.1.0")
+                         f"Update 2 themes on {self.app.store.root}? Keep the card connected.\n\nDemo Gauge 0.9.0 → 0.9.2\nDemo Tiles 1.0.0 → 1.1.0")
         self.assertEqual((question.call_count, len(self.rows())), (1, 2))
         with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(themes.ThemeInstaller, "_write", full):
             everything.invoke()
