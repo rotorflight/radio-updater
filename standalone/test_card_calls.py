@@ -62,6 +62,11 @@ class CountingStore(CardStore):
     kind, list, entries, read, size = (_counted(name) for name in ("kind", "list", "entries", "read", "size"))
 
 
+# What a development build of the Lua Scripts writes into its folder.
+RECORD = {"format": 1, "layout": "rf2", "repository": "rotorflight/rotorflight-lua-scripts", "branch": "master", "commit": "a" * 40,
+          "builder": "rf-development-1", "version": "2.3.0-master-aaaaaaaaaaaa", "language": "en"}
+
+
 class CardCalls(unittest.TestCase):
     def card(self, files):
         temp = tempfile.TemporaryDirectory()
@@ -136,6 +141,26 @@ class CardCalls(unittest.TestCase):
                 store = self.card({**{name: text for name, text in files.items() if name != path}, path + "/own.txt": "the pilot's"})
                 info = recognise(store)
                 self.assertEqual((info["packages"].get(package), info["uncertain"]), (folder, set()), "a folder of that name")
+                named = {scripts: "SCRIPTS/RF2", suite: "SCRIPTS/RFSUITE/core", "ethos-suite": "scripts/rfsuite"}[package]
+                self.assertEqual(named in info["leftovers"], not folder, "what is not installed is named as left over")
+
+    def test_previous_code_is_named_as_on_the_web_page(self):
+        """The rule of recogniseCard in src/recognise.ts."""
+        core, tools, oldest = "SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite-core", "SCRIPTS/TOOLS/rfsuite"
+        version = {"/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 0\n"}
+        older = {tools + name: text for name, text in version.items()}
+        for name, files, expected in (
+                ("nothing old", FIELD_CARD, []),
+                ("an older suite beside the one that runs", {**FIELD_CARD, **older}, [tools]),
+                ("the entry starts the older one", {**FIELD_CARD, **older, "SCRIPTS/TOOLS/rfsuite.lua": f'loadScript("/{tools}/main.lua")'}, [core]),
+                ("a folder without a version", {**FIELD_CARD, oldest + "/readme.txt": "old"}, [oldest]),
+                ("the new folder without a version", {"RADIO/radio.yml": "board: tx15\n", core + "/notes.txt": "old", oldest + "/readme.txt": "old"}, [core, oldest]),
+                ("scripts without a version", {"RADIO/radio.yml": "board: tx15\n", "SCRIPTS/RF2/notes.txt": "old"}, ["SCRIPTS/RF2"]),
+                ("a build record alone names the scripts as installed", {"RADIO/radio.yml": "board: tx15\n", "SCRIPTS/RF2/rotorflight-build.json": json.dumps(RECORD)}, []),
+                ("nothing old on Ethos", FIELD_ETHOS, []),
+                ("a folder without the suite on Ethos", {"sdcard.cpuid": "", "scripts/rfsuite/notes.txt": "old"}, ["scripts/rfsuite"])):
+            with self.subTest(name):
+                self.assertEqual(recognise(self.card(files))["leftovers"], expected)
 
     def test_a_ui_lua_that_names_no_version_is_no_installed_package_without_an_rf2_lua(self):
         store = self.card({**{name: text for name, text in FIELD_CARD.items() if name != "SCRIPTS/RF2/rf2.lua"}, "SCRIPTS/RF2/ui.lua": "-- the pilot's own"})

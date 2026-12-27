@@ -275,6 +275,7 @@
  "action.keepOpen": "Keep this page open and the screen on until it finishes. If it is closed before that, choose the card again; the page then shows how to go on.",
  "action.hidden": "The page was hidden while the action ran. On a phone or tablet this can stop it; if it did, choose the card again and resume.",
  "action.visible": "The page is in view again.",
+ "action.mayGoToSleep": "This computer could not be kept awake ({error}). See to it that it does not go to sleep until this is finished.",
  "close.question": "An installation is running. Stop it and close the updater?",
  "close.untouched": "Nothing of the current package has been written to the card yet. If that changes before you answer, choose the card later and press Resume installation.",
  "close.written": "It stops after the current file. Leave the card connected until the window is closed. If the installation is not finished by then, start the updater later, choose the card and press Resume installation.",

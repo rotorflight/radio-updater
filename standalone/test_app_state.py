@@ -1,13 +1,15 @@
 """The desktop window keeps the pilot's choices across a language switch, starts over on a new
 card, and keeps the installation status in sight in a short window."""
 from pathlib import Path
+import platform
+import re
 import tempfile
 import tkinter as tk
 import unittest
 from unittest.mock import patch
 
 import i18n
-from app import App, catalogue_path
+from app import App, catalogue_path, version_label
 from core import CardStore, Catalogue, recognise
 from self_test import EDGE_CARD, populate
 
@@ -57,6 +59,30 @@ class AppState(unittest.TestCase):
         self.assertEqual(i18n.current(), "de")
         self.assertEqual(self.row().selected()["file"], chosen)
         self.assertTrue(self.row().checked.get())
+
+    def test_the_cards_part_names_previous_code(self):
+        self.app.info["leftovers"] = []
+        self.app.render()
+        self.assertNotIn("Previous code", self.app.card_label.get(), "only where there is some")
+        # Beside the suite in rfsuite-core, which runs, and an RF2 folder without a version.
+        populate(Path(self.card.name), {"SCRIPTS/TOOLS/rfsuite/readme.txt": "old"})
+        self.app.inspect()
+        self.assertEqual(self.app.card_label.get().split("\n")[-1], "Previous code: SCRIPTS/TOOLS/rfsuite, SCRIPTS/RF2", "below the packages")
+        self.app.language.set("Deutsch")
+        self.app.change_language()
+        self.assertIn("\nAlter Code: SCRIPTS/TOOLS/rfsuite, SCRIPTS/RF2", self.app.card_label.get())
+
+    def test_a_saved_log_begins_with_the_updater_and_the_system(self):
+        self.app.log_line("a line")
+        self.app.language.set("Deutsch")
+        self.app.change_language()
+        path = Path(self.settings.name) / "log.txt"
+        with patch("app.filedialog.asksaveasfilename", return_value=str(path)):
+            self.app.save_log()
+        log = path.read_text(encoding="utf-8")
+        self.assertRegex(log.split("\n")[0], r"^\[\d\d:\d\d:\d\d\] " + re.escape(
+            f"Updater {version_label()} | {platform.platform()} | Python {platform.python_version()}, Tk {self.root.getvar('tk_patchLevel')}") + "$")
+        self.assertEqual(log.count("] Updater "), 1, "once, also after a change of language")
 
     def test_new_card_starts_over(self):
         self.choose_second_version()

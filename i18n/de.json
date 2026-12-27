@@ -275,6 +275,7 @@
  "action.keepOpen": "Lass diese Seite offen und den Bildschirm an, bis es fertig ist. Wird sie vorher geschlossen, wähle die Karte erneut; die Seite zeigt dann, wie es weitergeht.",
  "action.hidden": "Die Seite war ausgeblendet, während die Aktion lief. Auf einem Handy oder Tablet kann sie dadurch anhalten; dann die Karte erneut wählen und fortsetzen.",
  "action.visible": "Die Seite ist wieder sichtbar.",
+ "action.mayGoToSleep": "Dieser Computer ließ sich nicht wach halten ({error}). Achte darauf, dass er nicht in den Ruhezustand geht, bis das hier fertig ist.",
  "close.question": "Eine Installation läuft. Abbrechen und den Updater schließen?",
  "close.untouched": "Vom aktuellen Paket ist noch nichts auf die Karte geschrieben. Ändert sich das, bevor du antwortest, wähle später die Karte und drücke Installation fortsetzen.",
  "close.written": "Sie hält nach der aktuellen Datei an. Lass die Karte verbunden, bis das Fenster geschlossen ist. Ist die Installation dann noch nicht fertig, starte den Updater später, wähle die Karte und drücke Installation fortsetzen.",
