@@ -1141,13 +1141,13 @@ try {
         // Every folder the page opens on the card, by its name.
         window.foldersOpened = [];
         const open = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
-        FileSystemDirectoryHandle.prototype.getDirectoryHandle = function (name, options) { window.foldersOpened.push(name); return open.call(this, name, options); };
+        FileSystemDirectoryHandle.prototype.getDirectoryHandle = function (name, options) { window.foldersOpened.push(name); return window.badFolder === name ? Promise.reject(new DOMException("bad sector", "NotReadableError")) : open.call(this, name, options); };
       });
       await context.route("https://api.github.com/**", (route) => route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" }, body: "{}" }));
       const page = await context.newPage(), errors = [], questions = [];
-      let answer = true;
+      let answer = true, meanwhile = async () => {}; // what happens while a question is open
       page.on("pageerror", (error) => errors.push(error.message));
-      page.on("dialog", (dialog) => { questions.push(dialog.message()); return answer ? dialog.accept() : dialog.dismiss(); });
+      page.on("dialog", async (dialog) => { questions.push(dialog.message()); await meanwhile(); await (answer ? dialog.accept() : dialog.dismiss()); });
       const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
       const address = "http://127.0.0.1:" + site.address().port + "/", ready = () => page.waitForFunction(() => !document.querySelector("#choose-card").disabled);
       await page.goto(address); await ready();
@@ -1265,7 +1265,17 @@ try {
       answer = false; questions.length = 0; await press("demo-gauge", "Install");
       check(questions[0].startsWith("The folder demo-gauge on the card holds a theme that the updater did not install") && await read(page, mine + "demo-gauge/init.lua") === "the pilot's own gauge" && same(await actions(), ["Install"]) && !(await rows()).some((one) => one.startsWith("demo-gauge")),
         "a theme of the pilot's own under that name is asked about, kept, and not offered for removal");
-      answer = true; await press("demo-gauge", "Install"); await waitOperation(page);
+      // Another tab puts a file there while the question is open: the yes was not for that.
+      const other = await context.newPage(); await other.goto(address);
+      answer = true; meanwhile = () => seed(other, { [mine + "demo-gauge/new.lua"]: "came meanwhile" }); await press("demo-gauge", "Install"); meanwhile = async () => {};
+      check((await page.locator("#result").textContent()).includes("The theme's folder has changed") && await read(page, mine + "demo-gauge/init.lua") === "the pilot's own gauge" && await read(page, mine + "demo-gauge/new.lua") === "came meanwhile",
+        "a yes is only for what was there when it was asked");
+      // The suite changes in the other tab while the theme is prepared for the one that was there.
+      const locale = "SCRIPTS/RFSUITE/core/lib/system_locale.lua";
+      meanwhile = () => seed(other, { [locale]: 'local BAKED = "en"' }); await press("demo-gauge", "Install"); meanwhile = async () => {};
+      check((await page.locator("#result").textContent()).includes("RFSuite on the card has changed") && await read(page, mine + "demo-gauge/init.lua") === "the pilot's own gauge", "nor is a theme installed for a suite that is no longer there");
+      await seed(page, { [locale]: 'local BAKED = "de"' }); await other.close(); await chooseCard();
+      await press("demo-gauge", "Install"); await waitOperation(page);
 
       // Updates: one has its button, two also one for all, which asks once and stops at the first that fails.
       const raised = (...ids) => publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.map((theme) => ids.includes(theme.id) ? { ...theme, version: "3.0.0" } : theme) });
@@ -1282,7 +1292,7 @@ try {
       await page.setViewportSize({ width: 1280, height: 720 }); await speak(page, "en");
       await seed(page, { [mine + "demo-tiles/extra.lua"]: "added by hand" }); // the second of the two: its answer is its own
       answer = false; questions.length = 0; await all.click(); await ready();
-      check(questions.length === 1 && questions[0] === "Files of the theme Demo Tiles on the card were changed or added by hand. They will be lost.\n\nUpdate 2 themes on ? Keep the card connected.\n\nDemo Gauge 0.9.2 → 3.0.0\nDemo Tiles 1.1.0 → 3.0.0" &&
+      check(questions.length === 1 && questions[0] === "Files of the theme Demo Tiles on the card were changed, added or deleted by hand. These changes will be lost.\n\nUpdate 2 themes on ? Keep the card connected.\n\nDemo Gauge 0.9.2 → 3.0.0\nDemo Tiles 1.1.0 → 3.0.0" &&
         await read(page, mine + "demo-tiles/extra.lua") === "added by hand", "it asks once, about all of them and what would be lost, and a no leaves them");
       await page.evaluate(() => {
         window.openFile = FileSystemDirectoryHandle.prototype.getFileHandle;
@@ -1318,6 +1328,14 @@ try {
       await closeAll(); await seed(page, { [mine + "demo-tiles/installed.json"]: (await read(page, mine + "demo-tiles/installed.json")).replace('"installed"', '"installing"') }); await chooseCard();
       await row("demo-tiles").locator(".theme-open").click();
       check(same(await tags(), ["Not finished", "No longer offered"]) && same(await actions(), ["Remove"]), "one that is not finished either is not asked to be installed");
+      // Cancel while the folder is read for the question: nothing is asked and nothing goes.
+      await page.evaluate(() => {
+        const read = FileSystemFileHandle.prototype.getFile;
+        FileSystemFileHandle.prototype.getFile = async function () { if (this.name === "installed.json") { FileSystemFileHandle.prototype.getFile = read; document.querySelector("#cancel-action").click(); } return read.call(this); };
+      });
+      questions.length = 0; await top.getByRole("button", { name: "Remove", exact: true }).click(); await ready();
+      check(questions.length === 0 && await page.locator("#progress-label").textContent() === EN["status.stopped"] && await read(page, mine + "demo-tiles/installed.json") !== null, "a removal can be cancelled before it is asked about");
+      await closeAll(); await row("demo-tiles").locator(".theme-open").click();
       await press("demo-tiles", "Remove"); await waitOperation(page);
       check(await page.locator("#progress-label").textContent() === EN["themes.done"] && await page.locator("#result").textContent() === "Theme Demo Tiles removed.", "a removal does not end as an installation");
       check(await read(page, mine + "demo-tiles/installed.json") === null && await read(page, mine + "mine/init.lua") === "the pilot's own theme", "a theme is removed, the pilot's own stay");
@@ -1342,6 +1360,15 @@ try {
       await rm(path.join(themed, "themes.json")); await page.evaluate(() => localStorage.setItem("updater.themes", "1")); await page.reload(); await ready();
       await page.waitForFunction((text) => document.querySelector("#themes").textContent.includes(text), EN["themes.failed"].split("{")[0]);
       check(await page.locator("#install-selected").isVisible() && (await page.locator("#catalog-state").textContent()).startsWith(EN["catalogue.hosted"]), "a list that cannot be loaded is said in its place, and the packages are there");
+      await page.evaluate(() => { window.badFolder = "dashboard"; }); await chooseCard();
+      check(same(await rows(), []), "themes that cannot be read are not shown");
+      await page.evaluate(() => { window.badFolder = ""; }); await tick(false); await tick(true);
+      await page.waitForFunction(() => document.querySelector(".theme-row .theme-open:not(:disabled)"));
+      check(same(await rows(), ["demo-gauge: 4.0.0, Installed"]) && await panel.getByRole("button", { name: EN["themes.choose"] }).count() === 0, "switched off and on they are read again, and without a list those on the card are shown");
+      await row("demo-gauge").locator(".theme-open").click();
+      check(same(await facts(), { Version: "4.0.0" }) && same(await actions(), ["Remove"]) && same(await tags(), []), "and can be removed");
+      await press("demo-gauge", "Remove"); await waitOperation(page);
+      check(await read(page, mine + "demo-gauge/installed.json") === null && same(await rows(), []), "without the list too");
       await publish({ ...index, themes: [], generatedAt: "2026-01-02T12:00:00Z" });
       await panel.getByRole("button", { name: EN["themes.retry"] }).click();
       await page.waitForFunction((text) => document.querySelector("#themes").textContent.includes(text), EN["themes.empty"]);

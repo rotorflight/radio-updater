@@ -31,20 +31,20 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "standalone"))
 import development_i18n as i18n  # noqa: E402
 from core import TAG, connection_lost, fetch, unique_paths, valid_path  # noqa: E402
-from themes import ADDRESS, MAX_INDEX, download, load_index, put_texts_in, validate_index  # noqa: E402
+from themes import ADDRESS, MAX_BYTES, MAX_INDEX, download, load_index, put_texts_in, validate_index  # noqa: E402
 
 THEMES = "rotorflight/rotorflight-lua-edgetx-suite-themes"
 SUITE = "rotorflight/rotorflight-lua-edgetx-suite"
 MAINTAINED_FILE = "maintained.json"
 CONTRACT_FILE = "src/rfsuite/widgets/dashboard/theme_api.lua"
 LANGUAGE_FOLDER = "src/rfsuite/i18n"
-CONTRACT = re.compile(r"^local CONTRACT = (\d{1,6})\s*$", re.M)
+CONTRACT = re.compile(r"^local CONTRACT = ([0-9]{1,6})\s*$", re.M)
 
 ID = re.compile(r"[a-z0-9][a-z0-9-]{1,23}")
 RESERVED = {"con", "prn", "aux", "nul"} | {f"{name}{i}" for name in ("com", "lpt") for i in range(1, 10)}
-VERSION = re.compile(r"\d{1,6}\.\d{1,6}\.\d{1,6}")
+VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}")  # the apps compare these digits only
 HANDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
-SCREEN = re.compile(r"\d{3,4}x\d{3,4}")
+SCREEN = re.compile(r"[0-9]{3,4}x[0-9]{3,4}")
 LANGUAGE = re.compile(r"[a-z]{2}(?:-[a-z]{2})?")
 PICTURES = ("preflight.png", "inflight.png", "postflight.png")
 MAX_RADIO = 300 * 1024
@@ -270,10 +270,10 @@ def read_theme(folder, files, suites):
     for suite in suites:
         if suite["contract"] >= theme["contract"]:
             found = theme["suites"][suite["tag"]] = work_out(markers, own, suite["tables"])
-            for table in found.get("texts", {}).values():
-                for path in radio:
-                    if path.lower().endswith(".lua"):
-                        put_texts_in(radio[path], table)  # as the apps do it, which refuse what this refuses
+            for language, table in found.get("texts", {}).items():
+                # As the apps do it, which refuse what this refuses, and a theme larger than this with its texts.
+                if sum(len(put_texts_in(data, table) if path.lower().endswith(".lua") else data) for path, data in radio.items()) > MAX_BYTES:
+                    raise Rejected(f"radio/ is too large with its texts ({suite['tag']}, {language})")
     output = {"radio/" + path: data for path, data in radio.items()}
     output.update({"screenshots/" + name: data for name, data in pictures.items()})
     return theme, output
@@ -385,7 +385,10 @@ class GitHub:
     def suites(self):
         """Every published release, newest first. One without the theme contract is named with contract 0, so
         that the apps can tell it from a suite that is no published release."""
-        rows = json.loads(self.ask(f"https://api.github.com/repos/{SUITE}/releases?per_page=100"))
+        rows, page = [], 0
+        while len(rows) == 100 * page:
+            page += 1
+            rows += json.loads(self.ask(f"https://api.github.com/repos/{SUITE}/releases?per_page=100&page={page}"))
         found = []
         for row in sorted((row for row in rows if not row.get("draft")), key=lambda row: row["published_at"], reverse=True):
             tag = row["tag_name"]

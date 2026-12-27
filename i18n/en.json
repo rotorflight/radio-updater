@@ -385,7 +385,7 @@
  "themes.confirmAll": "Update {count} themes on {card}? Keep the card connected.\n\n{list}",
  "themes.confirmRemove": "Remove the theme {name} from {card}? A dashboard that uses it shows the Default theme afterwards.",
  "themes.confirmOwn": "The folder {id} on the card holds a theme that the updater did not install. It will be replaced, and its files will be lost.",
- "themes.confirmChanged": "Files of the theme {name} on the card were changed or added by hand. They will be lost.",
+ "themes.confirmChanged": "Files of the theme {name} on the card were changed, added or deleted by hand. These changes will be lost.",
  "themes.changed": "The list of themes had changed and was loaded again. Please start once more.",
  "themes.installed": "Theme {name} {version} installed. Choose it on the radio in RFSuite: System > Settings > Dashboard > Theme.",
  "themes.updated": "{count} themes updated.",

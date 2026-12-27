@@ -385,7 +385,7 @@
  "themes.confirmAll": "{count} Themes auf {card} aktualisieren? Lass die Karte verbunden.\n\n{list}",
  "themes.confirmRemove": "Das Theme {name} von {card} entfernen? Ein Dashboard, das es benutzt, zeigt danach das Theme Default.",
  "themes.confirmOwn": "Der Ordner {id} auf der Karte enthält ein Theme, das nicht vom Updater ist. Es wird ersetzt, seine Dateien gehen verloren.",
- "themes.confirmChanged": "Dateien des Themes {name} auf der Karte wurden von Hand geändert oder hinzugefügt. Sie gehen verloren.",
+ "themes.confirmChanged": "Dateien des Themes {name} auf der Karte wurden von Hand geändert, hinzugefügt oder gelöscht. Diese Änderungen gehen verloren.",
  "themes.changed": "Die Liste der Themes hatte sich geändert und wurde neu geladen. Bitte starte noch einmal.",
  "themes.installed": "Theme {name} {version} installiert. Wähle es am Sender in der RFSuite aus: System > Einstellungen > Dashboard > Design.",
  "themes.updated": "{count} Themes aktualisiert.",

@@ -101,7 +101,7 @@ class ThemePanel:
         self.buttons, self.dialog = [], None
         self.waiting = before.waiting if before else {}  # by picture: what shows it once it is there
         self.loads = before.loads if before else threading.BoundedSemaphore(DOWNLOADS)
-        self.ticked = tk.BooleanVar(value=i18n.setting("themes") is True)
+        self.ticked = tk.BooleanVar(value=before.ticked.get() if before else i18n.setting("themes") is True)
         self.fold = ttk.Frame(end)
         self.fold_button = ttk.Button(self.fold, style="PageLink.TButton", command=lambda: self.unfold(not self.unfolded))
         self.fold_button.pack(anchor="w")
@@ -233,7 +233,7 @@ class ThemePanel:
 
     def themes(self):
         """What is shown of each theme: those of the list, then those on the card that the list no longer has."""
-        listed, suite = self.index["themes"], self.suite()
+        listed, suite = self.index["themes"] if self.index else [], self.suite()
         installed = self.installed if self.installed is not None and self.edgetx() else {}
 
         def shown(theme, found):
@@ -264,9 +264,15 @@ class ThemePanel:
         head.pack(fill="x")
         ttk.Label(head, text=t("themes.title"), style="Title.TLabel").pack(side="left")
         look.divider(self.panel)
+        mine = [shown for shown in self.themes() if shown["record"]]
+        updates = [shown for shown in mine if shown["offer"]["action"] == "update"]
+        if mine:
+            ttk.Label(head, text=t("themes.onCard", count=len(mine)), style="Muted.TLabel").pack(side="right")
         if self.index is None:
             self.text(t("themes.failed", error=self.failure) if self.failure else t("themes.loading"))
             if self.failure:
+                for shown in mine:  # what is on the card can be removed without the list
+                    self.row(shown)
                 self.button(self.panel, "themes.retry", lambda: (self.load(), self.draw())).pack(anchor="w", pady=(4, 0))
             self.enable(not self.app.busy)
             return
@@ -274,10 +280,6 @@ class ThemePanel:
         if datetime.now(timezone.utc) - made > OLD_AFTER:
             date = made.astimezone().strftime("%d.%m.%Y" if i18n.current() == "de" else "%Y-%m-%d")
             self.text(t("themes.old", date=date), "Warning.TLabel")
-        mine = [shown for shown in self.themes() if shown["record"]]
-        updates = [shown for shown in mine if shown["offer"]["action"] == "update"]
-        if mine:
-            ttk.Label(head, text=t("themes.onCard", count=len(mine)), style="Muted.TLabel").pack(side="right")
         # Why none can be installed is of interest only where there is one.
         line = t("themes.empty") if not self.index["themes"] else self.reason() or (t("themes.none") if not mine else "")
         if line:
@@ -313,6 +315,8 @@ class ThemePanel:
         def place():
             """Beside the name, or below it where that is too long for the window."""
             room = self.lines.width - 26 - side.winfo_reqwidth() - 10
+            for line in (name, version):
+                line.configure(wraplength=max(150, room - EDGE))
             beside = name.winfo_reqwidth() + 10 + version.winfo_reqwidth() <= room
             version.grid(row=0 if beside else 1, column=1 if beside else 0, columnspan=1 if beside else 2, sticky="w", padx=(10, 0) if beside else 0)
         place()
@@ -327,7 +331,7 @@ class ThemePanel:
         if offer["state"] == "unfinished":
             return t("themes.state.unfinished"), "Warning.TLabel"
         if offer["state"] == "gone":
-            return t("themes.note.gone"), "Warning.TLabel"
+            return (t("themes.note.gone"), "Warning.TLabel") if self.index else (t("themes.state.installed"), "Muted.TLabel")
         if "contract" in offer["notes"] or "texts" in offer["notes"]:
             return t("themes.state.incompatible"), "Warning.TLabel"
         if offer["state"] == "new":
@@ -426,7 +430,7 @@ class ThemePanel:
             first.append(t("themes.note.unfinished") if offer["action"] else t("themes.state.unfinished"))
         if offer["state"] == "own":
             first.append(t("themes.note.own", **values))
-        if not shown["theme"]:
+        if not shown["theme"] and self.index:
             first.append(t("themes.note.gone"))
         return first + [t(f"themes.note.{key}", **values) for key in offer["notes"]]
 
@@ -441,7 +445,7 @@ class ThemePanel:
         except (OSError, ValueError) as error:
             messagebox.showerror(t("app.title"), str(error), parent=parent)
             return None
-        warnings = [t("themes.confirmOwn" if question == "own" else "themes.confirmChanged", id=shown["id"], name=shown["name"])
+        warnings = [t("themes.confirmOwn" if question[0] == "own" else "themes.confirmChanged", id=shown["id"], name=shown["name"])
                     for shown, question in zip(chosen, questions) if question]
         if not messagebox.askyesno(t("app.title"), "\n\n".join(warnings + [text]), parent=parent):
             return None
@@ -487,6 +491,9 @@ class ThemePanel:
     def reload(self):
         """The list is asked for again, if the themes are switched on."""
         self.index, self.failure = None, ""
+        if self.unreadable:  # and the card
+            self.forget()
+            self.show()
         if self.on():
             self.load()
             self.draw()
@@ -585,9 +592,12 @@ class ThemeDialog:
 
     def publisher(self, parent, lines, theme, style, beside):
         frame = ttk.Frame(parent, style="Panel.TFrame")
-        lines.add(ttk.Label(frame, text=", ".join(theme["maintainers"]), style=style), beside + 110).pack(side="left")
-        if theme["maintained"]:
-            self.badge(frame).pack(side="left", padx=8)
+        badge = self.badge(frame) if theme["maintained"] else None
+        if badge:
+            beside += 16 + 15 + sum(part.winfo_reqwidth() for part in badge.winfo_children())  # and the space around them
+        lines.add(ttk.Label(frame, text=", ".join(theme["maintainers"]), style=style), beside).pack(side="left")
+        if badge:
+            badge.pack(side="left", padx=8)
         return frame
 
     def list(self, themes):
@@ -628,23 +638,21 @@ class ThemeDialog:
         facts = ttk.Frame(body, style="Panel.TFrame")
         facts.pack(anchor="w", pady=(8, 6))
 
-        def fact(name, value):
-            """`value`: a text, or what makes the widget."""
-            row = facts.grid_size()[1]
-            ttk.Label(facts, text=name, style="Muted.TLabel").grid(row=row, column=0, sticky="nw", padx=(0, 16), pady=2)
-            widget = value(facts) if callable(value) else lines.add(ttk.Label(facts, text=value, style="Panel.TLabel"), 150)
+        said = [(t("themes.version"), self.themes.version(shown))]
+        if theme:
+            said = [(t("themes.publisher"), None), *said, (t("themes.tested"), ", ".join(map(self.themes.label, theme["tested"]))),
+                    (t("themes.screens"), ", ".join(theme["resolutions"])), (t("themes.size"), f"{-(-theme['size'] // 1024)} KB")]
+        names = [ttk.Label(facts, text=name, style="Muted.TLabel") for name, _ in said]
+        beside = max(name.winfo_reqwidth() for name in names) + 16
+        for row, (name, (_, value)) in enumerate(zip(names, said)):
+            name.grid(row=row, column=0, sticky="nw", padx=(0, 16), pady=2)
+            widget = (self.publisher(facts, lines, theme, "Panel.TLabel", beside) if value is None else
+                      lines.add(ttk.Label(facts, text=value, style="Panel.TLabel"), beside))
             widget.grid(row=row, column=1, sticky="w")
-        if theme:
-            fact(t("themes.publisher"), lambda parent: self.publisher(parent, lines, theme, "Panel.TLabel", 150))
-        fact(t("themes.version"), self.themes.version(shown))
-        if theme:
-            fact(t("themes.tested"), ", ".join(map(self.themes.label, theme["tested"])))
-            fact(t("themes.screens"), ", ".join(theme["resolutions"]))
-            fact(t("themes.size"), f"{-(-theme['size'] // 1024)} KB")
         notes = self.themes.notes(shown)
         if notes:
             lines.add(ttk.Label(body, text="   |   ".join(notes), style="Warning.TLabel")).pack(anchor="w", pady=1)
-        reason = "" if offer["action"] else self.themes.reason()
+        reason = "" if offer["action"] or not self.themes.index else self.themes.reason()
         if reason:
             lines.add(ttk.Label(body, text=reason, style="Muted.TLabel")).pack(anchor="w", pady=1)
         actions = ttk.Frame(body, style="Panel.TFrame")

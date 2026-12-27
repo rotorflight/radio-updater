@@ -87,9 +87,11 @@ RFSuite for EdgeTX draws its dashboard with themes. What it offers to a theme is
 2. The files a dashboard starts a theme with are removed, `init.lua` and then `widget.lua` (which it takes where `init.lua` is missing), then everything else that is there. Without them, or with empty ones, RFSuite does not take the folder for a theme.
 3. The new files are written and read back, `widget.lua` and `init.lua` last, and the record's state becomes `installed`.
 
-An installation cut short once the record is written leaves a theme that the panel shows as not finished; installing it again finishes it. Until then a dashboard that uses it shows the suite's *Default* theme, unless the cut left a start file: the old or the new theme is complete then. A removal takes the same way, with the record last. Once the first file is written neither can be cancelled. Neither begins while a transaction of the updater is on the card.
+Each file is written beside its place and renamed, in the desktop app under the name a browser uses for that (`.crswap`), so neither app touches the updater's folder `RFUPDATE` for a theme.
 
-A folder without a valid record is the pilot's own theme: the updater asks before it replaces one and does not offer to remove it. It also asks when a file of a theme it installed was changed or added since; not again for a theme that was cut short, and not for an empty folder. The files macOS and the browser leave beside the theme's own do not count.
+An installation cut short once the record is written leaves a theme that the panel shows as not finished; installing it again finishes it. Until then a dashboard that uses it shows the suite's *Default* theme, unless the cut left a start file: the old or the new theme is complete then. A removal takes the same way, with the record last. Once the first file is written neither can be cancelled. Neither begins while a transaction of the updater is on the card, and a theme is not installed if the suite on the card is another one by then, or has another language, than the one it was prepared for.
+
+A folder without a valid record is the pilot's own theme: the updater asks before it replaces one and does not offer to remove it. It also asks when a file of a theme it installed was changed, added or deleted since. For a theme that was cut short it asks about files that came since (while it installs, the record also names what was there before), and never for an empty folder. The files macOS and the browser leave beside the theme's own do not count. A yes is for the files that were there when it was asked: if any of them has changed when the writing begins, nothing is written. A theme the updater installed can be removed without the list, too.
 
 ## Ethos and desktop portability
 

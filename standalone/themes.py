@@ -9,14 +9,15 @@ theme again finishes it. Nothing outside the theme's own folder is written or re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 import json
+import os
 import re
 import shutil
 import threading
 from urllib.error import HTTPError
 from urllib.parse import quote
 
-from core import (HASH, SCRATCH, TAG, WORKSPACE, Installer, SpaceError, cluster_size, compare_versions, fetch, from_card, identify, integer,
-                  read_text, sha, space_needed, try_again, unique_paths, valid_path)
+from core import (HASH, TAG, Installer, SpaceError, cluster_size, compare_versions, fetch, from_card, identify, integer, read_text, recognise, sha,
+                  space_needed, try_again, unique_paths, valid_path)
 from diagnostics import debug, note, traced
 
 ADDRESS = "https://radio-updater.rotorflight.org/"
@@ -187,6 +188,7 @@ class ThemesChanged(ValueError):
 
 def load_index(address=ADDRESS, stopped=lambda: None):
     """Asked for only when the pilot has switched the themes on. `stopped` raises when they are off again."""
+    stopped()
     return validate_index(json.loads(try_again(lambda: fetch(address + "themes.json", MAX_INDEX), ("status.listRetry", {}), stopped)))
 
 
@@ -266,13 +268,23 @@ def _own_name(name):
     return name.lower().removeprefix("._")
 
 
-def _left_by_the_system(path, known):
-    """Left there by macOS or by the browser beside a file or folder of the theme, not by the pilot. `known`: what
-    the theme's record names, in small letters."""
+def _left_by_the_system(path, known, there=None):
+    """Left there by macOS or by a writer beside a file or folder of the theme, not by the pilot. `known`: what the
+    theme's record names, in small letters; `there`: what else is in the folder, which macOS adds to as well."""
     folder, _, name = path.lower().rpartition("/")
-    owner = _own_name(name)
-    return owner == ".ds_store" or (owner != name or name.endswith(".crswap")) and (
-        (folder + "/" if folder else "") + owner.removesuffix(".crswap") in known)
+    folder, owner = folder + "/" if folder else "", _own_name(name)
+    return (owner == ".ds_store" or owner != name and folder + owner in {*known, *(there or ())}
+            or name.endswith(".crswap") and folder + owner.removesuffix(".crswap") in known)
+
+
+def _known_files(record):
+    """What a record says of the files in the folder: those of its version, and while an installation is unfinished
+    what was there before it."""
+    if not record:
+        return []
+    before = record.get("before") if record["state"] == "installing" else None
+    return record["files"] + [file for file in before if isinstance(file, dict) and isinstance(file.get("path"), str) and isinstance(file.get("sha256"), str)
+                              ] if isinstance(before, list) else record["files"]
 
 
 def _look_at(store, base, folder):
@@ -313,34 +325,48 @@ def _walk(store, root):
     return files, folders
 
 
-def theme_question(store, theme):
-    """What the pilot has to be asked before a theme's folder is replaced or removed: "own" when the updater did
-    not install what is there, "changed" when a file of it was changed or added since, else None."""
-    base = themes_folder(store)
+def _look(store, base, theme):
+    """(question, present): `present` is every file in the folder but the record and what the system left."""
     root = f"{base}/{theme}"
     kind = store.kind(root)
     if kind is None:
-        return None
+        return None, []
     if kind != "directory":
         raise ValueError(f"A file blocks a directory: {root}")
     found = _look_at(store, base, theme)
     if not found:
-        return None
-    if not found["record"]:
-        return "own"
-    # Cut short: what is there is of the old or the new version, and the pilot was asked before it began.
-    if found["record"]["state"] != "installed":
-        return None
-    known = {file["path"].lower(): file for file in found["record"]["files"]}
-    names = {RECORD, *known, *("/".join(path.split("/")[:end]) for path in known for end in range(1, path.count("/") + 1))}
-    for path in _walk(store, root)[0]:
-        if path.lower() == RECORD or _left_by_the_system(path, names):
+        return None, []
+    record = found["record"]
+    whole = record and record["state"] == "installed"
+    files, folders = _walk(store, root)
+    known = {(file["path"].lower(), file["sha256"]) for file in _known_files(record)}
+    names, there = {RECORD, *(path for path, _ in known)} if record else set(), {path.lower() for path in files + folders}
+    made = {file["path"].lower() for file in record["files"]} if record else set()
+    state, found, changed, present = [root], set(), False, []
+    for path in sorted(files):
+        if _left_by_the_system(path, names, there):
             continue
-        file = known.get(path.lower())
-        data = store.read(f"{root}/{path}") if file else None
-        if data is None or len(data) != file["size"] or sha(data) != file["sha256"]:
-            return "changed"
-    return None
+        data = store.read(f"{root}/{path}")
+        if data is None:
+            raise ValueError(f"File changed during read: {root}/{path}")
+        state += [path, sha(data)]
+        if path.lower() != RECORD:
+            present.append(dict(path=path, size=len(data), sha256=state[-1]))
+        if (path.lower(), state[-1]) in known:
+            found.add(path.lower())
+        # Cut short, a file may be of the old or the new version, not there yet, or one of the new version made and not filled.
+        elif path.lower() != RECORD and (whole or data or path.lower() not in made):
+            changed = True
+    if record and not changed and (not whole or found == names - {RECORD}):
+        return None, present
+    return ("changed" if record else "own", sha(json.dumps(state).encode())), present
+
+
+def theme_question(store, theme):
+    """What the pilot has to be asked before a theme's folder is replaced or removed: None, or ("own", state) when
+    the updater did not install what is there, ("changed", state) when a file of it was changed, added or deleted
+    since. `state` stands for the folder and every file in it: a yes is for that and nothing else."""
+    return _look(store, themes_folder(store), theme)[0]
 
 
 class ThemeInstaller:
@@ -349,21 +375,45 @@ class ThemeInstaller:
     def __init__(self, policies, store, progress=lambda *_: None):
         self.installer, self.store, self.progress = Installer(policies, store), store, progress
 
-    def _begin(self, theme, agreed):
+    def _begin(self, theme, agreed, index=None, suite=None):
+        """`index` and `suite`: what an installation was prepared for."""
         if not ID.fullmatch(theme):
             raise ValueError("Invalid theme.")
-        if identify(self.store)["system"] != "EdgeTX":
+        card = recognise(self.store) if suite else identify(self.store)
+        if card["system"] != "EdgeTX":
             raise ValueError("Select the root of a EdgeTX radio card.")
         if self.installer.pending():
             raise ValueError("Finish or cancel the existing updater transaction first.")
-        question = theme_question(self.store, theme)
+        if suite:  # another updater may have changed it since
+            if "edgetx-suite" in card["uncertain"]:
+                raise ValueError("The version or language of RFSuite on the card could not be read. Read the card again.")
+            now = suite_release(index, suite_on_card(self.store, card["packages"].get("edgetx-suite")))
+            if not now or (now["tag"], now["language"]) != (suite["tag"], suite["language"]):
+                raise ValueError("RFSuite on the card has changed. Read the card again.")
+        base = themes_folder(self.store)
+        question, present = _look(self.store, base, theme)
         # The answer was for what was there when the pilot was asked.
-        if question and question != agreed:
+        if question != agreed:
             raise ValueError("The theme's folder has changed. Read the card again.")
-        return f"{themes_folder(self.store)}/{theme}"
+        return f"{base}/{theme}", present
 
     def _write(self, path, data):
-        self.store.write(path, data)
+        """Beside its place under the browser's name for that (see _left_by_the_system), then renamed. The store's own
+        way goes through a folder in RFUPDATE, which a package installation of another updater may be using."""
+        def write():
+            with from_card():
+                place = self.store.resolve(path, True)
+                beside = self.store.resolve(path + ".crswap", True)
+                beside.unlink(missing_ok=True)
+                with open(beside, "xb", opener=os.open) as handle:
+                    handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                self.store.check_root()
+                os.replace(beside, place)
+        if self.store.kind(path) == "directory":
+            raise ValueError(f"A directory blocks a file: {path}")
+        traced(f"write {path} ({len(data)} bytes)", write)
         if self.store.read(path) != data:
             raise ValueError(f"File verification failed: {path}")
 
@@ -373,6 +423,15 @@ class ThemeInstaller:
 
     def _record(self, root, record):
         self._write(f"{root}/{RECORD}", self._bytes(record))
+
+    def _unfinished(self, record, present):
+        """The record with "installing" and with what was there before as far as it is of another version: after a cut
+        nothing of that is asked about again. A pilot's own folder could have more than a record can hold; then it is."""
+        rest = dict({name: value for name, value in record.items() if name != "before"}, state="installing")
+        own = {(file["path"].lower(), file["sha256"]) for file in record["files"]}
+        before = [file for file in present if (file["path"].lower(), file["sha256"]) not in own]
+        full = dict(rest, before=before)
+        return full if before and _read_record(self._bytes(full), record["id"]) else rest
 
     def _clear(self, root):
         """Empties a theme's folder but for its record; the files it is started with go first, so that RFSuite takes
@@ -388,17 +447,10 @@ class ThemeInstaller:
         for path in folders:
             self.store.remove(f"{root}/{path}")
 
-    def _clean_up(self):
-        """The store writes through its scratch folder in RFUPDATE. Only that goes, and RFUPDATE if nothing else is in it."""
-        self.store.clear_tree(SCRATCH)
-        self.store.remove(SCRATCH)
-        if self.store.kind(WORKSPACE) == "directory" and not self.store.list(WORKSPACE):
-            self.store.remove(WORKSPACE)
-
     def install(self, index, theme, suite, files, agreed=None):
         """`agreed`: the question the pilot has said yes to."""
         def work():
-            root = self._begin(theme["id"], agreed)
+            root, present = self._begin(theme["id"], agreed, index, suite)
             unique_paths([file["path"] for file in files])
             for file in files:
                 valid_path(f"{root}/{file['path']}")
@@ -416,7 +468,7 @@ class ThemeInstaller:
                 raise SpaceError(needed, free)
             total = len(files) + 2
             self.progress("Installing theme", 0, total, RECORD)
-            self._record(root, record)
+            self._record(root, self._unfinished(record, present))
             self._clear(root)
             for done, file in enumerate(sorted(files, key=lambda file: -STARTS.index(file["path"].lower()) if file["path"].lower() in STARTS else -len(STARTS)), 1):
                 debug(f"theme {theme['id']}: {file['path']}")
@@ -424,7 +476,6 @@ class ThemeInstaller:
                 self._write(f"{root}/{file['path']}", file["data"])
             self.progress("Installing theme", total - 1, total, RECORD)
             self._record(root, dict(record, state="installed"))
-            self._clean_up()
             self.progress("Installing theme", total, total, "")
             note(f"Theme installed: {root} {theme['version']} ({language}, {suite['tag']})")
         traced(f"installing theme {theme['id']}", work)
@@ -432,16 +483,16 @@ class ThemeInstaller:
     def remove(self, theme, agreed=None):
         """Removes a theme the updater installed; its record goes last, so a removal cut short is known as unfinished
         and can be done again."""
-        if agreed == "own":
+        if agreed and agreed[0] == "own":
             raise ValueError("Refusing to remove a theme the updater did not install.")
 
         def work():
-            root = self._begin(theme, agreed)
+            root, present = self._begin(theme, agreed)
             self.progress("Removing theme", 0, 1, "")
             record = _read_record(self.store.read(f"{root}/{RECORD}"), theme)
             if not record:
                 return
-            self._record(root, dict(record, state="installing"))
+            self._record(root, self._unfinished(record, present))
             self._clear(root)
             self.store.remove(f"{root}/{RECORD}")
             for name, kind in self.store.list(root):  # the companion of the record, on another computer than a Mac
@@ -449,7 +500,6 @@ class ThemeInstaller:
                     self.store.remove(f"{root}/{name}")
             if not self.store.list(root):
                 self.store.remove(root)
-            self._clean_up()
             self.progress("Removing theme", 1, 1, "")
             note(f"Theme removed: {root}")
         traced(f"removing theme {theme}", work)

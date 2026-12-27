@@ -13,7 +13,7 @@ import { encoder, isHash, sha256 } from "./hash.js";
 import { checkUniquePaths, key, validPath } from "./paths.js";
 import { compareVersions } from "./selection.js";
 import { inOperation, writeVerified } from "./store.js";
-import { identify } from "./recognise.js";
+import { identify, recognise } from "./recognise.js";
 import { pendingTransaction } from "./transaction.js";
 import { debug, note, traced } from "./trace.js";
 
@@ -33,7 +33,9 @@ export interface Theme {
 }
 export interface ThemeIndex { format: 1; generatedAt: string; commit: string; themes: Theme[]; suites: { tag: string; contract: number }[] }
 /** installed.json in the folder of a theme the updater installed; the radio never reads it. */
-export interface ThemeRecord { format: 1; state: "installing" | "installed"; id: string; name: string; version: string; commit: string; suite: string; language: string; files: FileRecord[] }
+export interface ThemeRecord { format: 1; state: "installing" | "installed"; id: string; name: string; version: string; commit: string; suite: string; language: string; files: FileRecord[];
+  /** While it is installing: the files that were there before and are not of this version. */
+  before?: FileRecord[] }
 /** RFSuite on the card, as a published release. */
 export interface ThemeSuite { tag: string; contract: number; language: string }
 /** A folder among the pilot's themes; without a record it is the pilot's own. */
@@ -253,46 +255,73 @@ async function walk(store: CardStore, root: string): Promise<Tree> {
   }
   return { files, folders };
 }
-/** Left there by macOS or by the browser beside a file or folder of the theme, not by the pilot. `known`: what the
- * theme's record names, in small letters. */
-function leftByTheSystem(path: string, known: ReadonlySet<string>): boolean {
-  const at = path.lastIndexOf("/") + 1, name = key(path.slice(at)), owner = ownName(name);
-  return owner === ".ds_store" || ((owner !== name || name.endsWith(".crswap")) && known.has(key(path.slice(0, at)) + owner.replace(/\.crswap$/, "")));
+/** Left there by macOS or by a writer beside a file or folder of the theme, not by the pilot. `known`: what the
+ * theme's record names, in small letters; `there`: what else is in the folder, which macOS adds to as well. */
+function leftByTheSystem(path: string, known: ReadonlySet<string>, there: ReadonlySet<string> = known): boolean {
+  const at = path.lastIndexOf("/") + 1, folder = key(path.slice(0, at)), name = key(path.slice(at)), owner = ownName(name);
+  return owner === ".ds_store" || owner !== name && (known.has(folder + owner) || there.has(folder + owner)) || name.endsWith(".crswap") && known.has(folder + owner.slice(0, -7));
 }
 
 /** What the pilot has to be asked before a theme's folder is replaced or removed: "own" when the updater did
- * not install what is there, "changed" when a file of it was changed or added since. */
-export type ThemeQuestion = "own" | "changed" | null;
+ * not install what is there, "changed" when a file of it was changed, added or deleted since. `state` stands for
+ * the folder and every file in it: a yes is for that and nothing else. */
+export type ThemeQuestion = { kind: "own" | "changed"; state: string } | null;
 export async function themeQuestion(store: CardStore, id: string): Promise<ThemeQuestion> {
-  return inOperation(store, async () => ask(store, await themesFolder(store), id));
+  return inOperation(store, async () => (await look(store, await themesFolder(store), id)).question);
 }
-async function ask(store: CardStore, base: string, id: string): Promise<ThemeQuestion> {
-  const root = base + "/" + id, kind = await store.kind(root, "directory");
-  if (!kind) return null;
+/** What a record says of the files in the folder: those of its version, and while an installation is unfinished what
+ * was there before it. */
+function knownFiles(record: ThemeRecord | null): FileRecord[] {
+  const before: unknown = record?.state === "installing" ? record.before : null;
+  return [...record?.files ?? [], ...Array.isArray(before) ? before.filter((file): file is FileRecord => plainObject(file) && typeof file.path === "string" && typeof file.sha256 === "string") : []];
+}
+/** `present`: every file in the folder but the record and what the system left. */
+interface Look { question: ThemeQuestion; present: FileRecord[] }
+async function look(store: CardStore, base: string, id: string): Promise<Look> {
+  const root = base + "/" + id, kind = await store.kind(root, "directory"), nothing: Look = { question: null, present: [] };
+  if (!kind) return nothing;
   if (kind !== "directory") throw new Error("A file blocks a directory: " + root);
   const found = await lookAt(store, base, id);
-  if (!found) return null;
-  if (!found.record) return "own";
-  // Cut short: what is there is of the old or the new version, and the pilot was asked before it began.
-  if (found.record.state !== "installed") return null;
-  const known = new Map(found.record.files.map((file) => [key(file.path), file])), names = new Set([RECORD, ...known.keys()]);
-  for (const path of known.keys()) for (let at = path; at.includes("/");) names.add(at = at.slice(0, at.lastIndexOf("/")));
-  for (const path of (await walk(store, root)).files) {
-    if (key(path) === RECORD || leftByTheSystem(path, names)) continue;
-    const file = known.get(key(path)), bytes = file && await store.read(root + "/" + path);
-    if (!file || !bytes || bytes.length !== file.size || await sha256(bytes) !== file.sha256) return "changed";
+  if (!found) return nothing;
+  const { files, folders } = await walk(store, root), known = knownFiles(found.record), whole = found.record?.state === "installed";
+  const names = new Set(found.record ? [RECORD, ...known.map((file) => key(file.path))] : []), present: FileRecord[] = [], there = new Set([...files, ...folders].map(key)), state = [root], as = new Set<string>();
+  let changed = false;
+  for (const path of files.sort()) {
+    if (leftByTheSystem(path, names, there)) continue;
+    const bytes = await store.read(root + "/" + path);
+    if (!bytes) throw new Error("File changed during read: " + root + "/" + path);
+    const digest = await sha256(bytes);
+    state.push(path, digest); if (key(path) !== RECORD) present.push({ path, size: bytes.length, sha256: digest });
+    if (known.some((file) => key(file.path) === key(path) && file.sha256 === digest)) as.add(key(path));
+    // Cut short, a file may be of the old or the new version, not there yet, or one of the new version made and not filled.
+    else if (key(path) !== RECORD && (whole || bytes.length || !found.record?.files.some((file) => key(file.path) === key(path)))) changed = true;
   }
-  return null;
+  if (found.record && !changed && (!whole || known.every((file) => as.has(key(file.path))))) return { question: null, present };
+  return { question: { kind: found.record ? "changed" : "own", state: await sha256(encoder.encode(JSON.stringify(state))) }, present };
 }
 
-async function begin(store: CardStore, id: string, agreed: ThemeQuestion): Promise<string> {
+/** `made`: the list and the suite an installation was prepared for. */
+async function begin(store: CardStore, id: string, agreed: ThemeQuestion, made?: { index: ThemeIndex; suite: ThemeSuite }): Promise<{ root: string; present: FileRecord[] }> {
   if (!ID.test(id)) throw new Error("Invalid theme.");
-  if ((await identify(store)).system !== "EdgeTX") throw new Error("Select the root of a EdgeTX radio card.");
+  const card = await (made ? recognise(store) : identify(store));
+  if (card.system !== "EdgeTX") throw new Error("Select the root of a EdgeTX radio card.");
   if (await pendingTransaction(store)) throw new Error("Finish or cancel the existing updater transaction first.");
-  const base = await themesFolder(store), question = await ask(store, base, id);
+  if (made) { // another updater may have changed it since
+    const installed = card.packages.find((entry) => entry.id === "edgetx-suite"), suite = suiteRelease(made.index, installed);
+    if (installed?.uncertain) throw new Error("The version or language of RFSuite on the card could not be read. Read the card again.");
+    if (suite?.tag !== made.suite.tag || suite.language !== made.suite.language) throw new Error("RFSuite on the card has changed. Read the card again.");
+  }
+  const base = await themesFolder(store), { question, present } = await look(store, base, id);
   // The answer was for what was there when the pilot was asked.
-  if (question && question !== agreed) throw new Error("The theme's folder has changed. Read the card again.");
-  return base + "/" + id;
+  if (question?.state !== agreed?.state) throw new Error("The theme's folder has changed. Read the card again.");
+  return { root: base + "/" + id, present };
+}
+/** A record that says "installing", with what was there before as far as it is of another version: after a cut nothing
+ * of that is asked about again. A pilot's own folder could have more than a record can hold; then it is. */
+function unfinished(record: ThemeRecord, present: readonly FileRecord[]): ThemeRecord {
+  const { before: _before, ...rest } = record, before = present.filter((file) => !record.files.some((other) => key(other.path) === key(file.path) && other.sha256 === file.sha256));
+  const next: ThemeRecord = { ...rest, state: "installing", ...(before.length ? { before } : {}) };
+  return readRecord(encoder.encode(JSON.stringify(next)), record.id) ? next : { ...rest, state: "installing" };
 }
 /** Empties a theme's folder but for `keep`; the files it is started with go first, so that RFSuite takes the rest for no theme. */
 async function clear(store: CardStore, root: string, keep: ReadonlySet<string>) {
@@ -315,7 +344,7 @@ async function writeRecord(store: CardStore, root: string, record: ThemeRecord) 
 export async function installTheme(store: CardStore, index: ThemeIndex, theme: Theme, suite: ThemeSuite, files: readonly PreparedFile[], agreed: ThemeQuestion = null,
     listener: ProgressListener = () => {}): Promise<void> {
   return inOperation(store, () => traced("installing theme " + theme.id, async () => {
-    const root = await begin(store, theme.id, agreed);
+    const { root, present } = await begin(store, theme.id, agreed, { index, suite });
     checkUniquePaths(files.map((file) => file.path));
     for (const file of files) validPath(root + "/" + file.path);
     const record: ThemeRecord = { format: 1, state: "installing", id: theme.id, name: theme.name, version: theme.version, commit: index.commit, suite: suite.tag,
@@ -325,7 +354,7 @@ export async function installTheme(store: CardStore, index: ThemeIndex, theme: T
     let done = 0;
     const step = (detail: string) => { debug("theme " + theme.id + ": " + detail); listener({ phase: "Installing theme", done: done++, total: files.length + 2, detail }); };
     step(RECORD);
-    await writeRecord(store, root, record);
+    await writeRecord(store, root, unfinished(record, present));
     await clear(store, root, new Set([RECORD]));
     for (const file of [...files.filter((file) => !STARTS.includes(key(file.path))), ...STARTS.toReversed().flatMap((name) => files.filter((file) => key(file.path) === name))]) {
       step(file.path);
@@ -342,12 +371,12 @@ export async function installTheme(store: CardStore, index: ThemeIndex, theme: T
  * can be done again. */
 export async function removeTheme(store: CardStore, id: string, agreed: ThemeQuestion = null, listener: ProgressListener = () => {}): Promise<void> {
   return inOperation(store, () => traced("removing theme " + id, async () => {
-    if (agreed === "own") throw new Error("Refusing to remove a theme the updater did not install.");
-    const root = await begin(store, id, agreed);
+    if (agreed?.kind === "own") throw new Error("Refusing to remove a theme the updater did not install.");
+    const { root, present } = await begin(store, id, agreed);
     listener({ phase: "Removing theme", done: 0, total: 1 });
     const record = readRecord(await store.read(root + "/" + RECORD), id);
     if (!record) return;
-    await writeRecord(store, root, { ...record, state: "installing" });
+    await writeRecord(store, root, unfinished(record, present));
     await clear(store, root, new Set([RECORD]));
     await store.remove(root + "/" + RECORD);
     // The companion of the record, on another computer than a Mac.

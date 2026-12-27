@@ -33,6 +33,7 @@ CARD = {"RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n", "MODELS/model.ym
         "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings", "SCRIPTS/RFSUITE/user/dashboard/mine/init.lua": "the pilot's own theme"}
 SUITE_ON_CARD = {"SCRIPTS/TOOLS/rfsuite.lua": "/SCRIPTS/RFSUITE/core", "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 0\n",
                  "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "de"'}
+LOCALE = "SCRIPTS/RFSUITE/core/lib/system_locale.lua"
 NEW, OLD = "SCRIPTS/RFSUITE/user/dashboard", "SCRIPTS/TOOLS/rfsuite.user/dashboard"
 
 
@@ -138,18 +139,30 @@ class Shared(unittest.TestCase):
 
 
 class Writing(unittest.TestCase):
-    def card(self, files=CARD):
+    def card(self, files=CARD, suite_on_card=SUITE_ON_CARD):
+        """With the suite the themes are prepared for."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
-        populate(self.root, files)
+        populate(self.root, dict(suite_on_card, **files))
         return self.root
 
     def installer(self):
         return themes.ThemeInstaller(POLICIES, CardStore(self.root))
 
     def install(self, theme=TILES, on=None, files=None, agreed=None):
+        """The suite on the card gets the language of `on` first."""
+        baked = self.root / LOCALE
+        if on and baked.is_file() and on["language"] not in baked.read_text():
+            baked.write_text(f'local BAKED = "{on["language"]}"')
         self.installer().install(INDEX, theme, on or suite(), files or prepared(on=on), agreed)
+
+    def question(self, theme="demo-tiles"):
+        return themes.theme_question(CardStore(self.root), theme)
+
+    def kind(self, theme="demo-tiles"):
+        question = self.question(theme)
+        return question and question[0]
 
     def contents(self, below=""):
         base = self.root / below
@@ -180,7 +193,7 @@ class Writing(unittest.TestCase):
         english = [file for file in prepared(on=suite(language="en")) if file["path"] != "tiles.lua"]
         self.install(dict(TILES, version="1.2.0"), suite(language="en"), english + [picture])
         self.assertEqual(set(self.contents(NEW + "/demo-tiles")), {file["path"] for file in english} | {"img/a.png", "installed.json"})
-        self.install()
+        self.install(on=suite())
         self.assertFalse((self.root / NEW / "demo-tiles" / "img").exists())
         self.installer().remove("demo-tiles")
         self.assertEqual(self.contents(), before)
@@ -190,7 +203,7 @@ class Writing(unittest.TestCase):
         self.card(dict(CARD, **{NEW + "/odd/installed.json/init.lua": "a folder of that name"}))
         store = CardStore(self.root)
         self.assertIsNone(themes.installed_themes(store)["odd"]["record"])
-        self.assertEqual(themes.theme_question(store, "odd"), "own")
+        self.assertEqual(self.kind("odd"), "own")
 
     def test_hundreds_of_files(self):
         picture = b"a small picture"
@@ -215,36 +228,54 @@ class Writing(unittest.TestCase):
     def test_a_pilots_own_theme(self):
         self.card(dict(CARD, **{NEW + "/Demo-Tiles/init.lua": "mine", NEW + "/Demo-Tiles/sub/x.lua": "mine too"}))
         before = self.contents()
-        self.assertEqual(themes.theme_question(CardStore(self.root), "demo-tiles"), "own")
-        for agreed in (None, "changed"):
+        self.assertEqual(self.kind(), "own")
+        own = self.question()
+        for agreed in (None, ("own", "0" * 64)):
             with self.assertRaisesRegex(ValueError, "folder has changed"):
                 self.install(agreed=agreed)
-        for agreed in (None, "changed", "own"):
+        for agreed in (None, ("changed", "0" * 64), own):
             with self.assertRaisesRegex(ValueError, "folder has changed|Refusing to remove"):
                 self.installer().remove("demo-tiles", agreed)
         self.assertEqual(self.contents(), before)
         for content in ("", "{", '{"format":1,"state":"installed","id":"other"}'):
             populate(self.root, {NEW + "/Demo-Tiles/installed.json": content})
-            self.assertEqual(themes.theme_question(CardStore(self.root), "demo-tiles"), "own", content)
-        self.install(agreed="own")
+            self.assertEqual(self.kind(), "own", content)
+        # The yes was for what was there then: a file that came, changed or went since is asked about again.
+        folder, seen = self.root / NEW / "Demo-Tiles", self.question()
+        for change in (lambda: (folder / "new.lua").write_text("came"), lambda: (folder / "init.lua").write_text("mime"), lambda: (folder / "sub" / "x.lua").unlink()):
+            kept = self.contents()
+            change()
+            now = self.contents()
+            with self.assertRaisesRegex(ValueError, "folder has changed"):
+                self.install(agreed=seen)
+            self.assertEqual(self.contents(), now)
+            for path in set(now) - set(kept):
+                (self.root / path).unlink()
+            for path, data in kept.items():
+                (self.root / path).write_bytes(data)
+        (folder / "._init.lua").write_text("macOS put it there meanwhile")
+        self.install(agreed=seen)
         self.assertIsNone(themes.theme_question(CardStore(self.root), "demo-tiles"))
 
     def test_a_theme_changed_by_hand(self):
-        for path in ("preflight.lua", "notes.txt", "sub/a.lua", "._notes", "notes.crswap"):
+        for path in ("preflight.lua", "notes.txt", "sub/a.lua", "._notes", "notes.crswap", "deleted"):
             with self.subTest(path):
                 self.card()
                 self.install()
-                populate(self.root, {f"{NEW}/demo-tiles/{path}": "by hand"})
-                self.assertEqual(themes.theme_question(CardStore(self.root), "demo-tiles"), "changed")
+                if path == "deleted":
+                    (self.root / NEW / "demo-tiles" / "preflight.lua").unlink()
+                else:
+                    populate(self.root, {f"{NEW}/demo-tiles/{path}": "by hand"})
+                self.assertEqual(self.kind(), "changed")
                 for work in (self.install, lambda: self.installer().remove("demo-tiles")):
                     with self.assertRaisesRegex(ValueError, "folder has changed"):
                         work()
-                self.assertEqual(self.contents(NEW + "/demo-tiles")[path], b"by hand")
-                self.installer().remove("demo-tiles", "changed")
+                self.assertEqual(self.contents(NEW + "/demo-tiles").get(path), None if path == "deleted" else b"by hand")
+                self.installer().remove("demo-tiles", self.question())
                 self.assertFalse((self.root / NEW / "demo-tiles").exists())
 
     def test_not_beside_an_unfinished_installation_or_on_another_card(self):
-        self.card()
+        self.card(suite_on_card={})
         data = archive(SUITE)
         with patch.object(Installer, "write_directly", side_effect=Cut("cut")), self.assertRaises(Cut):
             Installer(POLICIES, CardStore(self.root)).install(local_release("edgetx-suite", "local.zip", data), data)
@@ -252,7 +283,7 @@ class Writing(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Finish or cancel the existing updater transaction first"):
             self.install()
         self.assertEqual(self.contents(), before)
-        self.card({"notes.txt": "no card"})
+        self.card({"notes.txt": "no card"}, {})
         with self.assertRaisesRegex(ValueError, "Select the root of a EdgeTX radio card"):
             self.install()
         with self.assertRaisesRegex(ValueError, "Invalid theme"):
@@ -282,10 +313,112 @@ class Writing(unittest.TestCase):
         self.assertFalse((self.root / "RFUPDATE").exists())
         self.assertEqual(self.contents(NEW), before)
 
-    def test_only_its_own_scratch_files_go(self):
-        self.card(dict(CARD, **{"RFUPDATE/.DS_Store": "the Finder's"}))
+    def test_the_package_writers_folder_is_not_touched(self):
+        """Another updater may be writing through it, or have left something in it."""
+        self.card(dict(CARD, **{"RFUPDATE/native-writes/tmpabc": "a file on its way"}))
+        with patch.object(CardStore, "write", side_effect=AssertionError("its way goes through that folder")):
+            self.install()
+            self.installer().remove("demo-tiles")
+        self.assertEqual(self.contents("RFUPDATE"), {"native-writes/tmpabc": b"a file on its way"})
+
+    def test_not_for_another_suite_than_the_one_that_is_on_the_card_when_it_is_written(self):
+        for name, files in (("another language", {LOCALE: 'local BAKED = "en"'}), ("another version", {"SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 1\nM.MINOR = 0\nM.PATCH = 0\n"}),
+                            ("built from source", {"SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-0.3.0-master-0123456789ab"})):
+            with self.subTest(name):
+                self.card(dict(CARD, **files))
+                before = self.contents()
+                with self.assertRaisesRegex(ValueError, "RFSuite on the card has changed"):
+                    self.installer().install(INDEX, TILES, suite(), prepared())
+                self.assertEqual(self.contents(), before)
+        self.card()
         self.install()
-        self.assertEqual(self.contents("RFUPDATE"), {".DS_Store": b"the Finder's"})
+        (self.root / LOCALE).write_text('local BAKED = "en"')
+        self.installer().remove("demo-tiles")
+        self.assertFalse((self.root / NEW / "demo-tiles").exists(), "a removal does not ask for the suite")
+
+    def test_beside_an_unfinished_theme_only_the_pilots_files_are_asked_about(self):
+        old, files = [dict(file, path="old.lua") if file["path"] == "tiles.lua" else file for file in prepared(on=suite(language="en"))], prepared()
+        for name in ("old.lua", "tiles.lua"):  # files of the old version still there, and some of the new one
+            with self.subTest(name):
+                self.card()
+                self.install(dict(TILES, version="1.0.0"), suite(language="en"), old)
+                (self.root / LOCALE).write_text(SUITE_ON_CARD[LOCALE])
+                removed, written = CardStore.remove, themes.ThemeInstaller._write
+
+                def remove(store, path):
+                    if path.endswith(name):
+                        raise Cut("cut")
+                    removed(store, path)
+
+                def write(installer, path, data):
+                    if path.endswith(name):
+                        raise Cut("cut")
+                    written(installer, path, data)
+                with patch.object(CardStore, "remove", remove), patch.object(themes.ThemeInstaller, "_write", write), self.assertRaises(Cut):
+                    self.install(files=files)
+                folder = self.root / NEW / "demo-tiles"
+                self.assertIsNone(self.kind())
+                (folder / "tiles.lua").write_bytes(b"")
+                self.assertIsNone(self.kind(), "made and not filled")
+                (folder / "._init.lua").write_text("left by macOS, on another computer")
+                self.assertFalse((folder / "init.lua").exists())
+                self.assertIsNone(self.kind(), "of a file that is gone for now")
+                (folder / "empty.txt").write_bytes(b"")
+                self.assertEqual(self.kind(), "changed", "an empty file of the pilot's")
+                (folder / "empty.txt").unlink()
+                (folder / "notes.txt").write_text("the pilot's")
+                for work in (lambda: self.install(files=files), lambda: self.installer().remove("demo-tiles")):
+                    with self.assertRaisesRegex(ValueError, "folder has changed"):
+                        work()
+                self.assertEqual((folder / "notes.txt").read_text(), "the pilot's")
+                self.install(files=files, agreed=self.question())
+                on_card = self.contents(NEW + "/demo-tiles")
+                self.assertNotIn("before", json.loads(on_card.pop("installed.json")))
+                self.assertEqual(on_card, {file["path"]: file["data"] for file in files})
+
+    def test_what_the_pilot_agreed_to_lose_is_not_asked_about_again_after_a_cut(self):
+        def cut(theme):  # right after the record
+            with patch.object(themes.ThemeInstaller, "_clear", side_effect=Cut("cut")), self.assertRaises(Cut):
+                self.install(theme, agreed=self.question())
+            return json.loads(self.contents(NEW + "/demo-tiles")["installed.json"])
+        self.card(dict(CARD, **{NEW + "/demo-tiles/init.lua": "mine", NEW + "/demo-tiles/a.lua": "mine too"}))
+        self.assertEqual([file["path"] for file in cut(TILES)["before"]], ["a.lua", "init.lua"])
+        self.assertIsNone(self.kind())
+        self.card()
+        self.install()
+        populate(self.root, {NEW + "/demo-tiles/tiles.lua": "changed"})
+        for version in ("2.0.0", "3.0.0", "4.0.0"):
+            record = cut(dict(TILES, version=version))
+            self.assertEqual((record["version"], [file["path"] for file in record["before"]]), (version, ["tiles.lua"]), "repeated cuts do not add up")
+            self.assertIsNone(self.kind())
+        self.installer().remove("demo-tiles")
+        self.assertFalse((self.root / NEW / "demo-tiles").exists())
+
+    def test_a_yes_ends_when_the_reason_is_gone_and_an_unreadable_suite_is_none(self):
+        self.card()
+        self.install()
+        file = self.root / NEW / "demo-tiles" / "preflight.lua"
+        kept = file.read_bytes()
+        file.write_text("changed")
+        asked = self.question()
+        file.write_bytes(kept)
+        with self.assertRaisesRegex(ValueError, "folder has changed"):
+            self.installer().remove("demo-tiles", asked)
+        self.assertTrue(file.is_file())
+        self.card(dict(CARD, **{NEW + "/demo-tiles/init.lua": "mine", NEW + "/demo-tiles/init.lua.crswap": "mine too"}))
+        seen = self.question()
+        (self.root / NEW / "demo-tiles" / "init.lua.crswap").write_text("changed since")
+        with self.assertRaisesRegex(ValueError, "folder has changed"):
+            self.install(agreed=seen)
+        self.card()
+        plain = CardStore.read
+
+        def read(store, path):
+            if path == LOCALE:
+                raise OSError("bad sector")
+            return plain(store, path)
+        with patch.object(CardStore, "read", read), self.assertRaisesRegex(ValueError, "could not be read"):
+            self.installer().install(INDEX, TILES, suite(language="en"), prepared(on=suite(language="en")))
 
     def test_what_could_not_be_read_again_is_not_written(self):
         self.card()
@@ -319,6 +452,7 @@ class Writing(unittest.TestCase):
             self.card()
             if installed:
                 self.install(dict(TILES, version="1.0.0"), suite(language="en"), old)
+                (self.root / LOCALE).write_text(SUITE_ON_CARD[LOCALE])
 
         def every_cut(installed, work, finish):
             cut = 0
@@ -337,7 +471,8 @@ class Writing(unittest.TestCase):
                     return
                 except Cut:
                     pass
-                on_card = {path: data for path, data in self.contents(NEW + "/demo-tiles").items() if path != "installed.json" and not path.rsplit("/", 1)[-1].startswith("._")}
+                on_card = {path: data for path, data in self.contents(NEW + "/demo-tiles").items() if path != "installed.json" and not path.rsplit("/", 1)[-1].startswith("._")
+                           and not path.endswith(".crswap")}  # on its way to its place
                 if "init.lua" in on_card:
                     self.assertIn(on_card, whole, f"whole or without init.lua, cut {cut}")
                 elif start_file in on_card:
@@ -608,7 +743,7 @@ class Panel(Window):
         everything = next(button for button in self.app.themes.buttons if str(button["text"]) == "Update all")
         with patch("tkinter.messagebox.askyesno", return_value=False) as question:
             everything.invoke()
-        self.assertEqual(question.call_args.args[1], "Files of the theme Demo Tiles on the card were changed or added by hand. They will be lost.\n\n"
+        self.assertEqual(question.call_args.args[1], "Files of the theme Demo Tiles on the card were changed, added or deleted by hand. These changes will be lost.\n\n"
                          f"Update 2 themes on {self.app.store.root}? Keep the card connected.\n\nDemo Gauge 0.9.0 → 0.9.2\nDemo Tiles 1.0.0 → 1.1.0")
         self.assertEqual((question.call_count, len(self.rows())), (1, 2))
         with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(themes.ThemeInstaller, "_write", full):
@@ -636,8 +771,9 @@ class Panel(Window):
         self.assertEqual(self.buttons(), ["Install"], "it is not offered for removal")
 
     def test_an_update_of_the_language_alone(self):
-        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        path = self.card({**CARD, **SUITE_ON_CARD, LOCALE: 'local BAKED = "en"'})
         themes.ThemeInstaller(POLICIES, CardStore(path)).install(INDEX, TILES, suite(language="en"), prepared(on=suite(language="en")))
+        (Path(path) / LOCALE).write_text(SUITE_ON_CARD[LOCALE])
         self.app.select_card(path)
         self.turn_on()
         self.settle(lambda: self.app.themes.index is not None)
@@ -710,6 +846,15 @@ class Panel(Window):
         self.assertEqual(max(most), 4)
         shown = [label for label in self.widgets(self.page(), tk.Label) if str(label["background"]) == "#000000"]
         self.assertEqual((len(shown), [at for at, label in enumerate(shown) if not str(label["image"])]), (12, [3]), "all there but the one that could not be loaded")
+
+    def test_switched_off_before_the_first_request(self):
+        later = []
+        with patch("theme_panel.threading.Thread", side_effect=lambda target, daemon: type("Thread", (), {"start": lambda _self: later.append(target)})()):
+            self.turn_on()
+            self.app.themes.toggle.invoke()
+        later[0]()  # the thread gets its turn only now
+        self.settle(lambda: not self.app.themes.loading)
+        self.assertEqual((self.asked, self.app.themes.failure), ([], ""))
 
     def test_switched_off_nothing_more_is_asked_for(self):
         held, on_its_way = threading.Event(), threading.Event()
@@ -839,6 +984,42 @@ class Panel(Window):
         self.assertIn("There are no themes to install yet.", self.words())
         self.assertIn("This list is from 2026-01-02. Newer themes may be missing.", self.words())
 
+    def test_without_a_list_a_theme_can_still_be_removed(self):
+        def refuse(url, limit):
+            raise HTTPError(url, 404, "Not Found", None, None)
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.installed(path, "demo-tiles", "demo-gauge")
+        record = Path(path) / NEW / "demo-gauge" / "installed.json"
+        record.write_text(record.read_text().replace('"installed"', '"installing"'))
+        self.answer = refuse
+        self.app.select_card(path)
+        self.turn_on()
+        self.settle(lambda: self.app.themes.failure)
+        self.assertEqual(sorted(self.rows()), [["Demo Gauge", "0.9.2", "Not finished"], ["Demo Tiles", "1.1.0", "Installed"]])
+        self.assertEqual([str(button["text"]) for button in self.app.themes.buttons], ["Try again"], "nothing to choose from")
+        for name in ("Demo Tiles", "Demo Gauge"):
+            self.click(self.app.themes.panel, name)
+            self.assertNotIn("No longer offered", " ".join(self.words(self.page())), "nobody knows that")
+            self.assertEqual((list(self.facts()), self.buttons()), (["Version"], ["Remove"]))
+            with patch("tkinter.messagebox.askyesno", return_value=True):
+                self.press("Remove", name)
+                self.settle(lambda: not self.app.busy)
+        self.assertEqual(self.rows(), [])
+        self.assertFalse((Path(path) / NEW / "demo-tiles").exists())
+
+    def test_the_switch_and_the_card_after_a_failure(self):
+        with patch("theme_panel.i18n.store_setting", side_effect=lambda *_: None):  # settings that cannot be written
+            self.turn_on()
+            self.settle(lambda: self.app.themes.index is not None)
+            self.app.language.set("Deutsch")
+            self.app.change_language()
+            self.assertTrue(self.app.themes.on(), "a change of language does not go back to what is stored")
+        with patch("theme_panel.installed_themes", side_effect=OSError("bad sector")):
+            self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        self.assertTrue(self.app.themes.unreadable)
+        self.app.themes.reload()
+        self.assertEqual((self.app.themes.unreadable, self.app.themes.installed is not None), ("", True), "read again with the list")
+
     def test_no_line_is_cut_off(self):
         longest = dict(TILES, name="W" * 24, version="123456.123456.123456", description="W" * 20 + " w" * 50, maintainers=["A-Name-As-Long-As-They-Can-Be-On-GitHub1", "Another-Example"], tested=["snapshot/0.2.1", "snapshot/0.2.0", "snapshot/0.1.9", "snapshot/0.1.8", "snapshot/0.1.7", "snapshot/0.1.6"])
         self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[longest, THEMES["demo-gauge"]])).encode() if url.endswith("themes.json") else published(url, limit)
@@ -924,8 +1105,9 @@ class Panel(Window):
         told("Choose the radio card first to install a theme.")
         self.app.select_card(self.card(CARD))
         told("RFSuite for EdgeTX is not on the card. Install it first, then a theme.")
-        path = self.card(dict(CARD, **SUITE_ON_CARD, **{"SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-0.3.0-master-0123456789ab"}))
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
         self.installed(path, "demo-tiles", version="1.0.0")
+        (Path(path) / "SCRIPTS/RFSUITE/core/build.txt").write_text("0123456789abcdef-0.3.0-master-0123456789ab")
         self.app.select_card(path)
         told("RFSuite 0.3.0-master-0123456789ab on the card is not a published version. Themes can only be installed with a published one.")
         self.assertEqual(self.rows(), [["Demo Tiles", "1.0.0", "Installed"]], "not \"Up to date\": nobody has looked for an update")

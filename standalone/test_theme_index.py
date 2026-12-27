@@ -97,7 +97,7 @@ class ThemeIndex(unittest.TestCase):
         wide = png[:12] + head + struct.pack(">I", zlib.crc32(head)) + png[33:]
         cases = {
             "theme.json: schema": manifest(schema=2), "theme.json: id": manifest(id="other"), "theme.json: contract": manifest(contract=True),
-            "theme.json: name": manifest(name="a\nb"), "theme.json: version": manifest(version="1.0"), "theme.json: status": manifest(status="new"),
+            "theme.json: name": manifest(name="a\nb"), "theme.json: version": manifest(version="1.0"), "theme.json: version ": manifest(version="٢.٠.٠"), "theme.json: status": manifest(status="new"),
             "theme.json: maintainers": manifest(maintainers=["a b"]), "theme.json: suite.tested": manifest(suite={"tested": ["master"]}),
             "theme.json: resolutions": manifest(resolutions=[]), "theme.json: description": manifest(description=""),
             "theme.json: the key 'a' stands twice": put("theme.json", b'{"a": 1, "a": 2}'),
@@ -110,6 +110,8 @@ class ThemeIndex(unittest.TestCase):
             "radio/b.lua has a translation marker outside a double-quoted string": put("radio/b.lua", b'a = [[ "@i18n(theme.signal)@" ]]'),
             "radio/c.lua has a translation marker outside a double-quoted string": put("radio/c.lua", b'a = "\\@i18n(theme.signal)@"'),
             "radio/ is too large": put("radio/big.png", bytes(301 * 1024)), "radio/ is too large ": lambda files: files.update({f"{TILES}radio/{i}.png": b"" for i in range(400)}), "radio/: Invalid": put("radio/con.lua", b""),
+            "radio/ is too large with its texts": lambda files: files.update({TILES + "radio/many.lua": b'a = "@i18n(theme.signal)@"\n' * 6000,
+                                                                              TILES + "i18n/en.json": json.dumps({"signal": "x" * 200, "battery_tile": "y"}).encode(), TILES + "i18n/de.json": b"{}"}),
             "radio/: Duplicate": put("radio/INIT.lua", b""), "radio/a.lua is not UTF-8 text": put("radio/a.lua", b"\xff"),
             "radio/a.lua has a translation marker of another form": put("radio/a.lua", b'"@i18n(a.b):lower()@"'),
             "screenshots/preflight.png": put("screenshots/preflight.png", png[:20]), "screenshots/inflight.png": drop("screenshots/inflight.png"),
@@ -213,7 +215,8 @@ class ThemeIndex(unittest.TestCase):
         answers = {
             "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite-themes/commits/HEAD": json.dumps({"sha": COMMIT}).encode(),
             f"https://codeload.github.com/rotorflight/rotorflight-lua-edgetx-suite-themes/zip/{COMMIT}": archive.getvalue(),
-            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/releases?per_page=100": json.dumps(rows).encode(),
+            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/releases?per_page=100&page=1": json.dumps(rows[:1] + 99 * [dict(rows[0], draft=True)]).encode(),
+            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/releases?per_page=100&page=2": json.dumps(rows[1:]).encode(),
             suite + "release/1.0.0/src/rfsuite/widgets/dashboard/theme_api.lua": b"-- the version\nlocal CONTRACT = 1\n\nlocal M = {}\n",
             "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/git/trees/release/1.0.0:src/rfsuite/i18n":
                 json.dumps({"tree": [{"path": name} for name in ("de.lua", "en.lua", "init.lua")]}).encode(),

@@ -38,10 +38,19 @@ async function prepared(theme = tiles, suite = DE) {
   try { return await prepareTheme(base, index, theme, suite); } finally { site.done(); }
 }
 const NEW = "SCRIPTS/RFSUITE/user/dashboard/", OLD = "SCRIPTS/TOOLS/rfsuite.user/dashboard/";
+const LOCALE = "SCRIPTS/RFSUITE/core/lib/system_locale.lua";
+const SUITE = (language) => ({ "SCRIPTS/TOOLS/rfsuite.lua": "/SCRIPTS/RFSUITE/core", "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 0\n", [LOCALE]: 'local BAKED = "' + language + '"' });
+/** An installation on a card whose suite is the one the theme was prepared for. */
+async function installOn(card, theme, suite, files, agreed) {
+  const baked = SUITE(suite.language)[LOCALE], fault = card.fault, operations = [...card.operations];
+  if (decoder.decode(await card.read(LOCALE) ?? new Uint8Array()) !== baked) { card.fault = null; await card.put(LOCALE, baked); card.fault = fault; card.operations = operations; }
+  await installTheme(card, index, theme, suite, files, agreed);
+}
+const kindOf = async (card, id) => (await themeQuestion(card, id))?.kind ?? null;
 async function pilotCard(files = {}) {
   const card = new MemoryCard();
   for (const [path, content] of Object.entries({ "RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n", "MODELS/model.yml": "pilot model",
-    "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings", [NEW + "mine/init.lua"]: "the pilot's own theme", ...files })) await card.put(path, content);
+    "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings", [NEW + "mine/init.lua"]: "the pilot's own theme", ...SUITE("de"), ...files })) await card.put(path, content);
   card.operations = [];
   return card;
 }
@@ -135,7 +144,7 @@ test("themes: the folder is the one RFSuite reads", async () => {
     [{ "SCRIPTS/TOOLS/rfsuite.user/preferences.lua": "old", "SCRIPTS/RFSUITE/user/moved.txt": "moved" }, NEW]]) {
     const card = await pilotCard(files);
     assert.equal(await themesFolder(card) + "/", folder);
-    await installTheme(card, index, tiles, DE, await prepared());
+    await installOn(card, tiles, DE, await prepared());
     assert.ok(below(card, folder)["demo-tiles/init.lua"]);
     assert.equal((await installedThemes(card)).get("demo-tiles").record.state, "installed");
   }
@@ -143,8 +152,8 @@ test("themes: the folder is the one RFSuite reads", async () => {
 
 test("themes: installed, updated and removed, and nothing else on the card changes", async () => {
   const card = await pilotCard(), before = contents(card), files = await prepared();
-  assert.equal(await themeQuestion(card, "demo-tiles"), null);
-  await installTheme(card, index, tiles, DE, files);
+  assert.equal(await kindOf(card, "demo-tiles"), null);
+  await installOn(card, tiles, DE, files);
   const { "installed.json": record, ...theme } = below(card, NEW + "demo-tiles/");
   assert.deepEqual(theme, Object.fromEntries(files.map((file) => [file.path, decoder.decode(file.bytes)]).sort()));
   // The same bytes as the desktop app writes: its tests hold it to this file too.
@@ -154,10 +163,10 @@ test("themes: installed, updated and removed, and nothing else on the card chang
   // An update in another language, without a file the old version had and with a new folder.
   const next = { ...tiles, version: "1.2.0" }, picture = encoder.encode("png");
   const other = [...(await prepared(tiles, EN)).filter((file) => file.path !== "tiles.lua"), { path: "img/a.png", size: 3, sha256: await sha256(picture), bytes: picture }];
-  await installTheme(card, index, next, EN, other);
+  await installOn(card, next, EN, other);
   assert.deepEqual(Object.keys(below(card, NEW + "demo-tiles/")).sort(), [...other.map((file) => file.path), "installed.json"].sort());
   assert.match(below(card, NEW + "demo-tiles/")["preflight.lua"], /SIGNAL QUALITY/);
-  await installTheme(card, index, tiles, DE, files);
+  await installOn(card, tiles, DE, files);
   assert.equal(await card.kind(NEW + "demo-tiles/img"), null, "an empty folder goes with its files");
   await removeTheme(card, "demo-tiles");
   assert.deepEqual(contents(card), before); assert.equal(await card.kind(NEW + "demo-tiles"), null);
@@ -165,44 +174,116 @@ test("themes: installed, updated and removed, and nothing else on the card chang
 
 test("themes: a pilot's own theme of that name is never replaced without a yes, and never removed", async () => {
   const mine = { [NEW + "Demo-Tiles/init.lua"]: "mine", [NEW + "Demo-Tiles/sub/x.lua"]: "mine too" }, card = await pilotCard(mine), before = contents(card);
-  assert.equal(await themeQuestion(card, "demo-tiles"), "own", "in any casing");
-  for (const agreed of [undefined, null, "changed"]) await assert.rejects(installTheme(card, index, tiles, DE, await prepared(), agreed), /folder has changed/);
-  for (const agreed of [null, "changed", "own"]) await assert.rejects(removeTheme(card, "demo-tiles", agreed), /folder has changed|Refusing to remove/);
+  assert.equal(await kindOf(card, "demo-tiles"), "own", "in any casing");
+  const own = await themeQuestion(card, "demo-tiles"), another = { ...own, state: "0".repeat(64) };
+  for (const agreed of [undefined, null, another]) await assert.rejects(installOn(card, tiles, DE, await prepared(), agreed), /folder has changed/);
+  for (const agreed of [null, { ...another, kind: "changed" }, own]) await assert.rejects(removeTheme(card, "demo-tiles", agreed), /folder has changed|Refusing to remove/);
   assert.deepEqual(contents(card), before); assert.deepEqual(card.operations, []);
   for (const content of ["", "{", '{"format":1,"state":"installed","id":"other"}']) {
     await card.put(NEW + "Demo-Tiles/installed.json", content);
-    assert.equal(await themeQuestion(card, "demo-tiles"), "own", "a record that is none does not make it ours: " + content);
+    assert.equal(await kindOf(card, "demo-tiles"), "own", "a record that is none does not make it ours: " + content);
   }
-  await installTheme(card, index, tiles, DE, await prepared(), "own");
-  assert.equal(await themeQuestion(card, "demo-tiles"), null); assert.ok(!below(card, NEW)["Demo-Tiles/sub/x.lua"]);
+  // The yes was for what was there then: a file that came, changed or went since is asked about again.
+  const seen = await themeQuestion(card, "demo-tiles");
+  for (const change of [() => card.put(NEW + "Demo-Tiles/new.lua", "came"), () => card.put(NEW + "Demo-Tiles/init.lua", "mime"), () => card.remove(NEW + "Demo-Tiles/sub/x.lua")]) {
+    const kept = contents(card);
+    await change(); const now = contents(card);
+    await assert.rejects(installOn(card, tiles, DE, await prepared(), seen), /folder has changed/);
+    assert.deepEqual(contents(card), now);
+    for (const path of Object.keys(now)) if (!(path in kept)) await card.remove(path);
+    for (const [path, content] of Object.entries(kept)) await card.put(path, content);
+  }
+  await card.put(NEW + "Demo-Tiles/._init.lua", "macOS put it there meanwhile");
+  await installOn(card, tiles, DE, await prepared(), seen);
+  assert.equal(await kindOf(card, "demo-tiles"), null); assert.ok(!below(card, NEW)["Demo-Tiles/sub/x.lua"]);
   await card.put(NEW + "odd/installed.json/init.lua", "a folder of that name");
-  assert.equal((await installedThemes(card)).get("odd").record, null); assert.equal(await themeQuestion(card, "odd"), "own");
+  assert.equal((await installedThemes(card)).get("odd").record, null); assert.equal(await kindOf(card, "odd"), "own");
 });
 
 test("themes: a theme changed or extended by hand is asked about", async () => {
-  for (const [path, content] of [["preflight.lua", "changed"], ["notes.txt", "added"], ["sub/a.lua", "added"], ["._notes", "added"], ["notes.crswap", "added"]]) {
+  for (const [path, content] of [["preflight.lua", "changed"], ["notes.txt", "added"], ["sub/a.lua", "added"], ["._notes", "added"], ["notes.crswap", "added"], ["preflight.lua", null]]) {
     const card = await pilotCard();
-    await installTheme(card, index, tiles, DE, await prepared());
-    await card.put(NEW + "demo-tiles/" + path, content);
-    assert.equal(await themeQuestion(card, "demo-tiles"), "changed", path);
+    await installOn(card, tiles, DE, await prepared());
+    if (content === null) await card.remove(NEW + "demo-tiles/" + path); else await card.put(NEW + "demo-tiles/" + path, content);
+    assert.equal(await kindOf(card, "demo-tiles"), "changed", path);
     await assert.rejects(removeTheme(card, "demo-tiles"), /folder has changed/);
-    await assert.rejects(installTheme(card, index, tiles, DE, await prepared()), /folder has changed/);
-    assert.equal(below(card, NEW + "demo-tiles/")[path], content);
-    await removeTheme(card, "demo-tiles", "changed");
+    await assert.rejects(installOn(card, tiles, DE, await prepared()), /folder has changed/);
+    assert.equal(below(card, NEW + "demo-tiles/")[path], content ?? undefined);
+    await removeTheme(card, "demo-tiles", await themeQuestion(card, "demo-tiles"));
     assert.equal(await card.kind(NEW + "demo-tiles"), null);
   }
   const card = await pilotCard();
-  await installTheme(card, index, tiles, DE, await prepared());
+  await installOn(card, tiles, DE, await prepared());
   for (const name of ["._init.lua", ".DS_Store", "tiles.lua.crswap"]) await card.put(NEW + "demo-tiles/" + name, "system");
-  assert.equal(await themeQuestion(card, "demo-tiles"), null, "what macOS and the browser leave is not the pilot's");
+  assert.equal(await kindOf(card, "demo-tiles"), null, "what macOS and the browser leave is not the pilot's");
   await removeTheme(card, "demo-tiles");
   assert.equal(await card.kind(NEW + "demo-tiles"), null);
 });
 
+test("themes: what the pilot puts beside an unfinished theme is asked about, what the updater left is not", async () => {
+  const old = (await prepared(tiles, EN)).map((file) => file.path === "tiles.lua" ? { ...file, path: "old.lua" } : file), files = await prepared();
+  const cutAt = async (name) => {
+    const card = await pilotCard();
+    await installOn(card, { ...tiles, version: "1.0.0" }, EN, old); await card.put(LOCALE, SUITE("de")[LOCALE]);
+    card.fault = (action, path) => { if (path.endsWith(name)) throw new Error("cut"); };
+    await assert.rejects(installTheme(card, index, tiles, DE, files), /cut/); card.fault = null;
+    return card;
+  };
+  for (const name of ["old.lua", "tiles.lua"]) { // files of the old version still there, and some of the new one
+    const card = await cutAt(name);
+    assert.equal(await kindOf(card, "demo-tiles"), null, name);
+    await card.put(NEW + "demo-tiles/tiles.lua", ""); assert.equal(await kindOf(card, "demo-tiles"), null, "made and not filled");
+    await card.put(NEW + "demo-tiles/._gone.lua", "x"); assert.equal(await kindOf(card, "demo-tiles"), "changed"); await card.remove(NEW + "demo-tiles/._gone.lua");
+    await card.put(NEW + "demo-tiles/._init.lua", "left by macOS, on another computer"); if (name === "old.lua") assert.equal(await card.kind(NEW + "demo-tiles/init.lua"), null);
+    assert.equal(await kindOf(card, "demo-tiles"), null, "of a file that is gone for now");
+    await card.put(NEW + "demo-tiles/empty.txt", ""); assert.equal(await kindOf(card, "demo-tiles"), "changed", "an empty file of the pilot's"); await card.remove(NEW + "demo-tiles/empty.txt");
+    await card.put(NEW + "demo-tiles/notes.txt", "the pilot's");
+    for (const work of [() => installTheme(card, index, tiles, DE, files), () => removeTheme(card, "demo-tiles")]) await assert.rejects(work(), /folder has changed/);
+    assert.equal(below(card, NEW + "demo-tiles/")["notes.txt"], "the pilot's");
+    await installTheme(card, index, tiles, DE, files, await themeQuestion(card, "demo-tiles"));
+    assert.deepEqual(Object.keys(below(card, NEW + "demo-tiles/")).sort(), [...files.map((file) => file.path), "installed.json"].sort());
+    assert.equal(JSON.parse(below(card, NEW + "demo-tiles/")["installed.json"]).before, undefined);
+  }
+});
+
+test("themes: what the pilot agreed to lose is not asked about again after a cut, and repeated cuts do not add up", async () => {
+  const files = await prepared(), cut = async (card, theme) => { // right after the record
+    card.fault = (action, path) => { if (!path.endsWith("installed.json")) throw new Error("cut"); };
+    await assert.rejects(installTheme(card, index, theme, DE, files, await themeQuestion(card, "demo-tiles")), /cut/); card.fault = null;
+    return JSON.parse(below(card, NEW + "demo-tiles/")["installed.json"]);
+  };
+  const mine = await pilotCard({ [NEW + "demo-tiles/init.lua"]: "mine", [NEW + "demo-tiles/a.lua"]: "mine too" });
+  assert.deepEqual((await cut(mine, tiles)).before.map((file) => file.path), ["a.lua", "init.lua"]); assert.equal(await kindOf(mine, "demo-tiles"), null);
+  const changed = await pilotCard(); await installTheme(changed, index, tiles, DE, files); await changed.put(NEW + "demo-tiles/tiles.lua", "changed");
+  for (const version of ["2.0.0", "3.0.0", "4.0.0"]) {
+    const record = await cut(changed, { ...tiles, version });
+    assert.deepEqual([record.version, record.before.map((file) => file.path)], [version, ["tiles.lua"]]); assert.equal(await kindOf(changed, "demo-tiles"), null);
+  }
+  await removeTheme(changed, "demo-tiles"); assert.equal(await changed.kind(NEW + "demo-tiles"), null);
+  // More than a record can hold: then without it, and the pilot is asked again.
+  const large = await pilotCard(Object.fromEntries(Array.from({ length: 401 }, (_, at) => [NEW + "demo-tiles/" + "x".repeat(180) + at + ".lua", "x" + at])));
+  for (let at = 401; at < 1500; at++) await large.put(NEW + "demo-tiles/" + "x".repeat(180) + at + ".lua", "x" + at);
+  assert.equal((await cut(large, tiles)).before, undefined); assert.equal(await kindOf(large, "demo-tiles"), "changed");
+});
+
+test("themes: a yes ends when the reason for the question is gone, and a suite that cannot be read is none", async () => {
+  const card = await pilotCard(), files = await prepared(), text = decoder.decode(files.find((file) => file.path === "preflight.lua").bytes);
+  await installTheme(card, index, tiles, DE, files); await card.put(NEW + "demo-tiles/preflight.lua", "changed");
+  const asked = await themeQuestion(card, "demo-tiles");
+  await card.put(NEW + "demo-tiles/preflight.lua", text);
+  await assert.rejects(removeTheme(card, "demo-tiles", asked), /folder has changed/); assert.ok(await card.kind(NEW + "demo-tiles/init.lua"));
+  const mine = await pilotCard({ [NEW + "demo-tiles/init.lua"]: "mine", [NEW + "demo-tiles/init.lua.crswap"]: "mine too" }), seen = await themeQuestion(mine, "demo-tiles");
+  await mine.put(NEW + "demo-tiles/init.lua.crswap", "changed since");
+  await assert.rejects(installTheme(mine, index, tiles, DE, files, seen), /folder has changed/, "no writer of ours was there");
+  const blind = await pilotCard(), plain = blind.read.bind(blind);
+  blind.read = async (path) => { if (path === LOCALE) throw new DOMException("bad sector", "NotReadableError"); return plain(path); };
+  await assert.rejects(installTheme(blind, index, tiles, EN, await prepared(tiles, EN)), /could not be read/);
+});
+
 test("themes: what could not be read again is not written", async () => {
   const card = await pilotCard(), before = contents(card), bytes = new Uint8Array(1024 * 1024), many = [...await prepared(), { path: "big.png", size: bytes.length, sha256: await sha256(bytes), bytes }];
-  await assert.rejects(installTheme(card, index, tiles, DE, many), /files are too many or too large/);
-  await assert.rejects(installTheme(card, index, tiles, DE, (await prepared()).filter((file) => file.path !== "init.lua")), /files are too many or too large/);
+  await assert.rejects(installOn(card, tiles, DE, many), /files are too many or too large/);
+  await assert.rejects(installOn(card, tiles, DE, (await prepared()).filter((file) => file.path !== "init.lua")), /files are too many or too large/);
   assert.deepEqual(contents(card), before);
   const record = { format: 1, state: "installed", id: "mine", name: "Mine", version: "1.0.0", commit: index.commit, suite: "x", language: "en", files: [{ path: "init.lua", size: 0, sha256: "0".repeat(64) }] };
   for (const [change, ours] of [[{}, true], [{ commit: undefined }, false], [{ format: true }, false], [{ files: [{ path: "dummy", size: 0, sha256: "0".repeat(64) }] }, false]]) {
@@ -225,8 +306,8 @@ test("themes: not while an installation is unfinished, and only on an EdgeTX car
 
 test("themes: an update, a resume and a discard of the suite do not touch them", async () => {
   const card = await edgetxCard();
-  await card.put("SCRIPTS/RFSUITE/user/moved.txt", "moved");
-  await installTheme(card, index, tiles, DE, await prepared());
+  for (const [path, content] of Object.entries({ "SCRIPTS/RFSUITE/user/moved.txt": "moved", ...SUITE("de") })) await card.put(path, content);
+  await installOn(card, tiles, DE, await prepared());
   await card.put(NEW + "mine/init.lua", "the pilot's own theme");
   const themes = below(card, NEW), bytes = zipFiles(suiteFiles), release = localRelease("edgetx-suite", bytes);
   assert.equal(Object.keys(themes).length, 8);
@@ -263,7 +344,7 @@ for (const start of [null, "widget.lua", "Widget.lua"]) test("themes, " + (start
   const files = [...await widget("return new"), ...await prepared()], old = [...(await prepared(tiles, EN)).map((file) => file.path === "tiles.lua" ? { ...file, path: "old.lua" } : file), ...await widget("return old one")];
   const whole = (set) => Object.fromEntries(set.map((file) => [file.path, decoder.decode(file.bytes)]).sort());
   const seen = (card) => { const { "installed.json": _record, ...rest } = below(card, NEW + "demo-tiles/"); return rest; };
-  const fresh = () => pilotCard(), withOld = async () => { const card = await pilotCard(); await installTheme(card, index, { ...tiles, version: "1.0.0" }, EN, old); return card; };
+  const fresh = () => pilotCard(), withOld = async () => { const card = await pilotCard(); await installOn(card, { ...tiles, version: "1.0.0" }, EN, old); await card.put(LOCALE, SUITE("de")[LOCALE]); return card; };
   const again = async (card, cut) => {
     const now = seen(card);
     const without = (set) => { const { "init.lua": _init, ...rest } = set; return JSON.stringify(rest); };
@@ -272,11 +353,11 @@ for (const start of [null, "widget.lua", "Widget.lua"]) test("themes, " + (start
     const found = (await installedThemes(card)).get("demo-tiles");
     assert.ok(!found || found.record, "never taken for the pilot's own, cut " + cut);
     if (now["init.lua"] === undefined && found) assert.equal(found.record.state, "installing", "cut " + cut);
-    assert.equal(await themeQuestion(card, "demo-tiles"), null, "no question for what the updater left, cut " + cut);
+    assert.equal(await kindOf(card, "demo-tiles"), null, "no question for what the updater left, cut " + cut);
   };
-  for (const start of [fresh, withOld]) await everyCut(start, (card) => installTheme(card, index, tiles, DE, files), async (card, cut) => {
+  for (const start of [fresh, withOld]) await everyCut(start, (card) => installOn(card, tiles, DE, files), async (card, cut) => {
     await again(card, cut);
-    await installTheme(card, index, tiles, DE, files);
+    await installOn(card, tiles, DE, files);
     assert.deepEqual(seen(card), whole(files)); assert.equal((await installedThemes(card)).get("demo-tiles").record.state, "installed");
   });
   await everyCut(withOld, (card) => removeTheme(card, "demo-tiles"), async (card, cut) => {
@@ -286,11 +367,25 @@ for (const start of [null, "widget.lua", "Widget.lua"]) test("themes, " + (start
   });
 });
 
+test("themes: not for another suite than the one that is on the card when it is written", async () => {
+  for (const [files, name] of [[SUITE("en"), "another language"], [{ "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 1\nM.MINOR = 0\nM.PATCH = 0\n" }, "another version"],
+    [{ "SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-0.3.0-master-0123456789ab" }, "built from source"]]) {
+    const card = await pilotCard(files), before = contents(card);
+    await assert.rejects(installTheme(card, index, tiles, DE, await prepared()), /RFSuite on the card has changed/, name);
+    assert.deepEqual(contents(card), before);
+  }
+  const card = await pilotCard();
+  await installTheme(card, index, tiles, DE, await prepared()); await card.put(LOCALE, SUITE("en")[LOCALE]);
+  await removeTheme(card, "demo-tiles");
+  assert.equal(await card.kind(NEW + "demo-tiles"), null, "a removal does not ask for the suite");
+});
+
 for (const mac of [false, true, "first"]) test("themes: through the browser's file access" + (mac ? ", on a FAT card on macOS (" + mac + ")" : ""), async () => {
-  const { root } = countingRoot({ "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings" }, { mac });
+  const { root } = countingRoot({ "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings", ...SUITE("de") }, { mac });
   const store = new BrowserCardStore(root), files = await prepared();
   await installTheme(store, index, tiles, DE, files);
   assert.equal((await installedThemes(store)).size, 1); assert.equal(await themeQuestion(store, "demo-tiles"), null);
+  await store.write(LOCALE, encoder.encode(SUITE("en")[LOCALE]));
   await installTheme(store, index, { ...tiles, version: "1.2.0" }, EN, (await prepared(tiles, EN)).filter((file) => file.path !== "tiles.lua"));
   assert.equal(await store.read(NEW + "demo-tiles/tiles.lua"), null);
   await removeTheme(store, "demo-tiles");
@@ -301,9 +396,12 @@ for (const mac of [false, true]) test("themes: cut short at any change the brows
   const files = await prepared(), old = (await prepared(tiles, EN)).filter((file) => file.path !== "tiles.lua");
   for (const installed of [false, true]) for (let cut = 0; ; cut++) {
     let left = Infinity;
-    const card = countingRoot({ "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings" }, { mac, before: () => { if (!left--) throw new DOMException("gone", "NotReadableError"); } });
+    const card = countingRoot({ "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings", ...SUITE("de") }, { mac, before: () => { if (!left--) throw new DOMException("gone", "NotReadableError"); } });
     const store = new BrowserCardStore(card.root);
-    if (installed) await installTheme(store, index, { ...tiles, version: "1.0.0" }, EN, old);
+    if (installed) {
+      await store.write(LOCALE, encoder.encode(SUITE("en")[LOCALE])); await installTheme(store, index, { ...tiles, version: "1.0.0" }, EN, old);
+      await store.write(LOCALE, encoder.encode(SUITE("de")[LOCALE]));
+    }
     left = cut;
     let ended = true;
     try { await installTheme(store, index, tiles, DE, files); } catch (error) { assert.equal(error.name, "NotReadableError", String(error)); ended = false; }
