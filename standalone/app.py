@@ -1,9 +1,11 @@
 """Rotorflight's portable Python desktop updater."""
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 import http.client
 import json
 import os
+import platform
 import queue
 import tempfile
 import sys
@@ -18,6 +20,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from core import (assert_archive, Cancelled, CardStore, Catalogue, Installer, MAX_ARCHIVE, SourceMissing, SpaceError, DEVELOPMENT_BUILDER, EDGETX_ADVICE, UNKNOWN_VERSION, LocalZipError, edgetx_level, empty_hint, fetch, install_reason, preferred_release,
                   changelog_page, notes_for, release_page,
                   recognise, small_display, standing, ticked as tick_for, visible_releases, version_label as release_label)
+from awake import awake
 import steps
 import theme
 from run_view import RunView
@@ -658,6 +661,7 @@ class App:
         ttk.Label(bottom, text=t("app.title") + " " + version_label(), style="PageMuted.TLabel").pack(pady=(2, 4))
         self.render()
         if first:
+            self.log_head()
             root.after(100, self.poll)
             root.after(200, self.refresh)
             root.after(400, self.check_for_update)
@@ -847,6 +851,10 @@ class App:
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    def log_head(self):
+        """The first line of the log, and so of a saved one: which updater, on what (the web page's has the browser)."""
+        self.log_line(f"Updater {version_label()} | {platform.platform()} | Python {platform.python_version()}, Tk {self.root.getvar('tk_patchLevel')}")
+
     def save_log(self):
         path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text log", "*.txt")])
         if path:
@@ -914,9 +922,13 @@ class App:
         self.installed_now = 0  # packages this action has finished installing
         self.last_phase = ""
         self.availability()
+        # An action on the card, as on the web page; reading a list or a file does not need it.
+        held = awake(lambda error: diagnostics.note(t("action.mayGoToSleep", error=error))) if stop is not None else nullcontext()
+
         def execute():
             try:
-                result = action()
+                with held:
+                    result = action()
                 self.events.put(("done", (callback, result)))
             except Cancelled as stopped:
                 self.events.put(("cancelled", (stopped.phase, stopped.written)))
@@ -1198,6 +1210,8 @@ class App:
             for package, installed in self.info["packages"].items():
                 details.append(f"{self.catalog.policies[package]['name']}: {installed[0] or t('card.versionUnknown')}" +
                                (f" | {installed[1]}" if installed[1] else ""))
+            if self.info.get("leftovers"):
+                details.append(f"{t('card.previous')}: {', '.join(self.info['leftovers'])}")
             self.card_label.set("\n".join(x for x in details if x) or t("card.hint.ready"))
             self.show_advice()
             self.card_dot.itemconfigure(self.dot, fill=theme.SUCCESS if ready else theme.WARNING)

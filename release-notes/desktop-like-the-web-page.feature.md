@@ -1,0 +1,1 @@
+- The desktop app now does three things only the web page did: it asks the system not to let the computer go to sleep while a card is written, the card's part names previous code of RFSuite and the Lua Scripts that is still on the card, and the log begins with the version of the updater and the system it runs on.

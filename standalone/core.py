@@ -1348,7 +1348,7 @@ def _identify(card):
     storage = next((name for name in ("sdcard", "radio", "flash") if markers[name + ".cpuid"]), None)
     return dict(system=system, storage=storage, firmwareDrive=radio is None and markers["INFO_UF2.TXT"], scripts=scripts,
                 board=_value(radio, r'^board:[ \t]*["\x27]?([\w-]+)'),
-                firmware=_value(radio, r'^semver:[ \t]*["\x27]?([0-9A-Za-z_.+-]+)'), packages={})
+                firmware=_value(radio, r'^semver:[ \t]*["\x27]?([0-9A-Za-z_.+-]+)'), packages={}, leftovers=[])
 
 
 def recognise(store, stop=None):
@@ -1356,7 +1356,7 @@ def recognise(store, stop=None):
     result = _identify(card)
     system = result["system"]
     value = _value
-    packages = result["packages"]
+    packages, leftovers = result["packages"], result["leftovers"]
     # Packages of which something could not be read (the language, the build, which of two layouts runs):
     # they are not compared and not ticked by themselves.
     uncertain = result["uncertain"] = set()
@@ -1368,10 +1368,14 @@ def recognise(store, stop=None):
         card.list("SCRIPTS/TOOLS")
         entry = card.evidence("SCRIPTS/TOOLS/rfsuite.lua") or ""
         for layout in CORE_LAYOUTS:
-            # Older layouts are still read where they are there: the entry may start one of them.
-            if card.known(layout) in (None, "file"):
+            # Older layouts are still read where they are there: the entry may start one of them, and
+            # the others are named as previous code.
+            here = card.known(layout)
+            if here in (None, "file"):
                 continue
             info = card.evidence(layout + "/lib/version.lua")
+            if info is None and (here == "directory" or card.kind(layout) == "directory"):
+                leftovers.append(layout)
             if info is not None:
                 locale = card.evidence(layout + "/lib/system_locale.lua")
                 candidates.append((layout, suite_version(info) or "unknown", value(locale, r'local BAKED\s*=\s*"([\w-]+)"')))
@@ -1380,6 +1384,7 @@ def recognise(store, stop=None):
         if candidates:
             selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
             packages["edgetx-suite"] = selected[1:]
+            leftovers += [row[0] for row in candidates if row is not selected]
             if selected[0] in unread or (entry == UNREADABLE and len(candidates) > 1):
                 uncertain.add("edgetx-suite")
         rf2 = card.kind("SCRIPTS/RF2") == "directory"
@@ -1407,7 +1412,14 @@ def recognise(store, stop=None):
         "lua-scripts": ["SCRIPTS/RF2"] if system == "EdgeTX" else [],
         "ethos-suite": ["scripts/rfsuite"] if system == "Ethos" else [],
     }
+    # A record names the build of an installed package; alone it is previous code. A ui.lua that cannot be read may
+    # be the version file of an early build, and then the record says so.
+    named = set(packages)
+    if system == "EdgeTX" and legacy_text == UNREADABLE:
+        named.add("lua-scripts")
     for package, directories in roots.items():
+        if package not in named:
+            continue
         labels = []
         for directory in directories:
             if card.known(directory) in (None, "file"):
@@ -1424,6 +1436,9 @@ def recognise(store, stop=None):
             labels.append(meta)
         if labels:
             packages[package] = (" / ".join(meta["version"] for meta in labels), labels[0]["language"])
+    package, folder = ("ethos-suite", "scripts/rfsuite") if system == "Ethos" else ("lua-scripts", "SCRIPTS/RF2")
+    if system != "unknown" and package not in packages and card.kind(folder) == "directory":
+        leftovers.append(folder)
     return result
 
 
