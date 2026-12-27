@@ -1,0 +1,361 @@
+{
+ "format": 1,
+ "generatedAt": "2026-12-26T12:00:00Z",
+ "commit": "ffffffffffffffffffffffffffffffffffffffff",
+ "themes": [
+  {
+   "id": "demo-gauge",
+   "name": "Demo Gauge",
+   "description": "One large arc for the headspeed, made with the template for the updater's tests.",
+   "version": "0.9.2",
+   "maintainers": [
+    "Example"
+   ],
+   "contract": 1,
+   "tested": [
+    "snapshot/0.2.1"
+   ],
+   "resolutions": [
+    "800x480",
+    "480x320"
+   ],
+   "status": "active",
+   "size": 716,
+   "files": [
+    {
+     "path": "inflight.lua",
+     "size": 191,
+     "sha256": "817eca7ae1e88a3615e5bc5a1fadb8009d1773bd05ffc87fdc737a8f0f909321"
+    },
+    {
+     "path": "init.lua",
+     "size": 143,
+     "sha256": "b247ca852e9559c0ec7df9550c5051e5a9454dc216ee5885098ae0cfcaca1377"
+    },
+    {
+     "path": "postflight.lua",
+     "size": 191,
+     "sha256": "817eca7ae1e88a3615e5bc5a1fadb8009d1773bd05ffc87fdc737a8f0f909321"
+    },
+    {
+     "path": "preflight.lua",
+     "size": 191,
+     "sha256": "817eca7ae1e88a3615e5bc5a1fadb8009d1773bd05ffc87fdc737a8f0f909321"
+    }
+   ],
+   "pictures": [
+    {
+     "path": "preflight.png",
+     "size": 1829,
+     "sha256": "59f25bc24080d004db8830882e4296970e139a9fb3d2af6811ed6da12c84f592"
+    },
+    {
+     "path": "inflight.png",
+     "size": 2411,
+     "sha256": "063d3787e03550a53988f021dfbb40d0bfed13e8295a29d021c7b054c5c97f35"
+    },
+    {
+     "path": "postflight.png",
+     "size": 2484,
+     "sha256": "74e8fd413f4ec84191050ef8556a4efafe7f902095e690b4fbc1641488c31642"
+    }
+   ],
+   "suites": {
+    "release/1.0.0": {
+     "texts": {
+      "en": {
+       "@i18n( widgets.dashboard.rpm )@": "rpm",
+       "@i18n(theme.headspeed)@": "Headspeed"
+      },
+      "de": {
+       "@i18n( widgets.dashboard.rpm )@": "U/min",
+       "@i18n(theme.headspeed)@": "Headspeed"
+      }
+     },
+     "partly": [
+      "de"
+     ]
+    },
+    "snapshot/1.0.0": {
+     "texts": {
+      "en": {
+       "@i18n( widgets.dashboard.rpm )@": "rpm",
+       "@i18n(theme.headspeed)@": "Headspeed"
+      },
+      "de": {
+       "@i18n( widgets.dashboard.rpm )@": "U/min",
+       "@i18n(theme.headspeed)@": "Headspeed"
+      }
+     },
+     "partly": [
+      "de"
+     ]
+    },
+    "snapshot/0.3.0": {
+     "texts": {
+      "en": {
+       "@i18n( widgets.dashboard.rpm )@": "rpm",
+       "@i18n(theme.headspeed)@": "Headspeed"
+      },
+      "de": {
+       "@i18n( widgets.dashboard.rpm )@": "U/min",
+       "@i18n(theme.headspeed)@": "Headspeed"
+      }
+     },
+     "partly": [
+      "de"
+     ]
+    }
+   },
+   "maintained": false
+  },
+  {
+   "id": "demo-later",
+   "name": "Demo Later",
+   "description": "Needs a newer RFSuite; made from the template for the updater's tests.",
+   "version": "2.0.0",
+   "maintainers": [
+    "Example"
+   ],
+   "contract": 2,
+   "tested": [
+    "snapshot/0.3.0"
+   ],
+   "resolutions": [
+    "800x480"
+   ],
+   "status": "active",
+   "size": 531,
+   "files": [
+    {
+     "path": "inflight.lua",
+     "size": 133,
+     "sha256": "51e8df3a5bdcb008ca968b0162ecfa47057c1f9a639e11a32ffc37841d193a39"
+    },
+    {
+     "path": "init.lua",
+     "size": 132,
+     "sha256": "32a4c581230a79a05f19824932aa2c7d52c59334732e12aea1d079f5043a4188"
+    },
+    {
+     "path": "postflight.lua",
+     "size": 133,
+     "sha256": "51e8df3a5bdcb008ca968b0162ecfa47057c1f9a639e11a32ffc37841d193a39"
+    },
+    {
+     "path": "preflight.lua",
+     "size": 133,
+     "sha256": "51e8df3a5bdcb008ca968b0162ecfa47057c1f9a639e11a32ffc37841d193a39"
+    }
+   ],
+   "pictures": [
+    {
+     "path": "preflight.png",
+     "size": 1575,
+     "sha256": "6a1421dba24719dfc2fe99605e21b4c9017a0e71bad172c1578bd70bb2da43e3"
+    },
+    {
+     "path": "inflight.png",
+     "size": 2047,
+     "sha256": "2c72d99de6324838dd24cb5ede6200a68107ffa4dfee2e060957739d0d73ab94"
+    },
+    {
+     "path": "postflight.png",
+     "size": 2173,
+     "sha256": "05ef1a6951de57ea005e57919c6b1e4efc34868831528b7ae4273aca62b9539b"
+    }
+   ],
+   "suites": {},
+   "maintained": false
+  },
+  {
+   "id": "demo-tiles",
+   "name": "Demo Tiles",
+   "description": "Four large tiles, made from the template for the updater's tests.",
+   "version": "1.1.0",
+   "maintainers": [
+    "Example"
+   ],
+   "contract": 1,
+   "tested": [
+    "snapshot/0.3.0"
+   ],
+   "resolutions": [
+    "800x480",
+    "480x320",
+    "480x272"
+   ],
+   "status": "active",
+   "size": 4767,
+   "files": [
+    {
+     "path": "configure.lua",
+     "size": 1012,
+     "sha256": "223bb9dacdcda39ee1b7f0125186788aaad875cca96d77c0790a2279ce61587d"
+    },
+    {
+     "path": "inflight.lua",
+     "size": 756,
+     "sha256": "130592dd1ae6f563c12b8a9a7d3b17a0d5df423d886001bde43a7550aed4d363"
+    },
+    {
+     "path": "init.lua",
+     "size": 319,
+     "sha256": "df93d61738c42de274c16a8e221048e089cc5e4408577a175b4b0b206b6d6678"
+    },
+    {
+     "path": "postflight.lua",
+     "size": 865,
+     "sha256": "a923db656a1f5f86c3014a0b44bcf35ddf7ac548ed3abc04c45a281d9cb22aa9"
+    },
+    {
+     "path": "preflight.lua",
+     "size": 744,
+     "sha256": "65597d6364b1617c8706c12c95340d392ab179ca2476b5eaf741c01e81c360a7"
+    },
+    {
+     "path": "tiles.lua",
+     "size": 1071,
+     "sha256": "c14814d13d75c1c73ec083d162b526fc95d4a777766a3dff28e745cf07dfa0da"
+    }
+   ],
+   "pictures": [
+    {
+     "path": "preflight.png",
+     "size": 4928,
+     "sha256": "0cbe6745d12331909c00d82d9b667edc962e5bed6f15cc1333f2c031c8beaee5"
+    },
+    {
+     "path": "inflight.png",
+     "size": 4200,
+     "sha256": "284b9bb785fcaa9750d0c4da6f799d53956beb989b7bae864d7b5edde12b9cb0"
+    },
+    {
+     "path": "postflight.png",
+     "size": 4609,
+     "sha256": "136eaf3c373c05895c4dc40e6b3fd711b3e802b1a84e780066ba9f817b73a4ca"
+    }
+   ],
+   "suites": {
+    "release/1.0.0": {
+     "texts": {
+      "en": {
+       "@i18n(theme.battery_tile)@": "Tile \\\"Battery\\\"",
+       "@i18n(theme.signal):upper()@": "SIGNAL QUALITY",
+       "@i18n(widgets.dashboard.battery):upper()@": "BATTERY",
+       "@i18n(widgets.dashboard.current):upper()@": "CURRENT",
+       "@i18n(widgets.dashboard.governor):upper()@": "GOVERNOR",
+       "@i18n(widgets.dashboard.max_current):upper()@": "MAX CURRENT",
+       "@i18n(widgets.dashboard.min_voltage):upper()@": "MIN VOLTAGE",
+       "@i18n(widgets.dashboard.rpm):upper()@": "RPM",
+       "@i18n(widgets.dashboard.rpm_max):upper()@": "MAX RPM",
+       "@i18n(widgets.dashboard.timer):upper()@": "TIMER",
+       "@i18n(widgets.dashboard.voltage):upper()@": "VOLTAGE",
+       "@i18n(widgets.dashboard.warning)@": "Warning"
+      },
+      "de": {
+       "@i18n(theme.battery_tile)@": "Kachel \\\"Akku\\\"",
+       "@i18n(theme.signal):upper()@": "EMPFANG AUSSEN",
+       "@i18n(widgets.dashboard.battery):upper()@": "AKKU",
+       "@i18n(widgets.dashboard.current):upper()@": "STROM",
+       "@i18n(widgets.dashboard.governor):upper()@": "GOVERNOR",
+       "@i18n(widgets.dashboard.max_current):upper()@": "MAX. STROM",
+       "@i18n(widgets.dashboard.min_voltage):upper()@": "MIN. SPANNUNG",
+       "@i18n(widgets.dashboard.rpm):upper()@": "U/MIN",
+       "@i18n(widgets.dashboard.rpm_max):upper()@": "MAX. DREHZAHL",
+       "@i18n(widgets.dashboard.timer):upper()@": "TIMER",
+       "@i18n(widgets.dashboard.voltage):upper()@": "SPANNUNG",
+       "@i18n(widgets.dashboard.warning)@": "Warnung"
+      }
+     },
+     "partly": []
+    },
+    "snapshot/1.0.0": {
+     "texts": {
+      "en": {
+       "@i18n(theme.battery_tile)@": "Tile \\\"Battery\\\"",
+       "@i18n(theme.signal):upper()@": "SIGNAL QUALITY",
+       "@i18n(widgets.dashboard.battery):upper()@": "BATTERY",
+       "@i18n(widgets.dashboard.current):upper()@": "CURRENT",
+       "@i18n(widgets.dashboard.governor):upper()@": "GOVERNOR",
+       "@i18n(widgets.dashboard.max_current):upper()@": "MAX CURRENT",
+       "@i18n(widgets.dashboard.min_voltage):upper()@": "MIN VOLTAGE",
+       "@i18n(widgets.dashboard.rpm):upper()@": "RPM",
+       "@i18n(widgets.dashboard.rpm_max):upper()@": "MAX RPM",
+       "@i18n(widgets.dashboard.timer):upper()@": "TIMER",
+       "@i18n(widgets.dashboard.voltage):upper()@": "VOLTAGE",
+       "@i18n(widgets.dashboard.warning)@": "Warning"
+      },
+      "de": {
+       "@i18n(theme.battery_tile)@": "Kachel \\\"Akku\\\"",
+       "@i18n(theme.signal):upper()@": "EMPFANG AUSSEN",
+       "@i18n(widgets.dashboard.battery):upper()@": "AKKU",
+       "@i18n(widgets.dashboard.current):upper()@": "STROM",
+       "@i18n(widgets.dashboard.governor):upper()@": "GOVERNOR",
+       "@i18n(widgets.dashboard.max_current):upper()@": "MAX. STROM",
+       "@i18n(widgets.dashboard.min_voltage):upper()@": "MIN. SPANNUNG",
+       "@i18n(widgets.dashboard.rpm):upper()@": "U/MIN",
+       "@i18n(widgets.dashboard.rpm_max):upper()@": "MAX. DREHZAHL",
+       "@i18n(widgets.dashboard.timer):upper()@": "TIMER",
+       "@i18n(widgets.dashboard.voltage):upper()@": "SPANNUNG",
+       "@i18n(widgets.dashboard.warning)@": "Warnung"
+      }
+     },
+     "partly": []
+    },
+    "snapshot/0.3.0": {
+     "texts": {
+      "en": {
+       "@i18n(theme.battery_tile)@": "Tile \\\"Battery\\\"",
+       "@i18n(theme.signal):upper()@": "SIGNAL QUALITY",
+       "@i18n(widgets.dashboard.battery):upper()@": "BATTERY",
+       "@i18n(widgets.dashboard.current):upper()@": "CURRENT",
+       "@i18n(widgets.dashboard.governor):upper()@": "GOVERNOR",
+       "@i18n(widgets.dashboard.max_current):upper()@": "MAX CURRENT",
+       "@i18n(widgets.dashboard.min_voltage):upper()@": "MIN VOLTAGE",
+       "@i18n(widgets.dashboard.rpm):upper()@": "RPM",
+       "@i18n(widgets.dashboard.rpm_max):upper()@": "MAX RPM",
+       "@i18n(widgets.dashboard.timer):upper()@": "TIMER",
+       "@i18n(widgets.dashboard.voltage):upper()@": "VOLTAGE",
+       "@i18n(widgets.dashboard.warning)@": "Warning"
+      },
+      "de": {
+       "@i18n(theme.battery_tile)@": "Kachel \\\"Akku\\\"",
+       "@i18n(theme.signal):upper()@": "EMPFANG AUSSEN",
+       "@i18n(widgets.dashboard.battery):upper()@": "AKKU",
+       "@i18n(widgets.dashboard.current):upper()@": "STROM",
+       "@i18n(widgets.dashboard.governor):upper()@": "GOVERNOR",
+       "@i18n(widgets.dashboard.max_current):upper()@": "MAX. STROM",
+       "@i18n(widgets.dashboard.min_voltage):upper()@": "MIN. SPANNUNG",
+       "@i18n(widgets.dashboard.rpm):upper()@": "U/MIN",
+       "@i18n(widgets.dashboard.rpm_max):upper()@": "MAX. DREHZAHL",
+       "@i18n(widgets.dashboard.timer):upper()@": "TIMER",
+       "@i18n(widgets.dashboard.voltage):upper()@": "SPANNUNG",
+       "@i18n(widgets.dashboard.warning)@": "Warnung"
+      }
+     },
+     "partly": []
+    }
+   },
+   "maintained": true
+  }
+ ],
+ "suites": [
+  {
+   "tag": "release/1.0.0",
+   "contract": 1
+  },
+  {
+   "tag": "snapshot/1.0.0",
+   "contract": 1
+  },
+  {
+   "tag": "snapshot/0.3.0",
+   "contract": 1
+  },
+  {
+   "tag": "snapshot/0.2.1",
+   "contract": 0
+  }
+ ]
+}

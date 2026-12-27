@@ -1,0 +1,292 @@
+"""The build step that publishes the dashboard themes (tools/theme_index.py), on the fixture themes in
+test/themes. test/themes/themes.json is what it makes of them, and what the tests of the page and of the
+app start from; `python standalone/test_theme_index.py --write` makes it again."""
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+import zipfile
+import zlib
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURE = ROOT / "test" / "themes"
+sys.path.insert(0, str(ROOT / "tools"))
+import theme_index  # noqa: E402
+import themes  # noqa: E402
+
+COMMIT = "f" * 40
+NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+
+
+def repository():
+    base = FIXTURE / "repository"
+    return {path.relative_to(base).as_posix(): path.read_bytes() for path in base.rglob("*") if path.is_file()}
+
+
+def suites():
+    tables = {name: theme_index.load_table((FIXTURE / "suite" / f"{name}.lua").read_bytes()) for name in ("en", "de")}
+    return [dict(tag="release/1.0.0", contract=1, tables=tables), dict(tag="snapshot/1.0.0", contract=1, tables=tables),
+            dict(tag="snapshot/0.3.0", contract=1, tables=tables),
+            dict(tag="snapshot/0.2.1", contract=0, tables={})]
+
+
+def built(change=None, releases=None):
+    files = repository()
+    if change:
+        change(files)
+    return theme_index.build(files, COMMIT, suites() if releases is None else releases, NOW)
+
+
+TILES = "themes/demo-tiles/"
+
+
+class ThemeIndex(unittest.TestCase):
+    def test_the_fixture_is_what_the_build_makes_of_the_themes(self):
+        index, output, left_out = built()
+        self.assertEqual(json.loads((FIXTURE / "themes.json").read_text(encoding="utf-8")), index,
+                         "run python standalone/test_theme_index.py --write")
+        self.assertEqual(left_out, [])
+        self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later", "demo-tiles"])
+        self.assertEqual(output[f"themes/{COMMIT}/demo-tiles/radio/init.lua"], repository()[TILES + "radio/init.lua"], "published as it is")
+        self.assertFalse([path for path in output if "i18n" in path or "theme.json" in path], "only what the apps load")
+
+    def test_the_texts_of_the_suite_and_of_the_theme(self):
+        theme = {entry["id"]: entry for entry in built()[0]["themes"]}
+        texts = theme["demo-tiles"]["suites"]["snapshot/0.3.0"]
+        self.assertEqual(texts["partly"], [])
+        self.assertEqual(texts["texts"]["de"]["@i18n(widgets.dashboard.voltage):upper()@"], "SPANNUNG")
+        self.assertEqual(texts["texts"]["de"]["@i18n(theme.signal):upper()@"], "EMPFANG AUSSEN", "capitals as Python makes them")
+        self.assertEqual(texts["texts"]["de"]["@i18n(theme.battery_tile)@"], 'Kachel \\"Akku\\"', "escaped for a Lua string")
+        gauge = theme["demo-gauge"]["suites"]["snapshot/0.3.0"]
+        self.assertEqual(gauge["partly"], ["de"])
+        self.assertEqual(gauge["texts"]["de"], {"@i18n(theme.headspeed)@": "Headspeed", "@i18n( widgets.dashboard.rpm )@": "U/min"},
+                         "a text missing in German is the English one, the others stay German")
+        self.assertEqual(theme["demo-later"]["suites"], {}, "no release has the contract it needs")
+
+    def test_a_text_is_escaped_after_its_capitals(self):
+        self.assertEqual(theme_index.lua_text('a\\b "c"\nstraße', True, None, True), 'A\\\\B \\"C\\"\\nSTRASSE')
+        self.assertEqual(theme_index.lua_text("a\\nb", False, None, False), "a\\nb", "a text of the suite as its own build puts it in")
+
+    def test_a_text_the_release_has_not(self):
+        def change(files):
+            files[TILES + "radio/preflight.lua"] += b'-- "@i18n(widgets.dashboard.new_key)@"\n'
+        index, _, left_out = built(change)
+        tiles = next(theme for theme in index["themes"] if theme["id"] == "demo-tiles")
+        self.assertEqual(tiles["suites"]["snapshot/0.3.0"], {"missing": ["widgets.dashboard.new_key"]})
+        self.assertIn("demo-tiles for snapshot/0.3.0: texts the release has not: widgets.dashboard.new_key", left_out)
+
+    def test_each_broken_rule_leaves_that_theme_out_and_names_it(self):
+        def manifest(**values):
+            def change(files):
+                files[TILES + "theme.json"] = json.dumps(dict(json.loads(files[TILES + "theme.json"]), **values)).encode()
+            return change
+
+        def put(path, data):
+            return lambda files: files.__setitem__(TILES + path, data)
+
+        def drop(path):
+            return lambda files: files.pop(TILES + path)
+        png = repository()[TILES + "screenshots/preflight.png"]
+        head = b"IHDR" + struct.pack(">II", 30000, 30000) + png[24:29]
+        wide = png[:12] + head + struct.pack(">I", zlib.crc32(head)) + png[33:]
+        cases = {
+            "theme.json: schema": manifest(schema=2), "theme.json: id": manifest(id="other"), "theme.json: contract": manifest(contract=True),
+            "theme.json: name": manifest(name="a\nb"), "theme.json: version": manifest(version="1.0"), "theme.json: version ": manifest(version="٢.٠.٠"), "theme.json: status": manifest(status="new"),
+            "theme.json: maintainers": manifest(maintainers=["a b"]), "theme.json: suite.tested": manifest(suite={"tested": ["master"]}),
+            "theme.json: resolutions": manifest(resolutions=[]), "theme.json: description": manifest(description=""),
+            "theme.json: the key 'a' stands twice": put("theme.json", b'{"a": 1, "a": 2}'),
+            "theme.json cannot be read": put("theme.json", b"{"), "theme.json is missing": drop("theme.json"),
+            "radio/init.lua is missing": drop("radio/init.lua"), "radio/tiles.luac is neither a Lua file nor a PNG": put("radio/tiles.luac", b"x"),
+            "radio/installed.json is neither": put("radio/installed.json", b"{}"), "radio/installed.json/a.lua has a name": put("radio/installed.json/a.lua", b""),
+            "radio/Init.lua.crswap/a.lua has a name": put("radio/Init.lua.crswap/a.lua", b""), "radio/installed.json.crswap/a.png has a name": put("radio/installed.json.crswap/a.png", b""),
+            "radio/._init.lua has a name": put("radio/._init.lua", b""), "radio/.DS_Store/a.lua has a name": put("radio/.DS_Store/a.lua", b""),
+            "radio/help.html is neither": put("radio/help.html", b"<script>alert(1)</script>"), "radio/a.svg is neither": put("radio/a.svg", b"<svg/>"),
+            "theme.json cannot be read: 'utf-8'": put("theme.json", b'{"name": "\\ud800"}'), "theme.json cannot be read: ": put("theme.json", b"[" * 200000),
+            "radio/a.lua has a translation marker outside a double-quoted string": put("radio/a.lua", b"a = '@i18n(theme.signal)@'"),
+            "radio/b.lua has a translation marker outside a double-quoted string": put("radio/b.lua", b'a = [[ "@i18n(theme.signal)@" ]]'),
+            "radio/c.lua has a translation marker outside a double-quoted string": put("radio/c.lua", b'a = "\\@i18n(theme.signal)@"'),
+            "radio/ is too large": put("radio/big.png", bytes(301 * 1024)), "radio/ is too large ": lambda files: files.update({f"{TILES}radio/{i}.png": b"" for i in range(400)}), "radio/: Invalid": put("radio/con.lua", b""),
+            "radio/ is too large with its texts": lambda files: files.update({TILES + "radio/many.lua": b'a = "@i18n(theme.signal)@"\n' * 6000,
+                                                                              TILES + "i18n/en.json": json.dumps({"signal": "x" * 200, "battery_tile": "y"}).encode(), TILES + "i18n/de.json": b"{}"}),
+            "radio/: Duplicate": put("radio/INIT.lua", b""), "radio/a.lua is not UTF-8 text": put("radio/a.lua", b"\xff"),
+            "radio/a.lua has a translation marker of another form": put("radio/a.lua", b'"@i18n(a.b):lower()@"'),
+            "screenshots/preflight.png": put("screenshots/preflight.png", png[:20]), "screenshots/inflight.png": drop("screenshots/inflight.png"),
+            "screenshots/postflight.png": put("screenshots/postflight.png", png + bytes(301 * 1024)),
+            "screenshots/preflight.png ": put("screenshots/preflight.png", wide), "screenshots/preflight.png  ": put("screenshots/preflight.png", png[:-12]),
+            "radio/f.lua has a translation marker of another form": put("radio/f.lua", b'"@i18n(theme.signal)@i18n(theme.signal)@"'),
+            "A text of the theme is missing": lambda files: files.update({TILES + "i18n/en.json": b'{"signal": "x@i", "battery_tile": "y"}', TILES + "i18n/de.json": b"{}",
+                                                                       TILES + "radio/g.lua": b'"@i18n(theme.signal)@18n"'}),
+            "radio/STATUS.LUA has a translation marker of another form": put("radio/STATUS.LUA", b'"@i18n(a.b):lower()@"'),
+            "radio/d.lua has a translation marker outside a double-quoted string": put("radio/d.lua", b"-- a comment\rx = '@i18n(theme.signal)@'"),
+            "radio/e.lua has a translation marker outside a double-quoted string": put("radio/e.lua", b'a = "\\1@i18n(theme.signal)@"'),
+            "Invalid list ": put("radio/gr\u00f6\u00dfe.png", b""),
+            "i18n/en.json is missing": drop("i18n/en.json"), "i18n/readme.txt is not a language file": put("i18n/readme.txt", b""),
+            "i18n/de.json: the key 'Signal'": put("i18n/de.json", b'{"Signal": "x"}'),
+            "i18n/de.json: the key 'signal' stands twice": put("i18n/de.json", b'{"signal": "x", "signal": "y"}'),
+            "i18n/de.json: the text of signal": put("i18n/de.json", b'{"signal": "@i18n(app.loading)@"}'),
+            "i18n/de.json has keys that en.json has not: extra": put("i18n/de.json", b'{"extra": "x"}'),
+        }
+        for reason, change in cases.items():
+            with self.subTest(reason):
+                index, output, left_out = built(change)
+                self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later"])
+                self.assertTrue(left_out[0].startswith("demo-tiles: " + reason.strip()), left_out)
+                self.assertFalse([path for path in output if "/demo-tiles/" in path])
+
+    def test_strings_as_lua_reads_them(self):
+        for source in (b'"a \\z\n   @i18n(a.b)@"', b'"a\\\r\n@i18n(a.b)@"', b'"\\\\@i18n(a.b)@"', b'"\\123@i18n(a.b)@"', b"x = 'it\\'s' .. \"@i18n(a.b)@\"", b'-- "@i18n(a.b)@"', b'"\\\\1@i18n(a.b)@"',
+                       b'"\\\\x4@i18n(a.b)@"', b'"\\\\u{4@i18n(a.b)@"', b'"\\x4F@i18n(a.b)@"', b'"\\u{41}@i18n(a.b)@"'):
+            with self.subTest(source):
+                self.assertEqual(list(theme_index.read_markers({"a.lua": source})), ["@i18n(a.b)@"])
+
+    def test_a_text_is_no_part_of_an_escape(self):
+        for escape in (b"\\", b"\\1", b"\\12", b"\\x", b"\\x4", b"\\\\\\xF", b"\\u{", b"\\u{1f"):
+            with self.subTest(escape), self.assertRaisesRegex(theme_index.Rejected, "outside a double-quoted string"):
+                theme_index.read_markers({"a.lua": b'"' + escape + b'@i18n(a.b)@"'})
+
+    def test_any_text_is_read_in_one_pass(self):
+        # In a process of its own, since nothing in this one could end it.
+        script = r"""
+import theme_index
+for start, part in (('"', r"\z"), ("'", r"\z "), ('"', r'\"'), ('"', "\\"), ("", "--[[\n"), ("", "[["), ("[==[", "]="), ("", '"@i18n(a.b)@"\n'), ("--", "@i18n(a.b)@"), ("--\U0001f681", "@i18n(a.b)@1")):
+    text = start + part * (theme_index.MAX_RADIO // len(part))
+    theme_index.read_markers({"a.lua": text.encode()})
+print("read")"""
+        done = subprocess.run([sys.executable, "-c", script], cwd=ROOT / "tools", capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.stdout.strip(), done.stderr), ("read", ""))
+
+    def test_what_has_no_end_is_no_place_for_a_text(self):
+        for source in (b'"@i18n(a.b)@\n', b'x = "a\\z\n@i18n(a.b)@', b"--[[ @i18n(a.b)@\n", b"[[ '\n\"@i18n(a.b)@\""):
+            with self.subTest(source), self.assertRaisesRegex(theme_index.Rejected, "outside a double-quoted string"):
+                theme_index.read_markers({"a.lua": source})
+
+    def test_a_list_that_would_be_too_large(self):
+        with patch.object(theme_index, "MAX_INDEX", 64 * 1024 + 4000):
+            index, output, left_out = built()
+        self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later"])
+        self.assertEqual(left_out, ["demo-tiles: the list would become too large"])
+        self.assertFalse([path for path in output if "/demo-tiles/" in path])
+
+    def test_the_last_list_is_kept_when_a_new_one_cannot_be_made(self):
+        index, output, _ = built()
+        def published(url, limit, timeout=20):
+            path = url.removeprefix(theme_index.ADDRESS)
+            return json.dumps(index).encode() if path == "themes.json" else output[path]
+        with tempfile.TemporaryDirectory() as directory, patch.object(themes, "fetch", published), patch("sys.argv", ["theme_index.py", "--out", directory]), \
+                patch.object(theme_index.GitHub, "themes", side_effect=OSError("no answer")), patch("builtins.print") as said:
+            theme_index.main()
+            self.assertEqual(json.loads((Path(directory) / "themes.json").read_text(encoding="utf-8")), index)
+            for path, data in output.items():
+                self.assertEqual((Path(directory) / path).read_bytes(), data)
+        self.assertTrue(said.call_args_list[0].args[0].startswith("::warning title=Dashboard themes::No new list (no answer)"))
+
+    def test_an_archive_that_is_too_large_is_not_unpacked(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("x/a", bytes(1000))
+            bundle.writestr("x/b", bytes(1000))
+        self.assertEqual(theme_index.read_archive(archive.getvalue(), "x/"), {"a": bytes(1000), "b": bytes(1000)})
+        for limit, value in (("MAX_UNPACKED", 1999), ("MAX_ENTRIES", 1)):
+            with self.subTest(limit), patch.object(theme_index, limit, value), patch.object(zipfile.ZipFile, "read", side_effect=AssertionError("unpacked")), \
+                    self.assertRaisesRegex(ValueError, "too large"):
+                theme_index.read_archive(archive.getvalue(), "x/")
+        # An entry that names a smaller size than it has gives no more than that.
+        data = archive.getvalue().replace(struct.pack("<I", 1000), struct.pack("<I", 10)).replace(struct.pack("<I", zlib.crc32(bytes(1000))), struct.pack("<I", zlib.crc32(bytes(10))))
+        self.assertEqual(theme_index.read_archive(data, "x/"), {"a": bytes(10), "b": bytes(10)})
+
+    def test_what_the_apps_refuse_costs_only_that_theme(self):
+        def change(files):
+            files[TILES + "radio/" + "a" * 201 + ".lua"] = b""
+        def contract(files):
+            files[TILES + "theme.json"] = files[TILES + "theme.json"].replace(b'"contract": 1', b'"contract": 9007199254740993')
+        for work in (change, contract):
+            index, _, left_out = built(work)
+            self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later"])
+            self.assertEqual(left_out, ["demo-tiles: Invalid list of themes."])
+
+    def test_who_maintains_a_theme(self):
+        def marked(data):
+            index, _, left_out = built(lambda files: files.pop("maintained.json") if data is None else files.update({"maintained.json": data}))
+            return [theme["id"] for theme in index["themes"] if theme["maintained"]], left_out
+        self.assertEqual(marked(b'["demo-later", "demo-tiles"]'), (["demo-later", "demo-tiles"], []))
+        self.assertEqual(marked(b"[]"), ([], []))
+        self.assertEqual(marked(None), ([], []), "without the file no theme is marked")
+        self.assertEqual(marked(b'["demo-tiles", "no-such-theme"]'), (["demo-tiles"], ["maintained.json names no-such-theme, which is no theme"]))
+        for data in (b"", b"[", b"\xff", b'"demo-tiles"', b'{"demo-tiles": true}', b'["demo-tiles", 1]', b'["demo-tiles", "../x"]', b"null", b"[" * 200000):
+            with self.subTest(data[:30]):
+                found, left_out = marked(data)
+                self.assertEqual(found, [], "never the other way round")
+                self.assertTrue(left_out[0].startswith("maintained.json ") and left_out[0].endswith("no theme is marked as maintained by Rotorflight"), left_out)
+
+        def itself(files):
+            files.pop("maintained.json")
+            files[TILES + "theme.json"] = json.dumps(dict(json.loads(files[TILES + "theme.json"]), maintained=True)).encode()
+        self.assertFalse(any(theme["maintained"] for theme in built(itself)[0]["themes"]), "a theme cannot mark itself")
+
+    def test_an_empty_text_of_the_suite_is_the_english_one(self):
+        releases = suites()
+        releases[2]["tables"] = dict(releases[2]["tables"], de={"widgets": {"dashboard": dict(releases[2]["tables"]["de"]["widgets"]["dashboard"], voltage="")}})
+        tiles = next(theme for theme in built(releases=releases)[0]["themes"] if theme["id"] == "demo-tiles")["suites"]["snapshot/0.3.0"]
+        self.assertEqual((tiles["partly"], tiles["texts"]["de"]["@i18n(widgets.dashboard.voltage):upper()@"]), (["de"], "VOLTAGE"))
+
+    def test_an_empty_repository_is_an_empty_list(self):
+        index, output, left_out = theme_index.build({"README.md": b"", "themes/.gitkeep": b""}, COMMIT, suites(), NOW)
+        self.assertEqual((index["themes"], output, left_out), ([], {}, []))
+
+    def test_reading_the_public_repositories(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for path, data in repository().items():
+                bundle.writestr(f"rotorflight-lua-edgetx-suite-themes-{COMMIT}/{path}", data)
+            link = zipfile.ZipInfo(f"rotorflight-lua-edgetx-suite-themes-{COMMIT}/{TILES}radio/link.lua")
+            link.external_attr = 0o120777 << 16
+            bundle.writestr(link, "/etc/passwd")
+        suite = "https://raw.githubusercontent.com/rotorflight/rotorflight-lua-edgetx-suite/refs/tags/"
+        rows = [dict(tag_name=tag, draft=draft, published_at=date) for tag, draft, date in
+                (("snapshot/0.3.0", False, "2026-10-01"), ("release/1.0.0", False, "2026-12-01"), ("release/9.9.9", True, "2026-12-02"), ("other", False, "2026-12-03"))]
+        answers = {
+            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite-themes/commits/HEAD": json.dumps({"sha": COMMIT}).encode(),
+            f"https://codeload.github.com/rotorflight/rotorflight-lua-edgetx-suite-themes/zip/{COMMIT}": archive.getvalue(),
+            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/releases?per_page=100&page=1": json.dumps(rows[:1] + 99 * [dict(rows[0], draft=True)]).encode(),
+            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/releases?per_page=100&page=2": json.dumps(rows[1:]).encode(),
+            suite + "release/1.0.0/src/rfsuite/widgets/dashboard/theme_api.lua": b"-- the version\nlocal CONTRACT = 1\n\nlocal M = {}\n",
+            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/git/trees/release/1.0.0:src/rfsuite/i18n":
+                json.dumps({"tree": [{"path": name} for name in ("de.lua", "en.lua", "init.lua")]}).encode(),
+            **{f"{suite}release/1.0.0/src/rfsuite/i18n/{name}.lua": (FIXTURE / "suite" / f"{name}.lua").read_bytes() for name in ("en", "de")},
+        }
+        lost = [ConnectionError("lost")]
+
+        def get(url, limit, timeout):
+            if lost:
+                raise lost.pop()
+            if url not in answers:
+                raise HTTPError(url, 404, "Not Found", None, None)
+            return answers[url]
+        source = theme_index.GitHub(get, pauses=(0,))
+        files, commit = source.themes()
+        self.assertEqual((files, commit), (repository(), COMMIT), "a link is not taken for a file")
+        found = source.suites()
+        self.assertEqual([(entry["tag"], entry["contract"], sorted(entry["tables"])) for entry in found],
+                         [("release/1.0.0", 1, ["de", "en"]), ("snapshot/0.3.0", 0, [])])
+        with tempfile.TemporaryDirectory() as directory:
+            index, output, _ = theme_index.build(files, commit, found, NOW)
+            theme_index.write(Path(directory), index, output)
+            self.assertEqual(json.loads((Path(directory) / "themes.json").read_text(encoding="utf-8")), index)
+            for theme in index["themes"]:
+                for entry in theme["files"]:
+                    self.assertEqual((Path(directory) / "themes" / commit / theme["id"] / "radio" / entry["path"]).stat().st_size, entry["size"])
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--write"]:
+        text = json.dumps(built()[0], ensure_ascii=False, indent=1) + "\n"
+        (FIXTURE / "themes.json").write_text(text, encoding="utf-8", newline="\n")
+    else:
+        unittest.main()

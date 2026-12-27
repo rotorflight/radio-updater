@@ -15,6 +15,8 @@ Open http://localhost:8125/ in a Chromium-based browser. The browser treats `htt
 
 `npm run catalog:sync -- --locale=en` limits the catalogue to English and language-independent files.
 
+`python tools/theme_index.py` adds the list of dashboard themes to `dist/`. In a new `dist/` without it, the page says that the list could not be loaded once the themes are switched on.
+
 ## Desktop app
 
 Requires Python 3.14 with Tkinter. The catalogue is generated with Node.js; the Python packages go into their own environment:
@@ -46,4 +48,4 @@ npm run test:browser -- chrome
 npm run test:desktop
 ```
 
-The tests run on temporary file systems. The browser tests need a generated catalogue and an installed browser. `test/selection-cases.json` holds the cases that the web page and the desktop app both have to pass for what a package row offers and preselects and for why nothing can be installed; `test/step-cases.json` holds those for the steps of an installation.
+The tests run on temporary file systems. The browser tests need a generated catalogue and an installed browser. `test/selection-cases.json` holds the cases that the web page and the desktop app both have to pass for what a package row offers and preselects and for why nothing can be installed; `test/step-cases.json` holds those for the steps of an installation, and `test/theme-cases.json` those for the dashboard themes. The fixture themes are in `test/themes/`; after a change to them or to `tools/theme_index.py`, `python standalone/test_theme_index.py --write` makes `test/themes/themes.json` again.

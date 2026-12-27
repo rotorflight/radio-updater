@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "demo-gauge",
+  "name": "Demo Gauge",
+  "description": "One large arc for the headspeed, made with the template for the updater's tests.",
+  "version": "0.9.2",
+  "maintainers": ["Example"],
+  "contract": 1,
+  "suite": { "tested": ["snapshot/0.2.1"] },
+  "resolutions": ["800x480", "480x320"],
+  "languages": ["en"],
+  "licence": "GPL-3.0-only"
+}
