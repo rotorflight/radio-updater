@@ -131,6 +131,13 @@ test("whether a file is still there is asked of the card, not of the listing mad
   await assert.rejects(recognise(card), { name: "NotReadableError" });
 });
 
+test("the desktop app's build record alone is no installed package", async () => {
+  const { packages, leftovers } = await recognise(await countingCard({ "RADIO/radio.yml": "board: tx15\n", "SCRIPTS/RF2/rotorflight-build.json": "{}" }));
+  assert.deepEqual([packages, leftovers], [[], ["SCRIPTS/RF2"]]);
+  const ethos = await recognise(await countingCard({ "sdcard.cpuid": "", "scripts/rfsuite/rotorflight-build.json": "{}" }));
+  assert.deepEqual([ethos.packages, ethos.leftovers], [[], ["scripts/rfsuite"]]);
+});
+
 test("a ui.lua that names no version is no installed package without an rf2.lua", async () => {
   const info = await recognise(await countingCard({ ...withoutScripts, "SCRIPTS/RF2/ui.lua": "-- the pilot's own" }));
   assert.equal(taken(info, "lua-scripts"), null);

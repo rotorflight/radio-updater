@@ -156,11 +156,32 @@ class CardCalls(unittest.TestCase):
                 ("a folder without a version", {**FIELD_CARD, oldest + "/readme.txt": "old"}, [oldest]),
                 ("the new folder without a version", {"RADIO/radio.yml": "board: tx15\n", core + "/notes.txt": "old", oldest + "/readme.txt": "old"}, [core, oldest]),
                 ("scripts without a version", {"RADIO/radio.yml": "board: tx15\n", "SCRIPTS/RF2/notes.txt": "old"}, ["SCRIPTS/RF2"]),
-                ("a build record alone names the scripts as installed", {"RADIO/radio.yml": "board: tx15\n", "SCRIPTS/RF2/rotorflight-build.json": json.dumps(RECORD)}, []),
+                ("a build record alone", {"RADIO/radio.yml": "board: tx15\n", "SCRIPTS/RF2/rotorflight-build.json": json.dumps(RECORD)}, ["SCRIPTS/RF2"]),
                 ("nothing old on Ethos", FIELD_ETHOS, []),
-                ("a folder without the suite on Ethos", {"sdcard.cpuid": "", "scripts/rfsuite/notes.txt": "old"}, ["scripts/rfsuite"])):
+                ("a folder without the suite on Ethos", {"sdcard.cpuid": "", "scripts/rfsuite/notes.txt": "old"}, ["scripts/rfsuite"]),
+                ("a build record alone on Ethos", {"sdcard.cpuid": "", "scripts/rfsuite/rotorflight-build.json": json.dumps(dict(RECORD, layout="ethos-source",
+                 repository="rotorflight/rotorflight-lua-ethos-suite"))}, ["scripts/rfsuite"])):
             with self.subTest(name):
-                self.assertEqual(recognise(self.card(files))["leftovers"], expected)
+                info = recognise(self.card(files))
+                self.assertEqual(info["leftovers"], expected)
+                if "record" in name:
+                    self.assertEqual(info["packages"], {}, "it names the build of a package that is there")
+
+    def test_an_early_build_whose_version_file_cannot_be_read_is_known_by_its_record(self):
+        store = self.card({"RADIO/radio.yml": "board: tx15\n", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0-master-aaaaaaaaaaaa"',
+                           "SCRIPTS/RF2/rotorflight-build.json": json.dumps(dict(RECORD, layout="rf2-legacy", version="2.2.0-master-aaaaaaaaaaaa"))})
+        plain, readable = store.read, {"ui.lua": False, "rotorflight-build.json": True}
+
+        def read(path):
+            if not readable.get(path.rsplit("/", 1)[-1], True):
+                raise OSError("not readable")
+            return plain(path)
+        with patch.object(store, "read", read):
+            info = recognise(store)
+            self.assertEqual((info["packages"], info["leftovers"]), ({"lua-scripts": ("2.2.0-master-aaaaaaaaaaaa", "en")}, []))
+            readable["rotorflight-build.json"] = False
+            info = recognise(store)
+            self.assertEqual((info["packages"], info["uncertain"], info["leftovers"]), ({}, set(), ["SCRIPTS/RF2"]), "without it nothing says so")
 
     def test_a_ui_lua_that_names_no_version_is_no_installed_package_without_an_rf2_lua(self):
         store = self.card({**{name: text for name, text in FIELD_CARD.items() if name != "SCRIPTS/RF2/rf2.lua"}, "SCRIPTS/RF2/ui.lua": "-- the pilot's own"})

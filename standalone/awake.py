@@ -37,7 +37,6 @@ def _command(command, refused):
         code = process.wait()
         if code > 0 or not released.is_set():  # ended by itself, also just before a short action; killed is below 0
             refused(OSError(f"{command[0]}: {code}"))
-    threading.Thread(target=watch, name="awake", daemon=True).start()
 
     def release():
         released.set()
@@ -45,6 +44,11 @@ def _command(command, refused):
             process.kill()
         finally:
             process.stdin.close()
+    try:
+        threading.Thread(target=watch, name="awake", daemon=True).start()
+    except RuntimeError:  # no thread to be had; the caller gets no way to end it
+        release()
+        raise
     return release
 
 

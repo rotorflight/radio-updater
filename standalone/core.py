@@ -1412,7 +1412,14 @@ def recognise(store, stop=None):
         "lua-scripts": ["SCRIPTS/RF2"] if system == "EdgeTX" else [],
         "ethos-suite": ["scripts/rfsuite"] if system == "Ethos" else [],
     }
+    # A record names the build of an installed package; alone it is previous code. A ui.lua that cannot be read may
+    # be the version file of an early build, and then the record says so.
+    named = set(packages)
+    if system == "EdgeTX" and legacy_text == UNREADABLE:
+        named.add("lua-scripts")
     for package, directories in roots.items():
+        if package not in named:
+            continue
         labels = []
         for directory in directories:
             if card.known(directory) in (None, "file"):

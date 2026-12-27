@@ -52,6 +52,10 @@ class Awake(unittest.TestCase):
         def refuse(error):
             refused.append(str(error))
             told.set()
+        if fail == "thread":
+            no_thread = patch("awake.threading.Thread.start", side_effect=RuntimeError("can't start new thread"))
+            no_thread.start()
+            self.addCleanup(no_thread.stop)
         kernel = SimpleNamespace(kernel32=SimpleNamespace(SetThreadExecutionState=state))
         with patch.object(sys, "platform", system), patch.object(ctypes, "windll", kernel, create=True), patch("awake.subprocess.Popen", start):
             try:
@@ -95,6 +99,10 @@ class Awake(unittest.TestCase):
                 _, states, refused = self.held(system, **options)
                 self.assertIn("the action", states, "it is done all the same")
                 self.assertEqual(refused, [said])
+
+    def test_a_command_nobody_can_watch_is_ended(self):
+        started, states, refused = self.held("linux", fail="thread")
+        self.assertEqual((started[0].calls, states, refused), (["kill", "close"], ["the action"], ["can't start new thread"]))
 
     def test_the_packaged_apps_libraries_are_not_for_the_systems_command(self):
         for environment, expected in (({"LD_LIBRARY_PATH": "/app", "LD_LIBRARY_PATH_ORIG": "/own"}, "/own"), ({"LD_LIBRARY_PATH": "/app"}, None)):
