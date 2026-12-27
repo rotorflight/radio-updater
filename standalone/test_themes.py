@@ -65,7 +65,7 @@ class Shared(unittest.TestCase):
         for case in CASES["releases"]:
             with self.subTest(case["name"]):
                 found = case["installed"] and (case["installed"]["version"], case["installed"]["language"])
-                self.assertEqual(themes.suite_release(INDEX, found), case["suite"])
+                self.assertEqual(themes.suite_release(INDEX, found, (case["installed"] or {}).get("uncertain", False)), case["suite"])
 
     def test_the_files_on_the_card(self):
         for case in CASES["cards"]:
@@ -430,7 +430,7 @@ class Writing(unittest.TestCase):
             if path == LOCALE:
                 raise OSError("bad sector")
             return plain(store, path)
-        with patch.object(CardStore, "read", read), self.assertRaisesRegex(ValueError, "could not be read"):
+        with patch.object(CardStore, "read", read), self.assertRaisesRegex(ValueError, "Not everything about RFSuite on the card could be read"):
             self.installer().install(INDEX, TILES, suite(language="en"), prepared(on=suite(language="en")), None)
 
     def test_a_yes_is_for_the_installation_the_pilot_was_shown(self):
@@ -1043,6 +1043,28 @@ class Panel(Window):
         self.settle(lambda: self.app.themes.index is not None)
         self.assertIn("There are no themes to install yet.", self.words())
         self.assertIn("This list is from 2026-01-02. Newer themes may be missing.", self.words())
+
+    def test_beside_a_suite_that_cannot_be_read_whole_a_theme_is_only_removed(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.installed(path, "demo-tiles", version="1.0.0")
+        plain = CardStore.read
+
+        def read(store, name):
+            if name == LOCALE:
+                raise OSError("bad sector")
+            return plain(store, name)
+        with patch.object(CardStore, "read", read):
+            self.app.select_card(path)
+        self.turn_on()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual(self.rows(), [["Demo Tiles", "1.0.0", "Installed"]], "no update is offered")
+        self.assertTrue(any(word.startswith("Not everything about RFSuite on the card could be read") for word in self.words()))
+        self.click(self.app.themes.panel, "Demo Tiles")
+        self.assertEqual(self.buttons(), ["Remove"])
+        self.app.themes.close()
+        self.app.themes.choose()
+        self.click(self.page(), "Demo Gauge")
+        self.assertNotIn("Install", self.buttons())
 
     def test_an_installation_the_pilot_has_not_seen_is_not_removed(self):
         path = self.card(dict(CARD, **SUITE_ON_CARD))

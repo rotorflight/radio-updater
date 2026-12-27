@@ -282,7 +282,7 @@ test("themes: a yes ends when the reason for the question is gone, and a suite t
   await assert.rejects(installTheme(mine, index, tiles, DE, files, seen), /folder has changed/, "no writer of ours was there");
   const blind = await pilotCard(), plain = blind.read.bind(blind);
   blind.read = async (path) => { if (path === LOCALE) throw new DOMException("bad sector", "NotReadableError"); return plain(path); };
-  await assert.rejects(installTheme(blind, index, tiles, EN, await prepared(tiles, EN)), /could not be read/);
+  await assert.rejects(installTheme(blind, index, tiles, EN, await prepared(tiles, EN)), /Not everything about RFSuite on the card could be read/);
 });
 
 test("themes: a yes is for the installation the pilot was shown", async () => {

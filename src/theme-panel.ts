@@ -133,6 +133,7 @@ export class ThemePanel {
     if (this.unreadable) return this.unreadable;
     const suite = session.card.packages.find((entry) => entry.id === "edgetx-suite");
     if (!suite) return t("themes.noSuite");
+    if (suite.uncertain) return t("themes.uncertainSuite");
     return this.suite() ? "" : t("themes.otherSuite", { version: suite.version ?? t("packages.unknown") });
   }
 

@@ -374,6 +374,7 @@
  "themes.note.language": "RFSuite has another language now",
  "themes.noCard": "Choose the radio card first to install a theme.",
  "themes.noSuite": "RFSuite for EdgeTX is not on the card. Install it first, then a theme.",
+ "themes.uncertainSuite": "Not everything about RFSuite on the card could be read, for example its language. Until it can, no theme can be installed.",
  "themes.otherSuite": "RFSuite {version} on the card is not a published version. Themes can only be installed with a published one.",
  "themes.install": "Install",
  "themes.update": "Update",

@@ -214,8 +214,11 @@ class ThemePanel:
             panel.draw()
         self.in_background(lambda: load_index(self.address, self.still), done)
 
+    def uncertain(self):
+        return "edgetx-suite" in self.app.info["uncertain"]
+
     def suite(self):
-        return suite_release(self.index, self.found) if self.index and self.edgetx() and self.installed is not None else None
+        return suite_release(self.index, self.found, self.uncertain()) if self.index and self.edgetx() and self.installed is not None else None
 
     def reason(self):
         """Why no theme can be installed on this card, "" when one can."""
@@ -229,6 +232,8 @@ class ThemePanel:
             return self.unreadable
         if not self.found:
             return t("themes.noSuite")
+        if self.uncertain():
+            return t("themes.uncertainSuite")
         return "" if self.suite() else t("themes.otherSuite", version=self.found[0] or t("packages.unknown"))
 
     def themes(self):

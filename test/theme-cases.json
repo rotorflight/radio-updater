@@ -16,6 +16,7 @@
   { "name": "a release without the contract", "installed": { "version": "0.2.1", "language": "en" }, "suite": { "tag": "snapshot/0.2.1", "contract": 0, "language": "en" } },
   { "name": "built from a branch", "installed": { "version": "0.3.1-master-0123456789ab", "language": "en" }, "suite": null },
   { "name": "a version that could not be read", "installed": { "version": null, "language": "en" }, "suite": null },
+  { "name": "a language that could not be read", "installed": { "version": "0.3.0", "language": null, "uncertain": true }, "suite": null },
   { "name": "no suite", "installed": null, "suite": null }
  ],
  "offers": [

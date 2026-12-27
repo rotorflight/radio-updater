@@ -104,11 +104,11 @@ def suite_on_card(store, installed):
     return installed
 
 
-def suite_release(index, installed):
-    """The suite on the card among the published releases, None when it is none of them (built from a branch, or
-    its version could not be read). `installed`: (version, language) or None. A number published both as a release
-    and as a snapshot is the release."""
-    if not installed or not installed[0]:
+def suite_release(index, installed, uncertain=False):
+    """The suite on the card among the published releases, None when it is none of them (built from a branch, or not
+    everything about it could be read). `installed`: (version, language) or None; `uncertain`: recognise() says so
+    of it. A number published both as a release and as a snapshot is the release."""
+    if not installed or not installed[0] or uncertain:
         return None
     for tag in ("release/" + installed[0], "snapshot/" + installed[0]):
         for suite in index["suites"]:
@@ -395,7 +395,7 @@ class ThemeInstaller:
             raise ValueError("Finish or cancel the existing updater transaction first.")
         if suite:  # another updater may have changed it since
             if "edgetx-suite" in card["uncertain"]:
-                raise ValueError("The version or language of RFSuite on the card could not be read. Read the card again.")
+                raise ValueError("Not everything about RFSuite on the card could be read. Read the card again.")
             now = suite_release(index, suite_on_card(self.store, card["packages"].get("edgetx-suite")))
             if not now or (now["tag"], now["language"]) != (suite["tag"], suite["language"]):
                 raise ValueError("RFSuite on the card has changed. Read the card again.")

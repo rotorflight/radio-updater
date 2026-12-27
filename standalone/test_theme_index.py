@@ -141,9 +141,15 @@ class ThemeIndex(unittest.TestCase):
                 self.assertFalse([path for path in output if "/demo-tiles/" in path])
 
     def test_strings_as_lua_reads_them(self):
-        for source in (b'"a \\z\n   @i18n(a.b)@"', b'"a\\\r\n@i18n(a.b)@"', b'"\\\\@i18n(a.b)@"', b'"\\123@i18n(a.b)@"', b"x = 'it\\'s' .. \"@i18n(a.b)@\"", b'-- "@i18n(a.b)@"', b'"\\\\1@i18n(a.b)@"'):
+        for source in (b'"a \\z\n   @i18n(a.b)@"', b'"a\\\r\n@i18n(a.b)@"', b'"\\\\@i18n(a.b)@"', b'"\\123@i18n(a.b)@"', b"x = 'it\\'s' .. \"@i18n(a.b)@\"", b'-- "@i18n(a.b)@"', b'"\\\\1@i18n(a.b)@"',
+                       b'"\\\\x4@i18n(a.b)@"', b'"\\\\u{4@i18n(a.b)@"', b'"\\x4F@i18n(a.b)@"', b'"\\u{41}@i18n(a.b)@"'):
             with self.subTest(source):
                 self.assertEqual(list(theme_index.read_markers({"a.lua": source})), ["@i18n(a.b)@"])
+
+    def test_a_text_is_no_part_of_an_escape(self):
+        for escape in (b"\\", b"\\1", b"\\12", b"\\x", b"\\x4", b"\\\\\\xF", b"\\u{", b"\\u{1f"):
+            with self.subTest(escape), self.assertRaisesRegex(theme_index.Rejected, "outside a double-quoted string"):
+                theme_index.read_markers({"a.lua": b'"' + escape + b'@i18n(a.b)@"'})
 
     def test_any_text_is_read_in_one_pass(self):
         # In a process of its own, since nothing in this one could end it.
@@ -180,6 +186,20 @@ print("read")"""
             for path, data in output.items():
                 self.assertEqual((Path(directory) / path).read_bytes(), data)
         self.assertTrue(said.call_args_list[0].args[0].startswith("::warning title=Dashboard themes::No new list (no answer)"))
+
+    def test_an_archive_that_is_too_large_is_not_unpacked(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("x/a", bytes(1000))
+            bundle.writestr("x/b", bytes(1000))
+        self.assertEqual(theme_index.read_archive(archive.getvalue(), "x/"), {"a": bytes(1000), "b": bytes(1000)})
+        for limit, value in (("MAX_UNPACKED", 1999), ("MAX_ENTRIES", 1)):
+            with self.subTest(limit), patch.object(theme_index, limit, value), patch.object(zipfile.ZipFile, "read", side_effect=AssertionError("unpacked")), \
+                    self.assertRaisesRegex(ValueError, "too large"):
+                theme_index.read_archive(archive.getvalue(), "x/")
+        # An entry that names a smaller size than it has gives no more than that.
+        data = archive.getvalue().replace(struct.pack("<I", 1000), struct.pack("<I", 10)).replace(struct.pack("<I", zlib.crc32(bytes(1000))), struct.pack("<I", zlib.crc32(bytes(10))))
+        self.assertEqual(theme_index.read_archive(data, "x/"), {"a": bytes(10), "b": bytes(10)})
 
     def test_what_the_apps_refuse_costs_only_that_theme(self):
         def change(files):

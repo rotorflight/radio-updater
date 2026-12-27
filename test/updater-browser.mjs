@@ -1319,6 +1319,19 @@ try {
       check(await panel.isHidden(), "switched off, the dialog goes with the panel");
       await seed(page, { [build]: "0123456789abcdef-0.3.0\n" }); await tick(true); await chooseCard(); await row("demo-tiles").waitFor(); // the list is there too
 
+      // With an RFSuite whose language cannot be read nothing is offered that the writer would refuse: there is an update.
+      await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.map((theme) => ({ ...theme, version: "5.0.0" })) }); await again();
+      check(await all.count() === 1, "two themes have an update");
+      await page.evaluate(() => {
+        window.readFile = FileSystemFileHandle.prototype.getFile;
+        FileSystemFileHandle.prototype.getFile = function () { return this.name === "system_locale.lua" ? Promise.reject(new DOMException("bad sector", "NotReadableError")) : window.readFile.call(this); };
+      });
+      await chooseCard();
+      check(same(await rows(), ["demo-gauge: 4.0.0, Installed", "demo-tiles: 4.0.0, Installed"]) && await all.count() === 0 && (await panel.textContent()).includes(EN["themes.uncertainSuite"]), "beside an RFSuite whose language cannot be read, the page says so");
+      await row("demo-tiles").locator(".theme-open").click();
+      check((await top.locator("p.muted").textContent()) === EN["themes.uncertainSuite"] && same(await actions(), ["Remove"]), "and a theme can only be removed"); await closeAll();
+      await page.evaluate(() => { FileSystemFileHandle.prototype.getFile = window.readFile; }); await chooseCard(); await row("demo-tiles").waitFor();
+
       // One that is no longer in the list, and the removal.
       await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.filter((theme) => theme.id !== "demo-tiles") }); await again();
       check(same(await rows(), ["demo-gauge: 4.0.0, Up to date", "demo-tiles: 4.0.0, No longer offered"]), "a theme that is no longer offered stays on the page");

@@ -56,6 +56,8 @@ KINDS = (".lua", ".png")
 MAX_FILES = 400
 MAX_TEXT = 200
 MAX_ARCHIVE = 256 * 1024 * 1024
+MAX_UNPACKED = 512 * 1024 * 1024
+MAX_ENTRIES = 100000
 
 # The two forms a theme may use. A key of the theme's own begins with "theme."; every other one is the suite's.
 MARKER = re.compile(r"@i18n\(\s*([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*\)(:upper\(\))?@")
@@ -162,6 +164,9 @@ LEXER = re.compile(r"""
     | ' (?: \\z\s*+ | \\\r\n | \\\n\r | \\[^z] | [^'\\\r\n] )*+ '?""", re.S | re.X | re.A)
 
 
+OPEN_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\(?:x[0-9A-Fa-f]?|u\{[0-9A-Fa-f]*)\Z")  # at the end of a text
+
+
 def safe_places(text):
     """Where a marker may stand in a Lua file: in a double-quoted string, for which its text is escaped, or in a
     comment that ends with its line."""
@@ -195,7 +200,7 @@ def read_markers(files):
             read = match.end()
             stem = before.rstrip("0123456789")
             if (not start < match.start() < match.end() <= end
-                    or (len(stem) - len(stem.rstrip("\\"))) % 2 and len(before) - len(stem) < 3):  # an escape the text would become part of
+                    or (len(stem) - len(stem.rstrip("\\"))) % 2 and len(before) - len(stem) < 3 or OPEN_ESCAPE.search(before)):  # an escape the text would become part of
                 raise Rejected(f"radio/{path} has a translation marker outside a double-quoted string")
             markers[match[0]] = (match[1], bool(match[2]))
     return markers
@@ -354,6 +359,9 @@ def load_table(data):
 def read_archive(data, prefix):
     files = {}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        # Before anything is unpacked. No entry gives more than the size it names: zipfile stops there.
+        if len(archive.infolist()) > MAX_ENTRIES or sum(item.file_size for item in archive.infolist()) > MAX_UNPACKED:
+            raise ValueError("The themes repository is too large.")
         for item in archive.infolist():
             if not item.orig_filename.startswith(prefix):
                 raise ValueError("The archive does not hold the commit asked for.")

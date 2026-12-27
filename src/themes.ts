@@ -94,10 +94,10 @@ export function validateThemeIndex(value: unknown): ThemeIndex {
   return value as unknown as ThemeIndex;
 }
 
-/** The suite on the card among the published releases, null when it is none of them (built from a branch, or
- * its version could not be read). A number published both as a release and as a snapshot is the release. */
-export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage, "version" | "language"> | undefined): ThemeSuite | null {
-  if (!installed?.version) return null;
+/** The suite on the card among the published releases, null when it is none of them (built from a branch, or not
+ * everything about it could be read). A number published both as a release and as a snapshot is the release. */
+export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage, "version" | "language" | "uncertain"> | undefined): ThemeSuite | null {
+  if (!installed?.version || installed.uncertain) return null;
   for (const tag of ["release/" + installed.version, "snapshot/" + installed.version]) {
     const found = index.suites.find((suite) => suite.tag === tag);
     if (found) return { ...found, language: installed.language ?? "en" };
@@ -320,7 +320,7 @@ async function begin(store: CardStore, id: string, agreed: ThemeQuestion, made?:
   if (await pendingTransaction(store)) throw new Error("Finish or cancel the existing updater transaction first.");
   if (made) { // another updater may have changed it since
     const installed = card.packages.find((entry) => entry.id === "edgetx-suite"), suite = suiteRelease(made.index, installed);
-    if (installed?.uncertain) throw new Error("The version or language of RFSuite on the card could not be read. Read the card again.");
+    if (installed?.uncertain) throw new Error("Not everything about RFSuite on the card could be read. Read the card again.");
     if (suite?.tag !== made.suite.tag || suite.language !== made.suite.language) throw new Error("RFSuite on the card has changed. Read the card again.");
   }
   const base = await themesFolder(store), { question, record, present } = await look(store, base, id);

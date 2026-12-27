@@ -374,6 +374,7 @@
  "themes.note.language": "RFSuite hat jetzt eine andere Sprache",
  "themes.noCard": "Wähle zuerst die Senderkarte, um ein Theme zu installieren.",
  "themes.noSuite": "RFSuite for EdgeTX ist nicht auf der Karte. Installiere zuerst die Suite, dann ein Theme.",
+ "themes.uncertainSuite": "Nicht alles an der RFSuite auf der Karte ließ sich lesen, zum Beispiel ihre Sprache. Solange das so ist, lässt sich kein Theme installieren.",
  "themes.otherSuite": "RFSuite {version} auf der Karte ist keine veröffentlichte Version. Themes lassen sich nur mit einer veröffentlichten installieren.",
  "themes.install": "Installieren",
  "themes.update": "Aktualisieren",
