@@ -1,0 +1,455 @@
+"""The dashboard themes of the themes repository, the desktop app's half of src/themes.ts: the list the page
+build publishes (tools/theme_index.py), what a row offers, and the small writer that puts one theme into the
+pilot's user folder. test/theme-cases.json holds the cases both must pass.
+
+A theme has no journal. It is a few files, and RFSuite does not take a folder without init.lua for a theme: so
+the record (installed.json) says "installing" first, init.lua is removed before anything else changes and comes
+back last (and widget.lua beside it, see STARTS). An installation cut short leaves a folder the updater knows as its own and unfinished; installing the
+theme again finishes it. Nothing outside the theme's own folder is written or removed."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+import json
+import re
+import shutil
+import threading
+from urllib.error import HTTPError
+from urllib.parse import quote
+
+from core import (HASH, SCRATCH, TAG, WORKSPACE, Installer, SpaceError, cluster_size, compare_versions, fetch, from_card, identify, integer,
+                  read_text, sha, space_needed, try_again, unique_paths, valid_path)
+from diagnostics import debug, note, traced
+
+ADDRESS = "https://radio-updater.rotorflight.org/"
+ID = re.compile(r"[a-z0-9][a-z0-9-]{1,23}")
+PLAIN = re.compile(r"[ -~]{1,200}")  # names of files: the same in every program and on every card
+DATE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+DOWNLOADS = 6
+PICTURES = ["preflight.png", "inflight.png", "postflight.png"]
+RECORD, ENTRY = "installed.json", "init.lua"
+# What a dashboard starts a theme with: init.lua, and widget.lua where init.lua is missing or names no file for a
+# phase. In this order they go, before anything else, and in the opposite one they come back, after everything else.
+STARTS = [ENTRY, "widget.lua"]
+LARGEST = 2 ** 53 - 1  # what a whole number may be in the web page
+MAX_INDEX, MAX_FILES, MAX_BYTES, MAX_RECORD = 8 * 1024 * 1024, 400, 1024 * 1024, 256 * 1024
+CODE = "SCRIPTS/RFSUITE/core"  # where a suite with the theme contract has its code
+NEW_USER, OLD_USER = "SCRIPTS/RFSUITE/user", "SCRIPTS/TOOLS/rfsuite.user"
+
+
+# ---- the list
+
+def _text(value, longest=200):
+    return isinstance(value, str) and 0 < len(value) <= longest
+
+
+def _texts(value):
+    return isinstance(value, list) and len(value) <= 200 and all(_text(item) for item in value)
+
+
+def _records(value):
+    if (not isinstance(value, list) or not 0 < len(value) <= MAX_FILES or not all(
+            isinstance(file, dict) and isinstance(file.get("path"), str) and PLAIN.fullmatch(file["path"]) and integer(file.get("size"), 0, MAX_BYTES)
+            and isinstance(file.get("sha256"), str) and HASH.fullmatch(file["sha256"]) for file in value)):
+        return False
+    unique_paths([file["path"] for file in value])
+    return sum(file["size"] for file in value) <= MAX_BYTES
+
+
+def _reserved(path):
+    """The updater's own name, as a file or as a folder."""
+    return RECORD in path.lower().split("/")
+
+
+def _found(value):
+    if not isinstance(value, dict) or ("missing" in value) == ("texts" in value):
+        return False
+    if "missing" in value:
+        return _texts(value["missing"])
+    tables = value["texts"]
+    return (isinstance(tables, dict) and "en" in tables and isinstance(value.get("partly"), list)
+            and all(isinstance(table, dict) and all(isinstance(text, str) for text in table.values()) for table in tables.values()))
+
+
+def validate_index(value):
+    """The list as the page build writes it; anything else is refused as a whole."""
+    try:
+        datetime.fromisoformat(value["generatedAt"])
+        good = (value["format"] == 1 and value["format"] is not True and isinstance(value["themes"], list) and isinstance(value["suites"], list) and DATE.fullmatch(value["generatedAt"]) and re.fullmatch(r"[0-9a-f]{40}", value["commit"]) and len(value["themes"]) <= 1000
+                and all(TAG.fullmatch(suite["tag"]) and integer(suite["contract"], 0, LARGEST) for suite in value["suites"])
+                and all(ID.fullmatch(theme["id"]) and _text(theme["name"]) and _text(theme["description"]) and _text(theme["version"])
+                        and _texts(theme["maintainers"]) and integer(theme["contract"], 1, LARGEST) and _texts(theme["tested"])
+                        and _texts(theme["resolutions"]) and isinstance(theme["maintained"], bool) and theme["status"] in ("active", "unmaintained") and integer(theme["size"], 0, LARGEST)
+                        and _records(theme["files"]) and _records(theme["pictures"]) and [file["path"] for file in theme["pictures"]] == PICTURES
+                        and any(file["path"] == ENTRY for file in theme["files"]) and not any(_reserved(file["path"]) for file in theme["files"])
+                        and all(map(_found, theme["suites"].values())) for theme in value["themes"])
+                and len({theme["id"] for theme in value["themes"]}) == len(value["themes"]))
+    except (KeyError, TypeError, AttributeError, ValueError):
+        good = False
+    if not good:
+        raise ValueError("Invalid list of themes.")
+    return value
+
+
+def suite_on_card(store, installed):
+    """(version, language) of the suite on the card as the web page recognises it. The desktop app knows its own builds
+    from source by their record; build.txt ("<16 hex digits>-<version>") names any other build (suiteBuildVersion in
+    src/recognise.ts), and such a suite is no published release, whatever number lib/version.lua has."""
+    if not installed or not installed[0]:
+        return installed
+    stamp = re.fullmatch(r"[0-9a-f]{16}-([0-9][0-9A-Za-z.-]{0,80})", (read_text(store, CODE + "/build.txt") or "").strip())
+    number = re.match(r"\d+\.\d+\.\d+", installed[0], re.ASCII)
+    if stamp and (stamp[1].startswith(installed[0] + "-") or
+                  number and stamp[1].startswith(number[0] + "-") and re.search(r"-[0-9a-f]{12}$", stamp[1])):
+        return stamp[1], installed[1]
+    return installed
+
+
+def suite_release(index, installed):
+    """The suite on the card among the published releases, None when it is none of them (built from a branch, or
+    its version could not be read). `installed`: (version, language) or None. A number published both as a release
+    and as a snapshot is the release."""
+    if not installed or not installed[0]:
+        return None
+    for tag in ("release/" + installed[0], "snapshot/" + installed[0]):
+        for suite in index["suites"]:
+            if suite["tag"] == tag:
+                return dict(suite, language=installed[1] or "en")
+    return None
+
+
+# ---- what a row offers
+
+def theme_language(found, language):
+    """The language a theme's texts are put in: the suite's, else English."""
+    return language if language in ((found or {}).get("texts") or {}) else "en"
+
+
+def theme_offer(theme, suite, installed):
+    """What a row offers and says (the web page's themeOffer). `theme`: as the list has it, None for an installed
+    one it no longer has. `suite`: None when no theme can be installed on this card, whatever the reason; what is
+    installed can still be removed. `installed`: {"record": ...}, the record None for the pilot's own theme."""
+    record = installed["record"] if installed else None
+    state = ("new" if not installed else "own" if not record else "unfinished" if record["state"] != "installed"
+             else "gone" if not theme else "current")
+    offer = dict(state=state, action=None, remove=record is not None, notes=[])
+    if not theme:
+        return offer
+    if theme["status"] == "unmaintained":
+        offer["notes"].append("unmaintained")
+    if not suite:
+        return offer
+    if theme["contract"] > suite["contract"]:
+        offer["notes"].insert(0, "contract")
+        return offer
+    found = theme["suites"].get(suite["tag"]) or {}
+    if "texts" not in found:
+        offer["notes"].insert(0, "texts")
+        return offer
+    if suite["tag"] not in theme["tested"]:
+        offer["notes"].append("untested")
+    language = theme_language(found, suite["language"])
+    if language != suite["language"] or language in found["partly"]:
+        offer["notes"].append("partly")
+    if state != "current":
+        offer["action"] = "install"
+    elif (newer := compare_versions(theme["version"], record["version"]) or 0) > 0:
+        offer["state"] = offer["action"] = "update"
+    elif newer == 0 and record["language"] != language:
+        offer["state"] = offer["action"] = "update"
+        offer["notes"].append("language")
+    return offer
+
+
+# ---- the texts
+
+START = "@i18n"
+MARKER = re.compile(r"@i18n\([^()@]*\)(?::upper\(\))?@")
+
+
+def put_texts_in(data, table):
+    """A Lua file with its translation markers replaced. A marker never reaches the card: one without a text
+    stops it."""
+    source = data.decode("utf-8")
+    if START not in source:
+        return data
+    result = MARKER.sub(lambda match: table.get(match[0], match[0]), source)
+    if START in result:
+        raise ValueError("A text of the theme is missing.")
+    return result.encode("utf-8")
+
+
+# ---- downloads
+
+class ThemesChanged(ValueError):
+    """What was published when the list was loaded is no longer there: the list has to be loaded again."""
+    def __init__(self):
+        super().__init__("The published themes have changed.")
+
+
+def load_index(address=ADDRESS, stopped=lambda: None):
+    """Asked for only when the pilot has switched the themes on. `stopped` raises when they are off again."""
+    return validate_index(json.loads(try_again(lambda: fetch(address + "themes.json", MAX_INDEX), ("status.listRetry", {}), stopped)))
+
+
+def download(index, theme, folder, file, address=ADDRESS, stopped=lambda: None):
+    """One published file of a theme, checked. `folder`: "radio" or "screenshots"."""
+    url = address + "/".join(quote(part) for part in ("themes", index["commit"], theme["id"], folder, *file["path"].split("/")))
+    try:
+        data = try_again(lambda: fetch(url, file["size"]), ("status.downloadRetry", {"asset": file["path"]}), stopped)
+    except HTTPError as error:
+        if error.code == 404:
+            raise ThemesChanged() from None
+        raise
+    if len(data) != file["size"] or sha(data) != file["sha256"]:
+        raise ValueError(f"File verification failed: {file['path']}")
+    return data
+
+
+def prepare_theme(index, theme, suite, address=ADDRESS, progress=lambda *_: None, stopped=lambda: None):
+    """Every file of a theme, checked, with its texts put in: complete before the card is touched."""
+    found = theme["suites"].get(suite["tag"]) or {}
+    if "texts" not in found:
+        raise ValueError("A text of the theme is missing.")
+    table, total = found["texts"][theme_language(found, suite["language"])], len(theme["files"])
+
+    ended = threading.Event()  # one that fails, or a Cancel, ends the others with their file
+
+    def get(file):
+        if ended.is_set():
+            return None
+        try:
+            stopped()
+            data = download(index, theme, "radio", file, address, stopped)
+            if file["path"].lower().endswith(".lua"):
+                data = put_texts_in(data, table)
+            return dict(path=file["path"], size=len(data), sha256=sha(data), data=data)
+        except BaseException:
+            ended.set()
+            raise
+    progress("Downloading theme", 0, total, "")
+    files = []
+    # A theme can have hundreds of small pictures: a few at a time.
+    with ThreadPoolExecutor(DOWNLOADS) as workers:
+        for done in as_completed([workers.submit(get, file) for file in theme["files"]]):
+            if done.result():
+                files.append(done.result())
+                progress("Downloading theme", len(files), total, files[-1]["path"])
+    order = {file["path"]: at for at, file in enumerate(theme["files"])}
+    return sorted(files, key=lambda file: order[file["path"]])
+
+
+# ---- the card
+
+def themes_folder(store):
+    """The folder RFSuite reads the pilot's themes from, by its own rule (its lib/require.lua): the old user folder
+    while it is there and the new one does not say that the data was moved."""
+    old = store.kind(OLD_USER) == "directory" and store.kind(NEW_USER + "/moved.txt") != "file"
+    return (OLD_USER if old else NEW_USER) + "/dashboard"
+
+
+def _read_record(data, folder):
+    if not data or len(data) > MAX_RECORD:
+        return None
+    try:
+        value = json.loads(data)
+        if (value["format"] == 1 and value["format"] is not True and value["state"] in ("installing", "installed") and value["id"] == folder.lower() and ID.fullmatch(value["id"])
+                and all(_text(value[name]) for name in ("name", "version", "suite", "language")) and re.fullmatch(r"[0-9a-f]{40}", value["commit"])
+                and _records(value["files"]) and any(file["path"] == ENTRY for file in value["files"])
+                and not any(_reserved(file["path"]) for file in value["files"])):
+            return value
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _own_name(name):
+    """The name a companion file of macOS ("._name") belongs to, else the name itself."""
+    return name.lower().removeprefix("._")
+
+
+def _left_by_the_system(path, known):
+    """Left there by macOS or by the browser beside a file or folder of the theme, not by the pilot. `known`: what
+    the theme's record names, in small letters."""
+    folder, _, name = path.lower().rpartition("/")
+    owner = _own_name(name)
+    return owner == ".ds_store" or (owner != name or name.endswith(".crswap")) and (
+        (folder + "/" if folder else "") + owner.removesuffix(".crswap") in known)
+
+
+def _look_at(store, base, folder):
+    entries = store.list(f"{base}/{folder}")
+    data = store.read(f"{base}/{folder}/{RECORD}") if any(name.lower() == RECORD and kind == "file" for name, kind in entries) else None
+    record = _read_record(data, folder)
+    # Nothing but what an installation leaves that was cut short before its record had any content.
+    if not record and not data and all(kind == "file" and _own_name(name) in (RECORD, RECORD + ".crswap", ".ds_store") for name, kind in entries):
+        return None
+    return dict(folder=folder, record=record)
+
+
+def installed_themes(store):
+    """The pilot's themes by the name of their folder in small letters."""
+    base = themes_folder(store)
+    if store.kind(base) != "directory":
+        return {}
+    found = {}
+    for name, kind in store.list(base):
+        theme = _look_at(store, base, name) if kind == "directory" and not name.startswith(".") else None
+        if theme:
+            found[name.lower()] = theme
+    return found
+
+
+def _walk(store, root):
+    """Everything in a theme's folder, relative to it; the folders with the deepest first."""
+    files, folders, pending = [], [], [""]
+    while pending:
+        at = pending.pop()
+        for name, kind in store.list(f"{root}/{at}" if at else root):
+            path = f"{at}/{name}" if at else name
+            if kind == "directory":
+                folders.insert(0, path)
+                pending.append(path)
+            else:
+                files.append(path)
+    return files, folders
+
+
+def theme_question(store, theme):
+    """What the pilot has to be asked before a theme's folder is replaced or removed: "own" when the updater did
+    not install what is there, "changed" when a file of it was changed or added since, else None."""
+    base = themes_folder(store)
+    root = f"{base}/{theme}"
+    kind = store.kind(root)
+    if kind is None:
+        return None
+    if kind != "directory":
+        raise ValueError(f"A file blocks a directory: {root}")
+    found = _look_at(store, base, theme)
+    if not found:
+        return None
+    if not found["record"]:
+        return "own"
+    # Cut short: what is there is of the old or the new version, and the pilot was asked before it began.
+    if found["record"]["state"] != "installed":
+        return None
+    known = {file["path"].lower(): file for file in found["record"]["files"]}
+    names = {RECORD, *known, *("/".join(path.split("/")[:end]) for path in known for end in range(1, path.count("/") + 1))}
+    for path in _walk(store, root)[0]:
+        if path.lower() == RECORD or _left_by_the_system(path, names):
+            continue
+        file = known.get(path.lower())
+        data = store.read(f"{root}/{path}") if file else None
+        if data is None or len(data) != file["size"] or sha(data) != file["sha256"]:
+            return "changed"
+    return None
+
+
+class ThemeInstaller:
+    """One action on one theme. `progress`: as an Installer's, but nothing here can be cancelled: once it writes, it
+    runs to its end."""
+    def __init__(self, policies, store, progress=lambda *_: None):
+        self.installer, self.store, self.progress = Installer(policies, store), store, progress
+
+    def _begin(self, theme, agreed):
+        if not ID.fullmatch(theme):
+            raise ValueError("Invalid theme.")
+        if identify(self.store)["system"] != "EdgeTX":
+            raise ValueError("Select the root of a EdgeTX radio card.")
+        if self.installer.pending():
+            raise ValueError("Finish or cancel the existing updater transaction first.")
+        question = theme_question(self.store, theme)
+        # The answer was for what was there when the pilot was asked.
+        if question and question != agreed:
+            raise ValueError("The theme's folder has changed. Read the card again.")
+        return f"{themes_folder(self.store)}/{theme}"
+
+    def _write(self, path, data):
+        self.store.write(path, data)
+        if self.store.read(path) != data:
+            raise ValueError(f"File verification failed: {path}")
+
+    @staticmethod
+    def _bytes(record):
+        return json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def _record(self, root, record):
+        self._write(f"{root}/{RECORD}", self._bytes(record))
+
+    def _clear(self, root):
+        """Empties a theme's folder but for its record; the files it is started with go first, so that RFSuite takes
+        the rest for no theme."""
+        for name in STARTS:
+            if self.store.kind(f"{root}/{name}") == "file":
+                self.store.remove(f"{root}/{name}")
+        files, folders = _walk(self.store, root)
+        for path in files:
+            # A companion file may have gone with the file it belongs to.
+            if path.lower() != RECORD and self.store.kind(f"{root}/{path}"):
+                self.store.remove(f"{root}/{path}")
+        for path in folders:
+            self.store.remove(f"{root}/{path}")
+
+    def _clean_up(self):
+        """The store writes through its scratch folder in RFUPDATE. Only that goes, and RFUPDATE if nothing else is in it."""
+        self.store.clear_tree(SCRATCH)
+        self.store.remove(SCRATCH)
+        if self.store.kind(WORKSPACE) == "directory" and not self.store.list(WORKSPACE):
+            self.store.remove(WORKSPACE)
+
+    def install(self, index, theme, suite, files, agreed=None):
+        """`agreed`: the question the pilot has said yes to."""
+        def work():
+            root = self._begin(theme["id"], agreed)
+            unique_paths([file["path"] for file in files])
+            for file in files:
+                valid_path(f"{root}/{file['path']}")
+            language = theme_language(theme["suites"][suite["tag"]], suite["language"])
+            record = dict(format=1, state="installing", id=theme["id"], name=theme["name"], version=theme["version"], commit=index["commit"],
+                          suite=suite["tag"], language=language, files=[{name: file[name] for name in ("path", "size", "sha256")} for file in files])
+            if not _read_record(self._bytes(record), theme["id"]):  # what the updater could not read again would be taken for the pilot's own
+                raise ValueError("This theme cannot be installed: its files are too many or too large.")
+            with from_card():
+                cluster = cluster_size(self.store.root)
+                # What is in the folder goes before the first file of the theme is written.
+                free = shutil.disk_usage(self.store.root).free + space_needed([self.store.size(f"{root}/{path}") or 0 for path in _walk(self.store, root)[0]], cluster)
+                needed = space_needed([file["size"] for file in files] + 2 * [len(self._bytes(record))], cluster)
+            if free < needed:
+                raise SpaceError(needed, free)
+            total = len(files) + 2
+            self.progress("Installing theme", 0, total, RECORD)
+            self._record(root, record)
+            self._clear(root)
+            for done, file in enumerate(sorted(files, key=lambda file: -STARTS.index(file["path"].lower()) if file["path"].lower() in STARTS else -len(STARTS)), 1):
+                debug(f"theme {theme['id']}: {file['path']}")
+                self.progress("Installing theme", done, total, file["path"])
+                self._write(f"{root}/{file['path']}", file["data"])
+            self.progress("Installing theme", total - 1, total, RECORD)
+            self._record(root, dict(record, state="installed"))
+            self._clean_up()
+            self.progress("Installing theme", total, total, "")
+            note(f"Theme installed: {root} {theme['version']} ({language}, {suite['tag']})")
+        traced(f"installing theme {theme['id']}", work)
+
+    def remove(self, theme, agreed=None):
+        """Removes a theme the updater installed; its record goes last, so a removal cut short is known as unfinished
+        and can be done again."""
+        if agreed == "own":
+            raise ValueError("Refusing to remove a theme the updater did not install.")
+
+        def work():
+            root = self._begin(theme, agreed)
+            self.progress("Removing theme", 0, 1, "")
+            record = _read_record(self.store.read(f"{root}/{RECORD}"), theme)
+            if not record:
+                return
+            self._record(root, dict(record, state="installing"))
+            self._clear(root)
+            self.store.remove(f"{root}/{RECORD}")
+            for name, kind in self.store.list(root):  # the companion of the record, on another computer than a Mac
+                if kind == "file" and _left_by_the_system(name, {RECORD}):
+                    self.store.remove(f"{root}/{name}")
+            if not self.store.list(root):
+                self.store.remove(root)
+            self._clean_up()
+            self.progress("Removing theme", 1, 1, "")
+            note(f"Theme removed: {root}")
+        traced(f"removing theme {theme}", work)

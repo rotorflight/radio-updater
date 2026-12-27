@@ -24,6 +24,7 @@ from awake import awake
 import steps
 import theme
 from run_view import RunView
+from theme_panel import ThemePanel
 import detect
 import ethos_usb
 from card_fault import may_be_card_fault
@@ -627,6 +628,8 @@ class App:
         self.install_reason.pack(side="right", padx=(8, 10))
         self.clear_button = ttk.Button(actions, text=t("packages.clearCache"), command=self.clear_cache)
         self.clear_button.pack(side="left")
+        # The dashboard themes below the packages: a preview, there only when the pilot has asked for it.
+        self.themes = ThemePanel(self, self.download, below=actions, end=page)
         # Install from a local ZIP.
         self.local = ttk.Frame(self.source_body, style="Panel.TFrame")
         ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(4, 0))
@@ -909,8 +912,9 @@ class App:
             self.log_line(t("status.phaseTook", phase=i18n.phase(self.last_phase), seconds=f"{took:.1f}"))
         self.last_phase = ""
 
-    def worker(self, action, callback=None, stop=None):
-        """`stop`: the threading.Event of an action on the card the pilot can cancel (the Installer's)."""
+    def worker(self, action, callback=None, stop=None, on_card=False):
+        """`stop`: the threading.Event of an action on the card the pilot can cancel (the Installer's).
+        `on_card`: one that cannot be cancelled."""
         if self.busy:
             return
         self.busy = True
@@ -923,7 +927,7 @@ class App:
         self.last_phase = ""
         self.availability()
         # An action on the card, as on the web page; reading a list or a file does not need it.
-        held = awake(lambda error: diagnostics.note(t("action.mayGoToSleep", error=error))) if stop is not None else nullcontext()
+        held = awake(lambda error: diagnostics.note(t("action.mayGoToSleep", error=error))) if stop is not None or on_card else nullcontext()
 
         def execute():
             try:
@@ -961,6 +965,9 @@ class App:
                     continue
                 if event == "update":
                     self.show_update(value)
+                    continue
+                if event == "call":
+                    value()
                     continue
                 if event == "log":
                     self.log_line(value)
@@ -1077,6 +1084,7 @@ class App:
             else:
                 self.status.set(t("catalogue.updated"))
             self.render()
+        self.themes.reload()
         self.worker(refresh_catalogue, loaded)
 
     def scan(self, choose_single=False):
@@ -1159,6 +1167,7 @@ class App:
                 pending = Installer(self.catalog.policies, candidate).pending()
                 self.store, self.info, self.pending = candidate, info, pending
                 self.view.clear()  # what an earlier action left there was about the card then
+                self.themes.forget()
                 for row in self.rows:
                     row.forget()
                 self.log_line(t("status.selected", path=path, system=info["system"]))
@@ -1185,6 +1194,7 @@ class App:
             self.status.set(str(error))
             self.log_line(str(error))
             self.store, self.info, self.pending = None, None, None
+        self.themes.forget()
         self.render()
 
     def inspect_after(self):
@@ -1239,6 +1249,7 @@ class App:
             self.other_card_label.pack(anchor="w", pady=(4, 0), before=self.source_body)
         else:
             self.other_card_label.pack_forget()
+        self.themes.show()
         self.availability()
 
     def availability(self):
@@ -1268,6 +1279,7 @@ class App:
         state(self.clear_button, enabled and self.catalog.zips is not None)
         state(self.development_button, enabled)
         state(self.test_toggle, enabled)
+        self.themes.enable(enabled)
         for tab in (*self.tab_buttons.values(), *self.source_buttons.values()):
             state(tab, enabled)
         ticked = [row for row in self.rows if row.checked.get() and self.compatible(row.policy["id"]) and row.on_tab()]

@@ -1,4 +1,4 @@
-import type { CardInfo, Catalog, ProgressListener, Release, Transaction } from "./model.js";
+import type { CardInfo, CardStore, Catalog, PreparedFile, ProgressListener, Release, Transaction } from "./model.js";
 import { type DownloadOptions, downloadRelease, keptArchive, loadHostedCatalogue, validateCatalog } from "./catalog.js";
 import { BrowserCardStore } from "./browser-store.js";
 import { arrayBuffer } from "./hash.js";
@@ -7,6 +7,7 @@ import { Cancelled } from "./store.js";
 import type { RetryOptions } from "./retry.js";
 import { note, traced } from "./trace.js";
 import { ZipCache } from "./zip-cache.js";
+import { installTheme, removeTheme, type Theme, type ThemeIndex, type ThemeQuestion, themeQuestion, type ThemeSuite } from "./themes.js";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "./transaction.js";
 
 export type CatalogueSource = "github" | "hosted" | "bundled" | "bundled-metadata";
@@ -110,6 +111,16 @@ export class UpdaterService {
   async resume(bytes: Uint8Array | undefined, listener: ProgressListener, recover?: () => Promise<Uint8Array | null>, signal?: AbortSignal): Promise<void> {
     if (this.native) return this.nativeProgress(listener, () => this.native!.resume(bytes && arrayBuffer(bytes)));
     await this.locked(() => resumeInstallation(this.requireStore(), bytes, listener, recover, { signal }));
+  }
+
+  // The dashboard themes (themes.ts), which only the page's own access to the card has.
+  onCard<T>(work: (store: CardStore) => Promise<T>): Promise<T> { return work(this.requireStore()); }
+  themeQuestion(id: string): Promise<ThemeQuestion> { return themeQuestion(this.requireStore(), id); }
+  async installTheme(index: ThemeIndex, theme: Theme, suite: ThemeSuite, files: readonly PreparedFile[], agreed: ThemeQuestion, listener: ProgressListener): Promise<void> {
+    await this.locked(() => installTheme(this.requireStore(), index, theme, suite, files, agreed, listener));
+  }
+  async removeTheme(id: string, agreed: ThemeQuestion, listener: ProgressListener): Promise<void> {
+    await this.locked(() => removeTheme(this.requireStore(), id, agreed, listener));
   }
 
   async cancel(listener: ProgressListener = () => {}, signal?: AbortSignal): Promise<void> {

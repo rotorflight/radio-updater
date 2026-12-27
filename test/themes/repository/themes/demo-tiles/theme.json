@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "demo-tiles",
+  "name": "Demo Tiles",
+  "description": "Four large tiles, made from the template for the updater's tests.",
+  "version": "1.1.0",
+  "maintainers": ["Example"],
+  "contract": 1,
+  "suite": { "tested": ["snapshot/0.3.0"] },
+  "resolutions": ["800x480", "480x320", "480x272"],
+  "languages": ["en", "de"],
+  "licence": "GPL-3.0-only"
+}

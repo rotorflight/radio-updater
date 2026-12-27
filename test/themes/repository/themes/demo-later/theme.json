@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "demo-later",
+  "name": "Demo Later",
+  "description": "Needs a newer RFSuite; made from the template for the updater's tests.",
+  "version": "2.0.0",
+  "maintainers": ["Example"],
+  "contract": 2,
+  "suite": { "tested": ["snapshot/0.3.0"] },
+  "resolutions": ["800x480"],
+  "languages": ["en"],
+  "licence": "GPL-3.0-only"
+}

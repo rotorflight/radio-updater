@@ -28,6 +28,13 @@ jobs:
       - run: npm run catalog:sync
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      # Without a new list the last one is published again; the packages in any case.
+      - run: python tools/theme_index.py || echo "::warning title=Dashboard themes::There is no list of themes in this deployment."
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist

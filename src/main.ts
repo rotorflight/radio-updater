@@ -17,6 +17,7 @@ import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branc
 import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
 import { UNKNOWN_VERSION } from "./catalog.js";
+import { ThemePanel } from "./theme-panel.js";
 import { changelogPage, notesFor, releasePage } from "./release-notes.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -222,6 +223,7 @@ function finishProgress(message: string) {
 // at the top of the window then, with Cancel beside it for an action on the card; the desktop app has it
 // below its tabs too. Guarded: a page served from an older cached index.html has no action bar.
 let action: AbortController | null = null;
+let committed = false; // the running action can no longer be cancelled
 let reported = false; // whether the running action has reported progress
 let installedNow = 0; // packages the running action has finished installing
 function showActionBar() {
@@ -232,7 +234,7 @@ function showActionBar() {
   // Afterwards it stays with what came out of the action, and the steps if there were any.
   if (bar) { bar.hidden = !shown && !view.shown && el("result").hidden; bar.classList.toggle("busy", shown); }
   const cancel = document.getElementById("cancel-action") as HTMLButtonElement | null;
-  if (cancel) { cancel.hidden = !busy || !action; cancel.disabled = !!action?.signal.aborted; }
+  if (cancel) { cancel.hidden = !busy || !action || committed; cancel.disabled = !!action?.signal.aborted; }
   const keepOpen = document.getElementById("keep-open");
   if (keepOpen) keepOpen.hidden = !busy || !action;
 }
@@ -264,6 +266,15 @@ document.addEventListener("visibilitychange", () => {
   else { logActivity(t("action.visible")); void keepAwake(true); }
 });
 const fileSize = (size: number) => (size / (1024 * 1024)).toFixed(1) + " MiB";
+
+/** The dashboard themes below the packages: a preview, on the page only when the pilot has asked for it. */
+const themes = new ThemePanel({
+  service, base, session: () => session, busy: () => busy, progress, log: logActivity, errorText,
+  offered: () => systemTab === "EdgeTX",
+  run: (work) => runAction(work, true), read: (work) => runAction(work, false, true),
+  committed: () => { committed = true; showActionBar(); },
+  finished: async (message, state) => { await refreshCard(); finishProgress(state); result(message); }
+});
 
 function packageReleases(id: PackageId): Release[] {
   return (catalogue?.releases ?? []).filter((release) => release.packageId === id);
@@ -336,7 +347,7 @@ function showCard() {
 }
 
 function updateAvailability() {
-  showActionBar(); showAdvice();
+  showActionBar(); showAdvice(); themes.enable();
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
   const clear = document.getElementById("clear-cache") as HTMLButtonElement | null; // not in an older cached page
@@ -513,6 +524,7 @@ function renderPackages() {
     if (includeTest) row.append(developmentNote());
     list.append(row);
   }
+  themes.show();
   updateAvailability();
 }
 
@@ -566,7 +578,9 @@ function developmentNote() {
 async function refreshCard() {
   if (session) {
     el("progress-label").textContent = t("card.reading"); el("progress-file").textContent = "";
+    themes.forget();
     session = await service.inspect();
+    await themes.readCard();
   }
   showCard(); renderPackages();
 }
@@ -576,14 +590,14 @@ async function refreshCard() {
 async function cardAfter() {
   if (!session) return undefined;
   try { await refreshCard(); return session.pending?.phase ?? null; }
-  catch (reason) { notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
+  catch (reason) { themes.show(); notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
 }
 
 /** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on.
  * `keepOutcome`: what the last action left in the status bar stays there. */
 async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = false, keepOutcome = false) {
   if (busy) return;
-  busy = true; action = onCard ? new AbortController() : null; installedNow = 0; reported = false;
+  busy = true; action = onCard ? new AbortController() : null; installedNow = 0; reported = false; committed = false;
   if (!keepOutcome) view.clear();
   // Never what an earlier action left there: the status says that this one is under way.
   if (onCard) { el("progress-label").textContent = t("action.working"); el("progress-file").textContent = ""; el<HTMLProgressElement>("progress").hidden = true; }
@@ -773,14 +787,15 @@ button("choose-card").addEventListener("click", () => void runAction(async (sign
   try { chosen = await service.select(signal); }
   finally { el("progress-label").textContent = t("status.ready"); }
   if (chosen) {
-    session = chosen; choices.clear(); takenAway.clear();
+    session = chosen; choices.clear(); takenAway.clear(); themes.forget();
     ethosSwitched = false;
     showEthosState(null);
     if (chosen.card.system === "EdgeTX" || chosen.card.system === "Ethos") selectTab(chosen.card.system, true);
+    await themes.readCard();
     showCard(); renderPackages(); checkDrive();
   }
 }, true));
-button("refresh-catalog").addEventListener("click", () => void runAction(loadCatalogue));
+button("refresh-catalog").addEventListener("click", () => void runAction(async () => { await loadCatalogue(); await themes.refresh(); }));
 document.getElementById("clear-cache")?.addEventListener("click", () => void runAction(async () => { await service.clearZips(); result(t("status.cacheCleared")); }));
 input("include-test").addEventListener("change", () => {
   try { localStorage.setItem(INCLUDE_TEST_KEY, input("include-test").checked ? "1" : "0"); } catch { /* not remembered */ }
