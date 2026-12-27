@@ -441,12 +441,14 @@ class ThemePanel:
         After a yes the window closes: the progress, Cancel and the result are in the app's own."""
         parent = self.dialog.window if self.dialog else self.app.root
         try:
-            questions = [theme_question(self.app.store, shown["id"]) for shown in chosen]
+            questions = [theme_question(self.app.store, shown["id"], shown["record"]) for shown in chosen]
         except (OSError, ValueError) as error:
             messagebox.showerror(t("app.title"), str(error), parent=parent)
+            self.forget()  # what is shown may not hold any more
+            self.show()
             return None
         warnings = [t("themes.confirmOwn" if question[0] == "own" else "themes.confirmChanged", id=shown["id"], name=shown["name"])
-                    for shown, question in zip(chosen, questions) if question]
+                    for shown, question in zip(chosen, questions) if question and question[0]]
         if not messagebox.askyesno(t("app.title"), "\n\n".join(warnings + [text]), parent=parent):
             return None
         self.close()

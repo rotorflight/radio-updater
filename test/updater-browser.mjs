@@ -1366,7 +1366,13 @@ try {
       await page.waitForFunction(() => document.querySelector(".theme-row .theme-open:not(:disabled)"));
       check(same(await rows(), ["demo-gauge: 4.0.0, Installed"]) && await panel.getByRole("button", { name: EN["themes.choose"] }).count() === 0, "switched off and on they are read again, and without a list those on the card are shown");
       await row("demo-gauge").locator(".theme-open").click();
-      check(same(await facts(), { Version: "4.0.0" }) && same(await actions(), ["Remove"]) && same(await tags(), []), "and can be removed");
+      // Another updater puts another version there meanwhile: nothing is asked about it, and it is shown.
+      const theirs = (await read(page, mine + "demo-gauge/installed.json")).replace('"4.0.0"', '"5.0.0"'); await seed(page, { [mine + "demo-gauge/installed.json"]: theirs });
+      questions.length = 0; await press("demo-gauge", "Remove"); await ready();
+      check(questions.length === 0 && (await page.locator("#result").textContent()).includes("folder has changed") && await read(page, mine + "demo-gauge/installed.json") === theirs && same(await rows(), ["demo-gauge: 5.0.0, Installed"]),
+        "an installation the pilot has not seen is not removed");
+      await row("demo-gauge").locator(".theme-open").click();
+      check(same(await facts(), { Version: "5.0.0" }) && same(await actions(), ["Remove"]) && same(await tags(), []), "and can be removed");
       await press("demo-gauge", "Remove"); await waitOperation(page);
       check(await read(page, mine + "demo-gauge/installed.json") === null && same(await rows(), []), "without the list too");
       await publish({ ...index, themes: [], generatedAt: "2026-01-02T12:00:00Z" });

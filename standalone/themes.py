@@ -55,9 +55,9 @@ def _records(value):
     return sum(file["size"] for file in value) <= MAX_BYTES
 
 
-def _reserved(path):
-    """The updater's own name, as a file or as a folder."""
-    return RECORD in path.lower().split("/")
+def reserved(path):
+    """A name the updater, a browser or macOS writes to beside a theme's files, as a file or as a folder."""
+    return any(name in (RECORD, ".ds_store") or name.startswith("._") or name.endswith(".crswap") for name in path.lower().split("/"))
 
 
 def _found(value):
@@ -80,7 +80,7 @@ def validate_index(value):
                         and _texts(theme["maintainers"]) and integer(theme["contract"], 1, LARGEST) and _texts(theme["tested"])
                         and _texts(theme["resolutions"]) and isinstance(theme["maintained"], bool) and theme["status"] in ("active", "unmaintained") and integer(theme["size"], 0, LARGEST)
                         and _records(theme["files"]) and _records(theme["pictures"]) and [file["path"] for file in theme["pictures"]] == PICTURES
-                        and any(file["path"] == ENTRY for file in theme["files"]) and not any(_reserved(file["path"]) for file in theme["files"])
+                        and any(file["path"] == ENTRY for file in theme["files"]) and not any(reserved(file["path"]) for file in theme["files"])
                         and all(map(_found, theme["suites"].values())) for theme in value["themes"])
                 and len({theme["id"] for theme in value["themes"]}) == len(value["themes"]))
     except (KeyError, TypeError, AttributeError, ValueError):
@@ -256,7 +256,7 @@ def _read_record(data, folder):
         if (value["format"] == 1 and value["format"] is not True and value["state"] in ("installing", "installed") and value["id"] == folder.lower() and ID.fullmatch(value["id"])
                 and all(_text(value[name]) for name in ("name", "version", "suite", "language")) and re.fullmatch(r"[0-9a-f]{40}", value["commit"])
                 and _records(value["files"]) and any(file["path"] == ENTRY for file in value["files"])
-                and not any(_reserved(file["path"]) for file in value["files"])):
+                and not any(reserved(file["path"]) for file in value["files"])):
             return value
     except (KeyError, TypeError, ValueError):
         pass
@@ -288,13 +288,14 @@ def _known_files(record):
 
 
 def _look_at(store, base, folder):
+    """`data`: what the record was read from, None when there is none."""
     entries = store.list(f"{base}/{folder}")
     data = store.read(f"{base}/{folder}/{RECORD}") if any(name.lower() == RECORD and kind == "file" for name, kind in entries) else None
     record = _read_record(data, folder)
     # Nothing but what an installation leaves that was cut short before its record had any content.
     if not record and not data and all(kind == "file" and _own_name(name) in (RECORD, RECORD + ".crswap", ".ds_store") for name, kind in entries):
         return None
-    return dict(folder=folder, record=record)
+    return dict(folder=folder, record=record, data=data)
 
 
 def installed_themes(store):
@@ -306,7 +307,7 @@ def installed_themes(store):
     for name, kind in store.list(base):
         theme = _look_at(store, base, name) if kind == "directory" and not name.startswith(".") else None
         if theme:
-            found[name.lower()] = theme
+            found[name.lower()] = dict(folder=theme["folder"], record=theme["record"])
     return found
 
 
@@ -326,47 +327,55 @@ def _walk(store, root):
 
 
 def _look(store, base, theme):
-    """(question, present): `present` is every file in the folder but the record and what the system left."""
+    """(question, record, present): `present` is every file in the folder but the record and what the system left."""
     root = f"{base}/{theme}"
     kind = store.kind(root)
     if kind is None:
-        return None, []
+        return None, None, []
     if kind != "directory":
         raise ValueError(f"A file blocks a directory: {root}")
     found = _look_at(store, base, theme)
     if not found:
-        return None, []
+        return None, None, []
     record = found["record"]
     whole = record and record["state"] == "installed"
     files, folders = _walk(store, root)
     known = {(file["path"].lower(), file["sha256"]) for file in _known_files(record)}
     names, there = {RECORD, *(path for path, _ in known)} if record else set(), {path.lower() for path in files + folders}
     made = {file["path"].lower() for file in record["files"]} if record else set()
-    state, found, changed, present = [root], set(), False, []
+    # The record as it was read above: another one by now must not be in the state while this one is compared.
+    state, found, changed, present = [root, None if found["data"] is None else sha(found["data"])], set(), False, []
     for path in sorted(files):
-        if _left_by_the_system(path, names, there):
+        if path.lower() == RECORD or _left_by_the_system(path, names, there):
             continue
         data = store.read(f"{root}/{path}")
         if data is None:
             raise ValueError(f"File changed during read: {root}/{path}")
         state += [path, sha(data)]
-        if path.lower() != RECORD:
-            present.append(dict(path=path, size=len(data), sha256=state[-1]))
+        present.append(dict(path=path, size=len(data), sha256=state[-1]))
         if (path.lower(), state[-1]) in known:
             found.add(path.lower())
         # Cut short, a file may be of the old or the new version, not there yet, or one of the new version made and not filled.
-        elif path.lower() != RECORD and (whole or data or path.lower() not in made):
+        elif whole or data or path.lower() not in made:
             changed = True
-    if record and not changed and (not whole or found == names - {RECORD}):
-        return None, present
-    return ("changed" if record else "own", sha(json.dumps(state).encode())), present
+    if whole and found != names - {RECORD}:
+        changed = True
+    return ("own" if not record else "changed" if changed else None, sha(json.dumps(state).encode())), record, present
 
 
-def theme_question(store, theme):
-    """What the pilot has to be asked before a theme's folder is replaced or removed: None, or ("own", state) when
-    the updater did not install what is there, ("changed", state) when a file of it was changed, added or deleted
-    since. `state` stands for the folder and every file in it: a yes is for that and nothing else."""
-    return _look(store, themes_folder(store), theme)[0]
+CHANGED = "The theme's folder has changed. Read the card again."
+
+
+def theme_question(store, theme, *shown):
+    """What the pilot has to be asked before a theme's folder is replaced or removed: ("own", state) when the updater
+    did not install what is there, ("changed", state) when a file of it was changed, added or deleted since, (None,
+    state) when it is as the updater left it. `state` stands for the folder and every file in it, the record too: a
+    yes is for that and nothing else. None as a whole: there is no theme. `shown`: the record of the installation the
+    pilot was shown, None for no such; another one by now is not what was meant."""
+    question, record, _ = _look(store, themes_folder(store), theme)
+    if shown and record != shown[0]:
+        raise ValueError(CHANGED)
+    return question
 
 
 class ThemeInstaller:
@@ -391,11 +400,11 @@ class ThemeInstaller:
             if not now or (now["tag"], now["language"]) != (suite["tag"], suite["language"]):
                 raise ValueError("RFSuite on the card has changed. Read the card again.")
         base = themes_folder(self.store)
-        question, present = _look(self.store, base, theme)
+        question, record, present = _look(self.store, base, theme)
         # The answer was for what was there when the pilot was asked.
         if question != agreed:
-            raise ValueError("The theme's folder has changed. Read the card again.")
-        return f"{base}/{theme}", present
+            raise ValueError(CHANGED)
+        return f"{base}/{theme}", record, present
 
     def _write(self, path, data):
         """Beside its place under the browser's name for that (see _left_by_the_system), then renamed. The store's own
@@ -447,10 +456,10 @@ class ThemeInstaller:
         for path in folders:
             self.store.remove(f"{root}/{path}")
 
-    def install(self, index, theme, suite, files, agreed=None):
-        """`agreed`: the question the pilot has said yes to."""
+    def install(self, index, theme, suite, files, agreed):
+        """`agreed`: what theme_question() gave before the pilot said yes."""
         def work():
-            root, present = self._begin(theme["id"], agreed, index, suite)
+            root, _, present = self._begin(theme["id"], agreed, index, suite)
             unique_paths([file["path"] for file in files])
             for file in files:
                 valid_path(f"{root}/{file['path']}")
@@ -480,16 +489,15 @@ class ThemeInstaller:
             note(f"Theme installed: {root} {theme['version']} ({language}, {suite['tag']})")
         traced(f"installing theme {theme['id']}", work)
 
-    def remove(self, theme, agreed=None):
+    def remove(self, theme, agreed):
         """Removes a theme the updater installed; its record goes last, so a removal cut short is known as unfinished
         and can be done again."""
         if agreed and agreed[0] == "own":
             raise ValueError("Refusing to remove a theme the updater did not install.")
 
         def work():
-            root, present = self._begin(theme, agreed)
+            root, record, present = self._begin(theme, agreed)
             self.progress("Removing theme", 0, 1, "")
-            record = _read_record(self.store.read(f"{root}/{RECORD}"), theme)
             if not record:
                 return
             self._record(root, self._unfinished(record, present))

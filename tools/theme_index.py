@@ -12,6 +12,7 @@ Nothing of a theme is run. If the repositories cannot be read, the list the page
 with its own date; if that cannot be read either, nothing is written and the exit status is 1.
 """
 import argparse
+from bisect import bisect_left
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -31,7 +32,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "standalone"))
 import development_i18n as i18n  # noqa: E402
 from core import TAG, connection_lost, fetch, unique_paths, valid_path  # noqa: E402
-from themes import ADDRESS, MAX_BYTES, MAX_INDEX, download, load_index, put_texts_in, validate_index  # noqa: E402
+from themes import ADDRESS, MAX_BYTES, MAX_INDEX, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
 
 THEMES = "rotorflight/rotorflight-lua-edgetx-suite-themes"
 SUITE = "rotorflight/rotorflight-lua-edgetx-suite"
@@ -151,12 +152,14 @@ def read_own_texts(files):
     return texts
 
 
+# Each goes on to where it ends or, without an end, to where Lua gives up, and there is one way only to read it: so any
+# text is read in one pass, also one that is no Lua.
 LEXER = re.compile(r"""
-      --\[(?P<comment>=*)\[.*?\](?P=comment)\]        # a long comment
+      --\[(?P<comment>=*)\[ (?: .*?\](?P=comment)\] | .* )        # a long comment
     | (?P<line>--[^\r\n]*)
-    | \[(?P<long>=*)\[.*?\](?P=long)\]                # a long string
-    | (?P<double>"(?:\\z\s*|\\\r\n|\\\n\r|\\.|[^"\\\r\n])*")
-    | '(?:\\z\s*|\\\r\n|\\\n\r|\\.|[^'\\\r\n])*'""", re.S | re.X | re.A)
+    | \[(?P<long>=*)\[ (?: .*?\](?P=long)\] | .* )                # a long string
+    | " (?: \\z\s*+ | \\\r\n | \\\n\r | \\[^z] | [^"\\\r\n] )*+ (?P<double>")?
+    | ' (?: \\z\s*+ | \\\r\n | \\\n\r | \\[^z] | [^'\\\r\n] )*+ '?""", re.S | re.X | re.A)
 
 
 def safe_places(text):
@@ -185,11 +188,14 @@ def read_markers(files):
         found = list(MARKER.finditer(text))
         if len(found) != text.count(MARKER_START):
             raise Rejected(f"radio/{path} has a translation marker of another form")
-        places = safe_places(text)
+        places, read = safe_places(text), 0
         for match in found:
-            before = text[:match.start()]
-            if (not any(start < match.start() and match.end() <= end for start, end in places)
-                    or (len(before) - len(before.rstrip("\\"))) % 2 or re.search(r"(?<!\\)(?:\\\\)*\\\d{1,2}$", before, re.ASCII)):  # an escape the text would become part of
+            start, end = places[bisect_left(places, (match.start(),)) - 1] if places else (0, 0)  # the last that begins before it
+            before = text[max(start, read):match.start()]
+            read = match.end()
+            stem = before.rstrip("0123456789")
+            if (not start < match.start() < match.end() <= end
+                    or (len(stem) - len(stem.rstrip("\\"))) % 2 and len(before) - len(stem) < 3):  # an escape the text would become part of
                 raise Rejected(f"radio/{path} has a translation marker outside a double-quoted string")
             markers[match[0]] = (match[1], bool(match[2]))
     return markers
@@ -255,6 +261,9 @@ def read_theme(folder, files, suites):
     other = sorted(path for path in radio if not path.lower().endswith(KINDS))
     if other:
         raise Rejected(f"radio/{other[0]} is neither a Lua file nor a PNG picture")
+    for path in sorted(radio):
+        if reserved(path):
+            raise Rejected(f"radio/{path} has a name that is written to beside a theme's files")
     if len(radio) > MAX_FILES or sum(map(len, radio.values())) > MAX_RADIO:
         raise Rejected("radio/ is too large")
     pictures = {}

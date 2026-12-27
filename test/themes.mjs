@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { BrowserCardStore } from "../dist/app/browser-store.js";
 import { sha256 } from "../dist/app/hash.js";
-import { installedThemes, installTheme, loadThemeIndex, prepareTheme, putTextsIn, removeTheme, suiteRelease, themeOffer, themeQuestion, themesFolder,
+import { installedThemes, installTheme as install, loadThemeIndex, prepareTheme, putTextsIn, removeTheme as remove, suiteRelease, themeOffer, themeQuestion, themesFolder,
   ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
 import { recognise } from "../dist/app/recognise.js";
 import { cancelInstallation, installPackage, resumeInstallation } from "../dist/app/transaction.js";
@@ -40,6 +40,10 @@ async function prepared(theme = tiles, suite = DE) {
 const NEW = "SCRIPTS/RFSUITE/user/dashboard/", OLD = "SCRIPTS/TOOLS/rfsuite.user/dashboard/";
 const LOCALE = "SCRIPTS/RFSUITE/core/lib/system_locale.lua";
 const SUITE = (language) => ({ "SCRIPTS/TOOLS/rfsuite.lua": "/SCRIPTS/RFSUITE/core", "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 0\n", [LOCALE]: 'local BAKED = "' + language + '"' });
+/** What a pilot agrees to who has seen no question: nothing, where there is one. */
+const unasked = async (card, id) => { const question = await themeQuestion(card, id).catch(() => null); return question?.kind ? null : question; };
+const installTheme = async (card, list, theme, suite, files, agreed) => install(card, list, theme, suite, files, agreed === undefined ? await unasked(card, theme.id) : agreed);
+const removeTheme = async (card, id, agreed) => remove(card, id, agreed === undefined ? await unasked(card, id) : agreed);
 /** An installation on a card whose suite is the one the theme was prepared for. */
 async function installOn(card, theme, suite, files, agreed) {
   const baked = SUITE(suite.language)[LOCALE], fault = card.fault, operations = [...card.operations];
@@ -82,6 +86,7 @@ test("themes: a list that is not what the page build writes is refused", () => {
     "no init.lua": (_, theme) => { theme.files = theme.files.filter((file) => file.path !== "init.lua"); }, "a record of its own": (_, theme) => { theme.files[0].path = "Installed.json"; },
     "two names in other casing": (_, theme) => { theme.files.push({ ...theme.files[0], path: theme.files[0].path.toUpperCase() }); },
     size: (_, theme) => { theme.files[0].size = 2 * 1024 * 1024; }, "a folder of the record's name": (_, theme) => { theme.files[0].path = "installed.json/a.lua"; },
+    ...Object.fromEntries(["Installed.json.crswap/a.lua", "init.lua.crswap/a.lua", "._init.lua", "img/._a.png/b.lua", ".DS_Store/a.lua"].map((path) => ["a name written to beside a file, " + path, (_, theme) => { theme.files[0].path = path; }])),
     "without a word on who maintains it": (_, theme) => { delete theme.maintained; }, "maintained in words": (_, theme) => { theme.maintained = "yes"; },
     "more characters than a text may have": (_, theme) => { theme.description = "\u{1f681}".repeat(201); }, "format true": (value) => { value.format = true; }, "themes no list": (value) => { value.themes = {}; }, contract: (_, theme) => { theme.contract = 2 ** 53; },
     "a name outside ASCII": (_, theme) => { theme.files[0].path = "größe.lua"; }, "a date without its time": (value) => { value.generatedAt = "2026-12-26"; },
@@ -280,6 +285,44 @@ test("themes: a yes ends when the reason for the question is gone, and a suite t
   await assert.rejects(installTheme(blind, index, tiles, EN, await prepared(tiles, EN)), /could not be read/);
 });
 
+test("themes: a yes is for the installation the pilot was shown", async () => {
+  const card = await pilotCard(), files = await prepared(), shown = async () => (await installedThemes(card)).get("demo-tiles")?.record ?? null;
+  const nothing = await shown();
+  await installTheme(card, index, { ...tiles, version: "1.0.0" }, DE, files);
+  await assert.rejects(themeQuestion(card, "demo-tiles", nothing), /folder has changed/, "there was none when the pilot looked");
+  const first = await shown(), asked = await themeQuestion(card, "demo-tiles", first);
+  assert.equal(asked.kind, null, "nothing to warn of");
+  await installTheme(card, index, tiles, DE, files); // by another updater, as whole as the one before
+  const before = contents(card);
+  await assert.rejects(themeQuestion(card, "demo-tiles", first), /folder has changed/, "not the one on the page");
+  for (const agreed of [asked, null]) {
+    await assert.rejects(removeTheme(card, "demo-tiles", agreed), /folder has changed/);
+    await assert.rejects(installTheme(card, index, { ...tiles, version: "2.0.0" }, DE, files, agreed), /folder has changed/);
+  }
+  assert.deepEqual(contents(card), before);
+  // It ends between any two reads of the question: refused at once, or the yes is not for the new one.
+  const now = await shown(), theirs = before[NEW + "demo-tiles/installed.json"].replace("1.1.0", "9.9.9"), read = card.read.bind(card);
+  for (let at = 1; ; at++) {
+    let reads = 0;
+    card.read = async (path) => { if (++reads === at) await card.put(NEW + "demo-tiles/installed.json", theirs); return read(path); };
+    const agreed = await themeQuestion(card, "demo-tiles", now).catch((error) => error); card.read = read;
+    if (reads < at) { assert.ok(at > 3, "there was something in between"); break; }
+    if (agreed instanceof Error) assert.match(agreed.message, /folder has changed/);
+    else await assert.rejects(removeTheme(card, "demo-tiles", agreed), /folder has changed/, "read " + at);
+    assert.equal(below(card, NEW + "demo-tiles/")["installed.json"], theirs);
+    await card.put(NEW + "demo-tiles/installed.json", before[NEW + "demo-tiles/installed.json"]);
+  }
+  const last = await themeQuestion(card, "demo-tiles", await shown());
+  await removeTheme(card, "demo-tiles", last);
+  await assert.rejects(installTheme(card, index, tiles, DE, files, last), /folder has changed/, "it is gone meanwhile");
+  assert.equal(await card.kind(NEW + "demo-tiles"), null);
+});
+
+test("themes: two folders of one name in other casing are told, not mixed up", async () => {
+  const { root } = countingRoot({ "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", [NEW + "demo-tiles/init.lua"]: "one", [NEW + "Demo-Tiles/init.lua"]: "two" }, { sensitive: true });
+  await assert.rejects(installedThemes(new BrowserCardStore(root)), /Ambiguous casing: Demo-Tiles/);
+});
+
 test("themes: what could not be read again is not written", async () => {
   const card = await pilotCard(), before = contents(card), bytes = new Uint8Array(1024 * 1024), many = [...await prepared(), { path: "big.png", size: bytes.length, sha256: await sha256(bytes), bytes }];
   await assert.rejects(installOn(card, tiles, DE, many), /files are too many or too large/);
@@ -384,7 +427,7 @@ for (const mac of [false, true, "first"]) test("themes: through the browser's fi
   const { root } = countingRoot({ "RADIO/radio.yml": "board: tx15\nsemver: 2.12.6\n", "SCRIPTS/RFSUITE/user/preferences.lua": "pilot settings", ...SUITE("de") }, { mac });
   const store = new BrowserCardStore(root), files = await prepared();
   await installTheme(store, index, tiles, DE, files);
-  assert.equal((await installedThemes(store)).size, 1); assert.equal(await themeQuestion(store, "demo-tiles"), null);
+  assert.equal((await installedThemes(store)).size, 1); assert.equal(await kindOf(store, "demo-tiles"), null);
   await store.write(LOCALE, encoder.encode(SUITE("en")[LOCALE]));
   await installTheme(store, index, { ...tiles, version: "1.2.0" }, EN, (await prepared(tiles, EN)).filter((file) => file.path !== "tiles.lua"));
   assert.equal(await store.read(NEW + "demo-tiles/tiles.lua"), null);
@@ -417,6 +460,6 @@ for (const mac of [false, true]) test("themes: cut short at any change the brows
     await installTheme(next, index, tiles, DE, files);
     for (const file of files) assert.deepEqual(await next.read(NEW + "demo-tiles/" + file.path), file.bytes, file.path + ", cut " + cut);
     assert.equal((await installedThemes(next)).get("demo-tiles").record.state, "installed");
-    assert.equal(await themeQuestion(next, "demo-tiles"), null, "cut " + cut);
+    assert.equal(await kindOf(next, "demo-tiles"), null, "cut " + cut);
   }
 });

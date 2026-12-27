@@ -5,7 +5,7 @@
 import type { CardSession, UpdaterService } from "./service.js";
 import type { Progress } from "./model.js";
 import { language, t } from "./i18n.js";
-import { installedThemes, type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, themeOffer, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, ThemesChanged } from "./themes.js";
+import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, themeOffer, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeRecord, type ThemeSuite, ThemesChanged } from "./themes.js";
 import { versionLabel } from "./selection.js";
 import { channelForTag } from "./catalog.js";
 import { Cancelled } from "./store.js";
@@ -95,7 +95,7 @@ export class ThemePanel {
   /** Part of an action on the card. A folder that cannot be read ends nothing but this list. */
   async readCard(): Promise<void> {
     if (!this.on || !this.edgetx()) return;
-    try { this.installed = await this.page.service.onCard((store) => installedThemes(store)); }
+    try { this.installed = await this.page.service.installedThemes(); }
     catch (error) { this.unreadable = t("themes.cardUnreadable", { error: this.page.errorText(error) }); this.page.log(this.unreadable); }
     for (const { folder, record } of this.installed?.values() ?? []) {
       if (record && record.state !== "installed") this.page.log(t("themes.incomplete", { name: record.name || folder }));
@@ -265,7 +265,7 @@ export class ThemePanel {
     const reason = offer.action || !this.index ? "" : this.reason();
     if (reason) body.append(make("p", "muted", reason));
     if (offer.action) buttons.append(this.button(offer.action === "update" ? "themes.update" : "themes.install", () => this.install([shown]), "primary"));
-    if (offer.remove) buttons.append(this.button("themes.remove", () => this.remove(id, name)));
+    if (offer.remove) buttons.append(this.button("themes.remove", () => this.remove(shown)));
     if (buttons.childNodes.length) body.append(buttons);
     this.enable();
   }
@@ -299,12 +299,12 @@ export class ThemePanel {
 
   /** The question an action starts with, and what it was about for each theme; null when the pilot says no. After a
    * yes the dialogs close: the progress, Cancel and the result are on the page. `stopped` raises after a Cancel. */
-  private async agreed(themes: { id: string; name: string }[], text: string, stopped: () => void) {
+  private async agreed(themes: { id: string; name: string; record: ThemeRecord | null }[], text: string, stopped: () => void) {
     const questions: ThemeQuestion[] = [], warnings: string[] = [];
-    for (const { id, name } of themes) {
-      const question = await this.page.service.themeQuestion(id);
+    for (const { id, name, record } of themes) {
+      const question = await this.page.service.themeQuestion(id, record);
       questions.push(question);
-      if (question) warnings.push(t(question.kind === "own" ? "themes.confirmOwn" : "themes.confirmChanged", { id, name }));
+      if (question?.kind) warnings.push(t(question.kind === "own" ? "themes.confirmOwn" : "themes.confirmChanged", { id, name }));
     }
     stopped();
     if (!window.confirm([...warnings, text].join("\n\n"))) return null;
@@ -324,7 +324,7 @@ export class ThemePanel {
     this.act(async (signal) => {
       const index = this.index!, card = this.page.session()!.label;
       const stopped = () => { if (signal.aborted) throw new Cancelled("Downloading theme", false); };
-      const questions = await this.agreed(themes, count > 1 ? t("themes.confirmAll", { count, card, list: chosen.map((shown) => shown.name + " " + this.version(shown)).join("\n") }) :
+      const questions = await this.agreed(chosen, count > 1 ? t("themes.confirmAll", { count, card, list: chosen.map((shown) => shown.name + " " + this.version(shown)).join("\n") }) :
         t("themes.confirmInstall", { name: first!.name, version: first!.version, card }), stopped);
       if (!questions) return;
       const files = [];
@@ -342,9 +342,9 @@ export class ThemePanel {
       await this.page.finished(count > 1 ? t("themes.updated", { count }) : t("themes.installed", { name: first!.name, version: first!.version }), t("status.complete"));
     });
   }
-  private remove(id: string, name: string): void {
+  private remove({ id, name, record }: Shown): void {
     this.act(async (signal) => {
-      const questions = await this.agreed([{ id, name }], t("themes.confirmRemove", { name, card: this.page.session()!.label }),
+      const questions = await this.agreed([{ id, name, record }], t("themes.confirmRemove", { name, card: this.page.session()!.label }),
         () => { if (signal.aborted) throw new Cancelled("Removing theme", false); });
       if (!questions) return;
       this.page.committed();

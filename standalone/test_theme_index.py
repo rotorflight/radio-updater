@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,7 +104,9 @@ class ThemeIndex(unittest.TestCase):
             "theme.json: the key 'a' stands twice": put("theme.json", b'{"a": 1, "a": 2}'),
             "theme.json cannot be read": put("theme.json", b"{"), "theme.json is missing": drop("theme.json"),
             "radio/init.lua is missing": drop("radio/init.lua"), "radio/tiles.luac is neither a Lua file nor a PNG": put("radio/tiles.luac", b"x"),
-            "radio/installed.json is neither": put("radio/installed.json", b"{}"), "Invalid list": put("radio/installed.json/a.lua", b""),
+            "radio/installed.json is neither": put("radio/installed.json", b"{}"), "radio/installed.json/a.lua has a name": put("radio/installed.json/a.lua", b""),
+            "radio/Init.lua.crswap/a.lua has a name": put("radio/Init.lua.crswap/a.lua", b""), "radio/installed.json.crswap/a.png has a name": put("radio/installed.json.crswap/a.png", b""),
+            "radio/._init.lua has a name": put("radio/._init.lua", b""), "radio/.DS_Store/a.lua has a name": put("radio/.DS_Store/a.lua", b""),
             "radio/help.html is neither": put("radio/help.html", b"<script>alert(1)</script>"), "radio/a.svg is neither": put("radio/a.svg", b"<svg/>"),
             "theme.json cannot be read: 'utf-8'": put("theme.json", b'{"name": "\\ud800"}'), "theme.json cannot be read: ": put("theme.json", b"[" * 200000),
             "radio/a.lua has a translation marker outside a double-quoted string": put("radio/a.lua", b"a = '@i18n(theme.signal)@'"),
@@ -141,6 +144,22 @@ class ThemeIndex(unittest.TestCase):
         for source in (b'"a \\z\n   @i18n(a.b)@"', b'"a\\\r\n@i18n(a.b)@"', b'"\\\\@i18n(a.b)@"', b'"\\123@i18n(a.b)@"', b"x = 'it\\'s' .. \"@i18n(a.b)@\"", b'-- "@i18n(a.b)@"', b'"\\\\1@i18n(a.b)@"'):
             with self.subTest(source):
                 self.assertEqual(list(theme_index.read_markers({"a.lua": source})), ["@i18n(a.b)@"])
+
+    def test_any_text_is_read_in_one_pass(self):
+        # In a process of its own, since nothing in this one could end it.
+        script = r"""
+import theme_index
+for start, part in (('"', r"\z"), ("'", r"\z "), ('"', r'\"'), ('"', "\\"), ("", "--[[\n"), ("", "[["), ("[==[", "]="), ("", '"@i18n(a.b)@"\n'), ("--", "@i18n(a.b)@"), ("--\U0001f681", "@i18n(a.b)@1")):
+    text = start + part * (theme_index.MAX_RADIO // len(part))
+    theme_index.read_markers({"a.lua": text.encode()})
+print("read")"""
+        done = subprocess.run([sys.executable, "-c", script], cwd=ROOT / "tools", capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.stdout.strip(), done.stderr), ("read", ""))
+
+    def test_what_has_no_end_is_no_place_for_a_text(self):
+        for source in (b'"@i18n(a.b)@\n', b'x = "a\\z\n@i18n(a.b)@', b"--[[ @i18n(a.b)@\n", b"[[ '\n\"@i18n(a.b)@\""):
+            with self.subTest(source), self.assertRaisesRegex(theme_index.Rejected, "outside a double-quoted string"):
+                theme_index.read_markers({"a.lua": source})
 
     def test_a_list_that_would_be_too_large(self):
         with patch.object(theme_index, "MAX_INDEX", 64 * 1024 + 4000):
