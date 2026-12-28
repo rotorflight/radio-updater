@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import core
 from core import STAGING, CardStore, Catalogue, Installer, local_release, recognise
+import mac_disk
 from mac_card import companion, mac_card
 from self_test import CATALOGUE, SUITE, archive
 
@@ -283,13 +284,66 @@ class RealFatImage(Ways, unittest.TestCase):
         self.addCleanup(directory.cleanup)
         image, mount = Path(directory.name) / "card.dmg", Path(directory.name) / "card"
         mount.mkdir()
-        subprocess.run(["hdiutil", "create", "-size", "64m", "-fs", "MS-DOS FAT32", "-volname", "CARD", str(image)], check=True)
-        subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", str(mount), str(image)], check=True)
-        self.addCleanup(subprocess.run, ["hdiutil", "detach", "-force", str(mount)], check=True)
+        before = mac_disk.nodes()
+        mac_disk.hdiutil("create", "-size", "64m", "-fs", "MS-DOS FAT32", "-volname", "CARD", str(image), before=before)
+        mac_disk.hdiutil("attach", "-nobrowse", "-mountpoint", str(mount), str(image), before=before)
+        self.addCleanup(mac_disk.hdiutil, "detach", "-force", str(mount), before=before)
         self.root = mount.resolve()
         with self.on_mac():
             self.put(files)
         return self.root
+
+
+class DiskHolder(unittest.TestCase):
+    """mac_disk.py with a stand-in for hdiutil: it adds nothing to a success and never replaces a failure."""
+    def call(self, code, **stand_ins):
+        said = []
+        with patch.object(subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0)] if code == 0 else subprocess.CalledProcessError(code, "hdiutil")) as run, \
+                patch.multiple(mac_disk, **{"say": lambda *texts: said.extend(texts), **stand_ins}):
+            try:
+                mac_disk.hdiutil("detach", "-force", "card", before={"/dev/disk0"})
+                end = 0
+            except subprocess.CalledProcessError as error:
+                end = error.returncode
+        run.assert_called_once_with(["hdiutil", "detach", "-force", "card"], check=True)
+        return end, "\n".join(said)
+
+    def test_a_success_asks_nothing(self):
+        with patch.object(subprocess, "Popen", side_effect=AssertionError("nothing is started")):
+            self.assertEqual(self.call(0, nodes=lambda: self.fail("nothing is looked up")), (0, ""))
+
+    def test_a_failure_names_the_holder_of_the_new_nodes_and_stays(self):
+        asked = []
+
+        def start(*command):
+            asked.append(command)
+            says = "storagekitd 260 root 3r /dev/rdisk2" if "/usr/sbin/lsof" in command else "another answer"
+            return subprocess.Popen([sys.executable, "-c", f"print({says!r})"], stdout=subprocess.PIPE, text=True)
+        end, said = self.call(16, start=start, nodes=lambda: {"/dev/disk0", "/dev/disk2", "/dev/rdisk2"})
+        self.assertEqual(end, 16)
+        self.assertIn("storagekitd 260 root 3r /dev/rdisk2", said)
+        lsof = [command for command in asked if "/usr/sbin/lsof" in command]
+        self.assertEqual([command[command.index("--") + 1:] for command in lsof], [("/dev/disk2", "/dev/rdisk2")], "not the disk of the system")
+
+    def test_a_failure_stays_when_nobody_can_be_asked(self):
+        for name, stand_ins in {
+            "no such command": {"start": lambda *command: FileNotFoundError(command[0])},
+            "no node left": {"nodes": lambda: {"/dev/disk0"}, "start": lambda *command: FileNotFoundError(command[0])},
+            "a fault of its own": {"who_holds": lambda *_: 1 / 0},
+            "nowhere to write": {"say": lambda *texts: 1 / 0},
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.call(1, **stand_ins)[0], 1)
+
+    def test_a_long_answer_keeps_its_end(self):
+        process = subprocess.Popen([sys.executable, "-c", "print(*range(9), sep='\\n')"], stdout=subprocess.PIPE, text=True)
+        self.assertEqual(mac_disk.answer(process, 60, 2), "(7 lines before these)\n7\n8\n(exit 0)")
+
+    def test_a_command_that_hangs_is_given_up(self):
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.assertEqual(mac_disk.answer(process, 0.2), "(no answer within 0.2 s)")
 
 
 POLICIES = Catalogue(CATALOGUE).policies
