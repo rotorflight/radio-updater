@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import ssl
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -30,7 +32,8 @@ class Downloads(unittest.TestCase):
         self.catalogue.urls = {RELEASE["file"]: "https://github.com/x.zip"}
         self.catalogue.zips = ZipCache(self.folder.name)
         self.calls, self.slept = 0, []
-        sleep = patch.object(core.time, "sleep", self.slept.append)
+        # Only core's sleep: the time module is shared with the watcher of diagnostics.py, which would no longer pause.
+        sleep = patch.object(core, "time", SimpleNamespace(sleep=self.slept.append))
         sleep.start()
         self.addCleanup(sleep.stop)
 
@@ -46,6 +49,10 @@ class Downloads(unittest.TestCase):
             return found
         with patch.object(core, "fetch", answer):
             return self.catalogue.download(RELEASE, **options)
+
+    def test_only_the_pause_of_core_is_replaced(self):
+        """The watcher thread of diagnostics.py pauses with time.sleep and would loop without a pause."""
+        self.assertIsNot(core.time.sleep, time.sleep)
 
     def test_a_lost_connection_is_tried_again_up_to_three_tries(self):
         self.assertEqual(self.download(URLError(ConnectionResetError()), TimeoutError(), DATA), DATA)
