@@ -317,7 +317,8 @@ class DiskHolder(unittest.TestCase):
 
         def start(*command):
             asked.append(command)
-            return subprocess.Popen([sys.executable, "-c", "print('storagekitd 260 root 3r /dev/rdisk2')"], stdout=subprocess.PIPE, text=True)
+            says = "storagekitd 260 root 3r /dev/rdisk2" if "/usr/sbin/lsof" in command else "another answer"
+            return subprocess.Popen([sys.executable, "-c", f"print({says!r})"], stdout=subprocess.PIPE, text=True)
         end, said = self.call(16, start=start, nodes=lambda: {"/dev/disk0", "/dev/disk2", "/dev/rdisk2"})
         self.assertEqual(end, 16)
         self.assertIn("storagekitd 260 root 3r /dev/rdisk2", said)
