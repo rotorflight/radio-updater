@@ -23,6 +23,7 @@ import themes  # noqa: E402
 
 COMMIT = "f" * 40
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+EDGETX, ETHOS = theme_index.SOURCES
 
 
 def repository():
@@ -41,7 +42,7 @@ def built(change=None, releases=None):
     files = repository()
     if change:
         change(files)
-    return theme_index.build(files, COMMIT, suites() if releases is None else releases, NOW)
+    return theme_index.build(EDGETX, files, COMMIT, suites() if releases is None else releases, NOW)
 
 
 TILES = "themes/demo-tiles/"
@@ -71,8 +72,8 @@ class ThemeIndex(unittest.TestCase):
         self.assertEqual(theme["demo-later"]["suites"], {}, "no release has the contract it needs")
 
     def test_a_text_is_escaped_after_its_capitals(self):
-        self.assertEqual(theme_index.lua_text('a\\b "c"\nstraße', True, None, True), 'A\\\\B \\"C\\"\\nSTRASSE')
-        self.assertEqual(theme_index.lua_text("a\\nb", False, None, False), "a\\nb", "a text of the suite as its own build puts it in")
+        self.assertEqual(theme_index.lua_text('a\\b "c"\nstraße', True, None, True, EDGETX.turned), 'A\\\\B \\"C\\"\\nSTRASSE')
+        self.assertEqual(theme_index.lua_text("a\\nb", False, None, False, EDGETX.turned), "a\\nb", "a text of the suite as its own build puts it in")
 
     def test_a_text_the_release_has_not(self):
         def change(files):
@@ -208,18 +209,93 @@ print("read")"""
         self.assertEqual([theme["id"] for theme in index["themes"] if "about" in theme or "changes" in theme], ["demo-gauge"], "the ones there is room for")
         self.assertEqual(left_out, ["demo-tiles: only what its theme.json says of it, the list would become too large"])
 
-    def test_the_last_list_is_kept_when_a_new_one_cannot_be_made(self):
-        index, output, _ = built()
-        def published(url, limit, timeout=20):
+    def published(self, answers, before):
+        """What a deployment of both lists holds: `answers`, by system, what its repositories give, an error or
+        (files, suites); `before`, by system, what the page has now, an error or an index with its files."""
+        def read(source, what):
+            answer = answers[source.source.system]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer[what]
+
+        def page(url, limit, timeout=20):
             path = url.removeprefix(theme_index.ADDRESS)
-            return json.dumps(index).encode() if path == "themes.json" else output[path]
-        with tempfile.TemporaryDirectory() as directory, patch.object(themes, "fetch", published), patch("sys.argv", ["theme_index.py", "--out", directory]), \
-                patch.object(theme_index.GitHub, "themes", side_effect=OSError("no answer")), patch("builtins.print") as said:
-            theme_index.main()
-            self.assertEqual(json.loads((Path(directory) / "themes.json").read_text(encoding="utf-8")), index)
-            for path, data in output.items():
-                self.assertEqual((Path(directory) / path).read_bytes(), data)
-        self.assertTrue(said.call_args_list[0].args[0].startswith("::warning title=Dashboard themes::No new list (no answer)"))
+            for system, found in before.items():
+                name = themes.SYSTEMS[system].published
+                if path.split("/")[0] in (name, name + ".json"):
+                    if isinstance(found, Exception):
+                        raise found
+                    return json.dumps(found[0]).encode() if path == name + ".json" else found[1][path]
+            raise AssertionError(url)
+        with tempfile.TemporaryDirectory() as directory, patch.object(themes, "fetch", page), patch("sys.argv", ["theme_index.py", "--out", directory]), \
+                patch.object(theme_index.GitHub, "themes", lambda source: (read(source, 0), COMMIT)), patch.object(theme_index.GitHub, "suites", lambda source: read(source, 1)), \
+                patch("builtins.print") as said:
+            status = theme_index.main()
+            files = {path.relative_to(directory).as_posix(): path.read_bytes() for path in Path(directory).rglob("*") if path.is_file()}
+        return status, files, [" ".join(map(str, call.args)) for call in said.call_args_list]
+
+    def test_each_list_is_made_by_itself(self):
+        good, lost = (repository(), suites()), OSError("no answer")
+        def absent(code=404):
+            return HTTPError("x", code, "x", None, None)
+        def last(source):
+            index, output, _ = theme_index.build(source, repository(), COMMIT, suites(), NOW)
+            return index, output
+        fresh, kept = last(EDGETX), last(ETHOS)
+        self.assertEqual({path.split("/")[0] for path in fresh[1]}, {"themes"})
+        self.assertEqual({path.split("/")[0] for path in kept[1]}, {"themes-ethos"})
+        self.assertEqual([path.replace("themes-ethos/", "themes/", 1) for path in kept[1]], list(fresh[1]))
+        # Both are there.
+        status, files, _ = self.published({"EdgeTX": good, "Ethos": good}, {})
+        self.assertEqual((status, set(files)), (0, {"themes.json", "themes-ethos.json", *fresh[1], *kept[1]}))
+        # The repository of the Ethos themes has nothing in it yet, and the page no list of them: that is no failure.
+        for code in (404, 409):
+            def refuse(url, limit, timeout, code=code):
+                raise HTTPError(url, code, "x", None, None)
+            with self.assertRaises(theme_index.NothingYet) as none:
+                theme_index.GitHub(ETHOS, refuse).themes()
+            status, files, said = self.published({"EdgeTX": good, "Ethos": none.exception}, {"Ethos": absent()})
+            self.assertEqual((status, set(files)), (0, {"themes.json", *fresh[1]}))
+            self.assertEqual((said[-1], [line for line in said if "::warning" in line]), ("Themes for Ethos: none yet", []))
+        # Not so for the themes pilots know of: their list has to be there.
+        status, files, said = self.published({"EdgeTX": none.exception, "Ethos": good}, {"EdgeTX": absent()})
+        self.assertEqual((status, set(files), len([line for line in said if "::warning" in line])), (1, {"themes-ethos.json", *kept[1]}, 1))
+        # Something else that is not there is a failure, and so is a page that does not answer.
+        for error, last in ((absent(), absent()), (none.exception, lost)):
+            status, files, said = self.published({"EdgeTX": good, "Ethos": error}, {"Ethos": last})
+            self.assertEqual((status, set(files), len([line for line in said if "::warning" in line])), (1, {"themes.json", *fresh[1]}, 1))
+        # The files of one cannot be written: the other is.
+        write = theme_index.write
+        for source in theme_index.SOURCES:
+            def full(edition, *args, source=source):
+                if edition is source:
+                    raise OSError("no room")
+                write(edition, *args)
+            with patch.object(theme_index, "write", full):
+                status, files, said = self.published({"EdgeTX": good, "Ethos": good}, {})
+            self.assertEqual((status, [name for name in files if name.endswith(".json")]), (1, ["themes-ethos.json" if source is EDGETX else "themes.json"]))
+            self.assertIn(f"::warning title=Dashboard themes for {source.system}::no room", said)
+        # One cannot be read: the page keeps its last list of it, and the other one is new.
+        for source, system, old in ((EDGETX, "EdgeTX", fresh), (ETHOS, "Ethos", kept)):
+            for error in (lost, absent(), none.exception):
+                name = themes.SYSTEMS[system].published + ".json"
+                status, files, said = self.published({"EdgeTX": good, "Ethos": good, system: error}, {system: old})
+                self.assertEqual((status, set(files)), (0, {"themes.json", "themes-ethos.json", *fresh[1], *kept[1]}))
+                self.assertEqual(json.loads(files[name]), old[0], "with its own date")
+                self.assertEqual({path: files[path] for path in old[1]}, old[1])
+                self.assertTrue(any(line.startswith(f"::warning title=Dashboard themes for {system}::No new list ({error})") for line in said), said)
+            # Neither the new nor the last one: the other is published all the same, and the build says so.
+            status, files, said = self.published({"EdgeTX": good, "Ethos": good, system: lost}, {system: lost})
+            self.assertEqual((status, name in files, len(files) > 10), (1, False, True))
+            self.assertEqual(len([line for line in said if "::warning" in line]), 1)
+
+    def test_a_hebrew_text_as_each_suite_turns_it_round(self):
+        tables = {"en": {"x": {"english": "%s: 100% of %d", "translation": "%s: 100% of %d"}},
+                  "he": {"x": {"english": "%s: 100% of %d", "translation": "%s: \u05d0\u05d1\r\n\u05d2 %d", "reverse_text": True}}}
+        markers = {"@i18n(x)@": ("x", False)}
+        turned = {source.system: theme_index.work_out(markers, {}, tables, source.turned)["texts"]["he"]["@i18n(x)@"] for source in theme_index.SOURCES}
+        self.assertEqual(turned["Ethos"], "%s\u05d1\u05d0 :\\n \u05d2%d", "a value keeps its place, as in the Ethos suite's own build")
+        self.assertEqual(turned["EdgeTX"], "\u05d1\u05d0 :s%\\nd% \u05d2", "as the EdgeTX suite's own build does it")
 
     def test_an_archive_that_is_too_large_is_not_unpacked(self):
         archive = io.BytesIO()
@@ -271,29 +347,29 @@ print("read")"""
         self.assertEqual((tiles["partly"], tiles["texts"]["de"]["@i18n(widgets.dashboard.voltage):upper()@"]), (["de"], "VOLTAGE"))
 
     def test_an_empty_repository_is_an_empty_list(self):
-        index, output, left_out = theme_index.build({"README.md": b"", "themes/.gitkeep": b""}, COMMIT, suites(), NOW)
+        index, output, left_out = theme_index.build(EDGETX, {"README.md": b"", "themes/.gitkeep": b""}, COMMIT, suites(), NOW)
         self.assertEqual((index["themes"], output, left_out), ([], {}, []))
 
-    def test_reading_the_public_repositories(self):
+    def reading(self, edition, name, contract_file, folder, tables):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as bundle:
             for path, data in repository().items():
-                bundle.writestr(f"rotorflight-lua-edgetx-suite-themes-{COMMIT}/{path}", data)
-            link = zipfile.ZipInfo(f"rotorflight-lua-edgetx-suite-themes-{COMMIT}/{TILES}radio/link.lua")
+                bundle.writestr(f"{name}-themes-{COMMIT}/{path}", data)
+            link = zipfile.ZipInfo(f"{name}-themes-{COMMIT}/{TILES}radio/link.lua")
             link.external_attr = 0o120777 << 16
             bundle.writestr(link, "/etc/passwd")
-        suite = "https://raw.githubusercontent.com/rotorflight/rotorflight-lua-edgetx-suite/refs/tags/"
+        suite = f"https://raw.githubusercontent.com/rotorflight/{name}/refs/tags/"
         rows = [dict(tag_name=tag, draft=draft, published_at=date) for tag, draft, date in
                 (("snapshot/0.3.0", False, "2026-10-01"), ("release/1.0.0", False, "2026-12-01"), ("release/9.9.9", True, "2026-12-02"), ("other", False, "2026-12-03"))]
         answers = {
-            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite-themes/commits/HEAD": json.dumps({"sha": COMMIT}).encode(),
-            f"https://codeload.github.com/rotorflight/rotorflight-lua-edgetx-suite-themes/zip/{COMMIT}": archive.getvalue(),
-            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/releases?per_page=100&page=1": json.dumps(rows[:1] + 99 * [dict(rows[0], draft=True)]).encode(),
-            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/releases?per_page=100&page=2": json.dumps(rows[1:]).encode(),
-            suite + "release/1.0.0/src/rfsuite/widgets/dashboard/theme_api.lua": b"-- the version\nlocal CONTRACT = 1\n\nlocal M = {}\n",
-            "https://api.github.com/repos/rotorflight/rotorflight-lua-edgetx-suite/git/trees/release/1.0.0:src/rfsuite/i18n":
-                json.dumps({"tree": [{"path": name} for name in ("de.lua", "en.lua", "init.lua")]}).encode(),
-            **{f"{suite}release/1.0.0/src/rfsuite/i18n/{name}.lua": (FIXTURE / "suite" / f"{name}.lua").read_bytes() for name in ("en", "de")},
+            f"https://api.github.com/repos/rotorflight/{name}-themes/commits/HEAD": json.dumps({"sha": COMMIT}).encode(),
+            f"https://codeload.github.com/rotorflight/{name}-themes/zip/{COMMIT}": archive.getvalue(),
+            f"https://api.github.com/repos/rotorflight/{name}/releases?per_page=100&page=1": json.dumps(rows[:1] + 99 * [dict(rows[0], draft=True)]).encode(),
+            f"https://api.github.com/repos/rotorflight/{name}/releases?per_page=100&page=2": json.dumps(rows[1:]).encode(),
+            suite + "release/1.0.0/" + contract_file: b"-- the version\nlocal CONTRACT = 1\n\nlocal M = {}\n",
+            f"https://api.github.com/repos/rotorflight/{name}/git/trees/release/1.0.0:{folder}":
+                json.dumps({"tree": [{"path": entry} for entry in (*tables, "init.lua", "README.md")]}).encode(),
+            **{f"{suite}release/1.0.0/{folder}/{entry}": data for entry, data in tables.items()},
         }
         lost = [ConnectionError("lost")]
 
@@ -303,19 +379,33 @@ print("read")"""
             if url not in answers:
                 raise HTTPError(url, 404, "Not Found", None, None)
             return answers[url]
-        source = theme_index.GitHub(get, pauses=(0,))
+        source = theme_index.GitHub(edition, get, pauses=(0,))
         files, commit = source.themes()
         self.assertEqual((files, commit), (repository(), COMMIT), "a link is not taken for a file")
         found = source.suites()
         self.assertEqual([(entry["tag"], entry["contract"], sorted(entry["tables"])) for entry in found],
                          [("release/1.0.0", 1, ["de", "en"]), ("snapshot/0.3.0", 0, [])])
+        published = themes.SYSTEMS[edition.system].published
         with tempfile.TemporaryDirectory() as directory:
-            index, output, _ = theme_index.build(files, commit, found, NOW)
-            theme_index.write(Path(directory), index, output)
-            self.assertEqual(json.loads((Path(directory) / "themes.json").read_text(encoding="utf-8")), index)
+            index, output, _ = theme_index.build(edition, files, commit, found, NOW)
+            theme_index.write(edition, Path(directory), index, output)
+            self.assertEqual(json.loads((Path(directory) / (published + ".json")).read_text(encoding="utf-8")), index)
             for theme in index["themes"]:
                 for entry in theme["files"]:
-                    self.assertEqual((Path(directory) / "themes" / commit / theme["id"] / "radio" / entry["path"]).stat().st_size, entry["size"])
+                    self.assertEqual((Path(directory) / published / commit / theme["id"] / "radio" / entry["path"]).stat().st_size, entry["size"])
+        return index
+
+    def test_reading_the_public_repositories(self):
+        lua = {f"{name}.lua": (FIXTURE / "suite" / f"{name}.lua").read_bytes() for name in ("de", "en")}
+
+        def as_json(name):
+            """The same texts as the Ethos suite keeps them."""
+            def leaves(node):
+                return {key: leaves(value) if isinstance(value, dict) else dict(english="English", translation=value, needs_translation=False) for key, value in node.items()}
+            return json.dumps(leaves(theme_index.load_table(lua[name + ".lua"])), ensure_ascii=False).encode()
+        edgetx = self.reading(EDGETX, "rotorflight-lua-edgetx-suite", "src/rfsuite/widgets/dashboard/theme_api.lua", "src/rfsuite/i18n", lua)
+        ethos = self.reading(ETHOS, "rotorflight-lua-ethos-suite", "src/rfsuite/widgets/dashboard/theme_contract.lua", "bin/i18n/json", {f"{name}.json": as_json(name) for name in ("de", "en")})
+        self.assertEqual(ethos, edgetx, "the same themes and the same texts make the same list")
 
 
 if __name__ == "__main__":

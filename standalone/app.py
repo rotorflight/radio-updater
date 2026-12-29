@@ -25,6 +25,7 @@ import steps
 import theme
 from run_view import RunView
 from theme_panel import ThemePanel
+from themes import SYSTEMS as THEME_SYSTEMS
 import detect
 import ethos_usb
 from card_fault import may_be_card_fault
@@ -630,9 +631,8 @@ class App:
         self.install_reason.pack(side="right", padx=(8, 10))
         self.clear_button = ttk.Button(actions, text=t("packages.clearCache"), command=self.clear_cache)
         self.clear_button.pack(side="left")
-        # The dashboard themes below their suite.
-        self.suite_row = next(row for row in self.rows if row.policy["id"] == "edgetx-suite")
-        self.themes = ThemePanel(self, group, row=2 * self.rows.index(self.suite_row) + 1)
+        # The dashboard themes of each system, below their suite.
+        self.panels = {name: ThemePanel(self, group, system) for name, system in THEME_SYSTEMS.items()}
         # Install from a local ZIP.
         self.local = ttk.Frame(self.source_body, style="Panel.TFrame")
         ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(4, 0))
@@ -1096,7 +1096,8 @@ class App:
             else:
                 self.status.set(t("catalogue.updated"))
             self.render()
-        self.themes.load()
+        for panel in self.panels.values():
+            panel.load()
         self.worker(refresh_catalogue, loaded)
 
     def scan(self, choose_single=False):
@@ -1179,7 +1180,8 @@ class App:
                 pending = Installer(self.catalog.policies, candidate).pending()
                 self.store, self.info, self.pending = candidate, info, pending
                 self.view.clear()  # what an earlier action left there was about the card then
-                self.themes.forget(card=True)
+                for panel in self.panels.values():
+                    panel.forget(card=True)
                 for row in self.rows:
                     row.forget()
                 self.log_line(t("status.selected", path=path, system=info["system"]))
@@ -1206,7 +1208,8 @@ class App:
             self.status.set(str(error))
             self.log_line(str(error))
             self.store, self.info, self.pending = None, None, None
-        self.themes.forget()
+        for panel in self.panels.values():
+            panel.forget()
         self.render()
 
     def inspect_after(self):
@@ -1223,9 +1226,13 @@ class App:
     def compatible(self, package):
         return self.info is not None and self.info["system"] == self.catalog.policies[package]["system"]
 
-    def planned_suite(self):
-        """The RFSuite that is ticked, (version, language, tag), the tag None for one that is built from source; None where it is not ticked."""
-        row = self.suite_row
+    @property
+    def themes(self):
+        """The dashboard themes of the open tab."""
+        return self.panels[self.system_tab.get()]
+
+    def planned_suite(self, row):
+        """The RFSuite of that row if it is ticked, (version, language, tag), the tag None for one that is built from source; else None."""
         if not row.checked.get() or not self.compatible(row.policy["id"]):
             return None
         release, branch = row.selected(), row.selected_branch()
@@ -1270,7 +1277,8 @@ class App:
             self.other_card_label.pack(anchor="w", pady=(4, 0), before=self.source_body)
         else:
             self.other_card_label.pack_forget()
-        self.themes.show()
+        for panel in self.panels.values():
+            panel.show()
         self.availability()
 
     def availability(self):
@@ -1300,7 +1308,8 @@ class App:
         state(self.clear_button, enabled and self.catalog.zips is not None)
         state(self.development_button, enabled)
         state(self.test_toggle, enabled)
-        self.themes.enable(enabled)
+        for panel in self.panels.values():
+            panel.enable(enabled)
         for tab in (*self.tab_buttons.values(), *self.source_buttons.values()):
             state(tab, enabled)
         themes = self.themes.selected()

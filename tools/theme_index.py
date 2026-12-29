@@ -1,16 +1,19 @@
-"""Publishes the dashboard themes beside the page: dist/themes.json and dist/themes/<commit>/<id>/.
+"""Publishes the dashboard themes beside the page: dist/themes.json and dist/themes/<commit>/<id>/ those of RFSuite
+for EdgeTX, dist/themes-ethos.json and dist/themes-ethos/ those of RFSuite for Ethos.
 
-    python3 tools/theme_index.py            # reads the public themes repository and the suite's releases
+    python3 tools/theme_index.py            # reads the public themes repositories and the suites' releases
 
-The page and the desktop app read themes.json when they read the catalogue. It names, for
-every theme of the themes repository at one commit, its files and pictures with size and SHA-256, and for
-every published release of RFSuite for EdgeTX the texts that stand for the theme's translation markers, in
+The page and the desktop app read these lists when they read the catalogue. A list names, for
+every theme of its themes repository at one commit, its files and pictures with size and SHA-256, and for
+every published release of its suite the texts that stand for the theme's translation markers, in
 each of the suite's languages. So the texts are worked out here, once: the apps only put them in.
 
 A theme that breaks a rule is left out and named in the output, with the reason; the others are published. Only its
 `about` and `changes` are left out alone: they are words, and whether it can be installed does not depend on them.
-Nothing of a theme is run. If the repositories cannot be read, the list the page has now is published again,
-with its own date; if that cannot be read either, nothing is written and the exit status is 1.
+Nothing of a theme is run. Each list is made by itself, and one that fails does not stop the other: if its repositories
+cannot be read, the list the page has now is published again, with its own date; if that cannot be read either, there is
+none in this deployment and the exit status is 1. A themes repository that has nothing in it yet has no list; that
+is no failure as long as its themes are not announced (SYSTEMS in standalone/themes.py).
 """
 import argparse
 from bisect import bisect_left
@@ -26,6 +29,7 @@ import struct
 import sys
 import tempfile
 import time
+from typing import Callable, NamedTuple
 from urllib.error import HTTPError
 import zipfile
 import zlib
@@ -33,13 +37,33 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "standalone"))
 import development_i18n as i18n  # noqa: E402
 from core import TAG, connection_lost, fetch, unique_paths, valid_path  # noqa: E402
-from themes import ADDRESS, MAX_BYTES, MAX_FILES, MAX_INDEX, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
+from themes import ADDRESS, MAX_BYTES, MAX_FILES, MAX_INDEX, SYSTEMS, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
 
-THEMES = "rotorflight/rotorflight-lua-edgetx-suite-themes"
-SUITE = "rotorflight/rotorflight-lua-edgetx-suite"
+
+def _reverse_around_tokens(text):
+    """A Hebrew text as the build of RFSuite for Ethos turns it round (_reverse_keeping_format_tokens in its
+    resolve_i18n_tags.py): a "%s" stays whole and in its place."""
+    return "\n".join("".join(part if at % 2 else part[::-1] for at, part in enumerate(re.split("(%[sdf])", line))) for line in re.split("\r\n|[\r\n]", text))
+
+
+class Source(NamedTuple):
+    """Where the themes of a suite and what they need of its releases come from."""
+    system: str
+    themes: str
+    suite: str
+    contract: str  # the file that names the version of the theme contract
+    languages: str  # the folder of the language tables
+    table: str  # what their names end in
+    turned: Callable[[str], str]  # a Hebrew text as the suite's own build turns it round
+
+
+SOURCES = [
+    Source("EdgeTX", "rotorflight/rotorflight-lua-edgetx-suite-themes", "rotorflight/rotorflight-lua-edgetx-suite",
+           "src/rfsuite/widgets/dashboard/theme_api.lua", "src/rfsuite/i18n", ".lua", i18n._reverse_text_for_hebrew_display),
+    Source("Ethos", "rotorflight/rotorflight-lua-ethos-suite-themes", "rotorflight/rotorflight-lua-ethos-suite",
+           "src/rfsuite/widgets/dashboard/theme_contract.lua", "bin/i18n/json", ".json", _reverse_around_tokens),
+]
 MAINTAINED_FILE = "maintained.json"
-CONTRACT_FILE = "src/rfsuite/widgets/dashboard/theme_api.lua"
-LANGUAGE_FOLDER = "src/rfsuite/i18n"
 CONTRACT = re.compile(r"^local CONTRACT = ([0-9]{1,6})\s*$", re.M)
 
 ID = re.compile(r"[a-z0-9][a-z0-9-]{1,23}")
@@ -231,17 +255,17 @@ def read_markers(files):
     return markers
 
 
-def lua_text(text, upper, reverse, own):
+def lua_text(text, upper, reverse, own, turned):
     """A text as it stands inside a double-quoted Lua string. The suite's texts are put in exactly as its own
     build does it (development_i18n); one of a theme's own is plain text, so its backslashes are escaped too."""
     if upper:
         text = text.upper()
     if i18n._should_reverse_text(text, reverse):
-        text = i18n._reverse_text_for_hebrew_display(text)
+        text = turned(text)
     return i18n._sanitize_for_insertion(text.replace("\\", "\\\\") if own else text)
 
 
-def work_out(markers, own, tables):
+def work_out(markers, own, tables, turned):
     """What each marker stands for in each language of one suite release. A text missing in a language is
     the English one; a key English has not either is missing altogether. The suite's own fallbacks for old
     keys do not count: a theme names a key the release has."""
@@ -264,7 +288,7 @@ def work_out(markers, own, tables):
             if found is None:
                 missing.add(key)
             else:
-                texts[language][marker] = lua_text(found[0], upper, found[1], mine)
+                texts[language][marker] = lua_text(found[0], upper, found[1], mine, turned)
         if english:
             partly.append(language)
     return {"missing": sorted(missing)} if missing else {"texts": texts, "partly": partly}
@@ -274,7 +298,7 @@ def record(name, data):
     return dict(path=name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
 
 
-def read_theme(folder, files, suites):
+def read_theme(folder, files, suites, source):
     """One theme's entry of the index, and the files to publish for it, by their path in the theme's folder."""
     if "theme.json" not in files:
         raise Rejected("theme.json is missing")
@@ -309,7 +333,7 @@ def read_theme(folder, files, suites):
                  pictures=[record(name, pictures[name]) for name in PICTURES], suites={})
     for suite in suites:
         if suite["contract"] >= theme["contract"]:
-            found = theme["suites"][suite["tag"]] = work_out(markers, own, suite["tables"])
+            found = theme["suites"][suite["tag"]] = work_out(markers, own, suite["tables"], source.turned)
             for language, table in found.get("texts", {}).items():
                 # As the apps do it, which refuse what this refuses, and a theme larger than this with its texts.
                 if sum(len(put_texts_in(data, table) if path.lower().endswith(".lua") else data) for path, data in radio.items()) > MAX_BYTES:
@@ -333,7 +357,7 @@ def read_maintained(data):
     return set(value)
 
 
-def build(files, commit, suites, now=None):
+def build(source, files, commit, suites, now=None):
     """`files`: the themes repository at `commit`, path to bytes. `suites`: the published releases, each with its
     tag, contract (0: it has none) and language tables. Returns (index, files to publish, themes left out)."""
     folders = {}
@@ -354,7 +378,7 @@ def build(files, commit, suites, now=None):
         left_out.append(f"{MAINTAINED_FILE} names {folder}, which is no theme")
     for folder in sorted(folders):
         try:
-            theme, published = read_theme(folder, folders[folder], suites)
+            theme, published = read_theme(folder, folders[folder], suites, source)
             theme["maintained"] = folder in maintained
             # The apps refuse a list with anything they do not know, so each theme has to pass their own check here.
             validate_index(dict(listed, themes=[theme]))
@@ -366,7 +390,7 @@ def build(files, commit, suites, now=None):
             left_out.append(f"{folder}: {error}")
             continue
         themes.append(theme)
-        output.update({f"themes/{commit}/{folder}/{path}": data for path, data in published.items()})
+        output.update({f"{SYSTEMS[source.system].published}/{commit}/{folder}/{path}": data for path, data in published.items()})
         for tag, found in theme["suites"].items():
             if "missing" in found:
                 left_out.append(f"{folder} for {tag}: texts the release has not: {', '.join(found['missing'])}")
@@ -383,10 +407,10 @@ def build(files, commit, suites, now=None):
     return validate_index(dict(listed, themes=themes)), output, left_out
 
 
-def load_table(data):
+def load_table(data, table=".lua"):
     """One of the suite's language tables, read by the suite's own reader (it takes a file)."""
     with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "table.lua"
+        path = Path(directory) / ("table" + table)
         path.write_bytes(data)
         return i18n.load_translations(path)
 
@@ -408,10 +432,14 @@ def read_archive(data, prefix):
     return files
 
 
+class NothingYet(ValueError):
+    """A themes repository that has nothing in it, or is not there."""
+
+
 class GitHub:
-    """The public repositories, read without anything but their names."""
-    def __init__(self, get=fetch, pauses=(1, 3)):
-        self.get, self.pauses = get, pauses
+    """The public repositories of a source, read without anything but their names."""
+    def __init__(self, source, get=fetch, pauses=(1, 3)):
+        self.source, self.get, self.pauses = source, get, pauses
 
     def ask(self, url, limit=8 * 1024 * 1024, absent=False):
         for pause in (*self.pauses, None):
@@ -428,79 +456,109 @@ class GitHub:
                 time.sleep(pause)
 
     def themes(self):
-        commit = json.loads(self.ask(f"https://api.github.com/repos/{THEMES}/commits/HEAD"))["sha"]
+        name = self.source.themes
+        try:
+            commit = json.loads(self.ask(f"https://api.github.com/repos/{name}/commits/HEAD"))["sha"]
+        except HTTPError as error:
+            if error.code in (404, 409):  # there is no such repository, or it has no commit
+                raise NothingYet(f"{name} has nothing in it") from None
+            raise
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("Unexpected commit.")
-        data = self.ask(f"https://codeload.github.com/{THEMES}/zip/{commit}", MAX_ARCHIVE)
-        return read_archive(data, f"{THEMES.split('/')[1]}-{commit}/"), commit
+        data = self.ask(f"https://codeload.github.com/{name}/zip/{commit}", MAX_ARCHIVE)
+        return read_archive(data, f"{name.split('/')[1]}-{commit}/"), commit
 
     def suites(self):
         """Every published release, newest first. One without the theme contract is named with contract 0, so
         that the apps can tell it from a suite that is no published release."""
+        name, folder, table = self.source.suite, self.source.languages, self.source.table
         rows, page = [], 0
         while len(rows) == 100 * page:
             page += 1
-            rows += json.loads(self.ask(f"https://api.github.com/repos/{SUITE}/releases?per_page=100&page={page}"))
+            rows += json.loads(self.ask(f"https://api.github.com/repos/{name}/releases?per_page=100&page={page}"))
         found = []
         for row in sorted((row for row in rows if not row.get("draft")), key=lambda row: row["published_at"], reverse=True):
             tag = row["tag_name"]
             if not TAG.fullmatch(tag):
                 continue
-            raw = f"https://raw.githubusercontent.com/{SUITE}/refs/tags/{tag}/"
-            contract = CONTRACT.search((self.ask(raw + CONTRACT_FILE, absent=True) or b"").decode("utf-8", "replace"))
+            raw = f"https://raw.githubusercontent.com/{name}/refs/tags/{tag}/"
+            contract = CONTRACT.search((self.ask(raw + self.source.contract, absent=True) or b"").decode("utf-8", "replace"))
             suite = dict(tag=tag, contract=int(contract[1]) if contract else 0, tables={})
             if suite["contract"]:
-                listing = json.loads(self.ask(f"https://api.github.com/repos/{SUITE}/git/trees/{tag}:{LANGUAGE_FOLDER}"))
+                listing = json.loads(self.ask(f"https://api.github.com/repos/{name}/git/trees/{tag}:{folder}"))
                 for entry in listing["tree"]:
-                    name = entry["path"]
-                    if name.endswith(".lua") and LANGUAGE.fullmatch(name[:-4]):
-                        suite["tables"][name[:-4]] = load_table(self.ask(f"{raw}{LANGUAGE_FOLDER}/{name}"))
+                    language = entry["path"].removesuffix(table)
+                    if language + table == entry["path"] and LANGUAGE.fullmatch(language):
+                        suite["tables"][language] = load_table(self.ask(f"{raw}{folder}/{language}{table}"), table)
                 if "en" not in suite["tables"]:
                     raise ValueError(f"{tag} has no English texts.")
             found.append(suite)
         return found
 
 
-def write(dist, index, output):
+def write(source, dist, index, output):
     """The files first and the index last and in one step, so an index never names a file that is not there."""
     text = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
     for path, data in output.items():
         target = dist / valid_path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-    (dist / "themes.json.new").write_bytes(text)
-    os.replace(dist / "themes.json.new", dist / "themes.json")
+    listed = dist / (SYSTEMS[source.system].published + ".json")
+    listed.with_suffix(".json.new").write_bytes(text)
+    os.replace(listed.with_suffix(".json.new"), listed)
 
 
-def keep_last(get=load_index, file=download):
+def keep_last(system):
     """The list the page has now, with its own date and its files: a deployment replaces everything, so they are
     fetched from there, each checked, when a new list cannot be made."""
-    index, output = get(), {}
+    index, output = load_index(system), {}
     for theme in index["themes"]:
         for folder, entries in (("radio", theme["files"]), ("screenshots", theme["pictures"])):
             for entry in entries:
-                output[f"themes/{index['commit']}/{theme['id']}/{folder}/{entry['path']}"] = file(index, theme, folder, entry)
+                output[f"{system.published}/{index['commit']}/{theme['id']}/{folder}/{entry['path']}"] = download(system, index, theme, folder, entry)
     return index, output
+
+
+def publish(source, out):
+    """False where there should be a list and is none."""
+    system, title = SYSTEMS[source.system], f"::warning title=Dashboard themes for {source.system}::"
+    try:
+        github = GitHub(source)
+        files, commit = github.themes()
+        index, output, left_out = build(source, files, commit, github.suites())
+    except Exception as error:
+        left_out = []
+        try:
+            index, output = keep_last(system)
+        except Exception as last:
+            if not system.announced and isinstance(error, NothingYet) and isinstance(last, HTTPError) and last.code == 404:
+                print(f"Themes for {source.system}: none yet")
+                return True
+            print(f"{title}No new list ({error}), and not the last one either ({last}).")
+            return False
+        print(f"{title}No new list ({error}). The last one from {ADDRESS} is kept.")
+    write(source, out, index, output)
+    for line in left_out:
+        print("left out:", line)
+    with_contract = sum(1 for suite in index["suites"] if suite["contract"])
+    print(f"Themes for {source.system}: {len(index['themes'])} at {index['commit']}; {len(index['suites'])} suite releases, {with_contract} of them with the theme contract")
+    return True
 
 
 def main():
     parser = argparse.ArgumentParser(description="Publishes the dashboard themes beside the page.")
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent.parent / "dist")
     out = parser.parse_args().out
-    try:
-        source = GitHub()
-        files, commit = source.themes()
-        index, output, left_out = build(files, commit, source.suites())
-    except Exception as error:
-        print(f"::warning title=Dashboard themes::No new list ({error}). Fetching the last one from {ADDRESS}.")
-        index, output = keep_last()
-        left_out = []
-    write(out, index, output)
-    for line in left_out:
-        print("left out:", line)
-    with_contract = sum(1 for suite in index["suites"] if suite["contract"])
-    print(f"Themes: {len(index['themes'])} at {index['commit']}; {len(index['suites'])} suite releases, {with_contract} of them with the theme contract")
+    status = 0
+    for source in SOURCES:
+        try:
+            made = publish(source, out)
+        except Exception as error:  # its files could not be written
+            print(f"::warning title=Dashboard themes for {source.system}::{error}")
+            made = False
+        status = status if made else 1
+    return status
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

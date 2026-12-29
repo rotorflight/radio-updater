@@ -1,4 +1,4 @@
-"""The dashboard themes, right below RFSuite for EdgeTX: each with a tick like a package, and in a window what there is
+"""The dashboard themes, right below their suite, one panel for each of the two: each with a tick like a package, and in a window what there is
 to know about one (the web page's src/theme-panel.ts). The button that installs the packages installs the ticked themes
 behind them (app.py). The list comes beside the catalogue and nothing waits for it."""
 from datetime import datetime, timedelta, timezone
@@ -10,7 +10,9 @@ import i18n
 from i18n import t
 import theme as look
 from core import Cancelled, channel, version_label
-from themes import ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, prepare_theme, suite_on_card, suite_release, theme_news, theme_offer, theme_question
+from diagnostics import debug
+from themes import (ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, prepare_theme, suite_on_card, suite_release,
+                    suite_uncertain, theme_news, theme_offer, theme_question)
 
 OLD_AFTER = timedelta(days=7)  # the page is built every day
 PHASES = ("preflight", "inflight", "postflight")
@@ -82,12 +84,14 @@ def opens(row, frame, work):
 
 
 class ThemePanel:
-    def __init__(self, app, parent, row):
-        """`row`: its row in the grid of the packages."""
-        self.app, self.place = app, row
+    def __init__(self, app, parent, system):
+        """`parent`: the grid of the packages."""
+        self.app, self.system = app, system
+        self.suite_row = next(row for row in app.rows if row.policy["id"] == system.package)
+        self.place = 2 * app.rows.index(self.suite_row) + 1
         self.address = app.catalog.hosted_url.rstrip("/") + "/" if getattr(app.catalog, "hosted_url", None) else ADDRESS
         # Kept when the window is rebuilt in another language.
-        before = getattr(app, "themes", None)
+        before = getattr(app, "panels", {}).get(system.name)
         self.index = before.index if before else None
         self.pictures = before.pictures if before else {}  # (commit, theme, file): the PNG's bytes, None while it is loaded
         self.installed = None  # the themes on the card, None while they have not been read
@@ -103,9 +107,24 @@ class ThemePanel:
         self.panel = ttk.Frame(parent, style="Panel.TFrame")
         self.lines = Lines(self.panel, 560)
 
+    @property
+    def now(self):
+        """This panel, or the one in its place when the window was built anew."""
+        return self.app.panels[self.system.name]
+
     def on(self):
-        """Where its suite is offered: on the EdgeTX tab, unless the card is one of the other system."""
-        return bool(self.app.suite_row.border.winfo_manager())
+        """Where its suite is offered: on its system's tab, unless the card is one of the other system."""
+        return bool(self.suite_row.border.winfo_manager())
+
+    def silent(self):
+        """Pilots do not know of these themes yet, there is none that a published suite can show, and none on the card."""
+        return not (self.system.announced or any(found["record"] for found in (self.installed or {}).values())
+                    or self.index and any(suite["contract"] >= theme["contract"] and "texts" in theme["suites"].get(suite["tag"], ())
+                                          for theme in self.index["themes"] for suite in self.index["suites"]))
+
+    def say(self, line):
+        """In the activity log, or in the debug log alone."""
+        (debug if self.silent() else self.app.log_line)(line)
 
     def show(self):
         """After anything the panel depends on has changed: the tab, the card, the list."""
@@ -113,7 +132,7 @@ class ThemePanel:
             self.close()
             self.panel.grid_remove()
             return
-        if self.installed is None and not self.unreadable and self.edgetx() and not self.app.busy:
+        if self.installed is None and not self.unreadable and self.card_ready() and not self.app.busy:
             self.read_card()
         self.draw()
 
@@ -132,18 +151,18 @@ class ThemePanel:
             self.ticks.clear()
         self.close()
 
-    def edgetx(self):
-        return self.app.store is not None and self.app.info is not None and self.app.info["system"] == "EdgeTX" and self.app.pending is None
+    def card_ready(self):
+        return self.app.store is not None and self.app.info is not None and self.app.info["system"] == self.system.name and self.app.pending is None
 
     def read_card(self):
         """Whatever is in the folder ends nothing but this list: the packages do not depend on it."""
-        self.found = self.app.info["packages"].get("edgetx-suite")
+        self.found = self.app.info["packages"].get(self.system.package)
         try:
-            self.found = suite_on_card(self.app.store, self.found)
-            self.installed = installed_themes(self.app.store)
+            self.found = suite_on_card(self.system, self.app.store, self.app.info)
+            self.installed = installed_themes(self.system, self.app.store)
         except Exception as error:
             self.unreadable = t("themes.cardUnreadable", error=error)
-            self.app.log_line(self.unreadable)
+            self.say(self.unreadable)
         for found in (self.installed or {}).values():
             if found["record"] and found["record"]["state"] != "installed":
                 self.app.log_line(t("themes.incomplete", name=found["record"]["name"]))
@@ -167,21 +186,21 @@ class ThemePanel:
         self.show()
 
         def done(index, error):
-            panel = self.app.themes  # the window may have been built anew
+            panel = self.now
             panel.index, panel.loading, panel.failure = index, False, str(error) if error else ""
-            self.app.log_line(t("themes.failed", error=error) if error else t("themes.count", count=len(index["themes"])))
+            panel.say(t("themes.failed", error=error) if error else t("themes.count", count=len(index["themes"])))
             panel.show()
             self.app.availability()  # an update is ticked
-        self.in_background(lambda: load_index(self.address), done)
+        self.in_background(lambda: load_index(self.system, self.address), done)
 
     def uncertain(self):
-        return "edgetx-suite" in self.app.info["uncertain"]
+        return suite_uncertain(self.system, self.app.info)
 
     def suite(self):
         """The suite the themes are for: the one that is ticked, else the one on the card."""
-        if not self.index or not self.edgetx() or self.installed is None:
+        if not self.index or not self.card_ready() or self.installed is None:
             return None
-        planned = self.app.planned_suite()
+        planned = self.app.planned_suite(self.suite_row)
         if planned:
             return next((dict(suite, language=planned[1]) for suite in self.index["suites"] if suite["tag"] == planned[2]), None)
         return suite_release(self.index, self.found, self.uncertain())
@@ -192,13 +211,13 @@ class ThemePanel:
             return t("themes.noCard")
         if self.app.pending is not None:
             return t("reason.pending")
-        if self.app.info["system"] != "EdgeTX":
+        if self.app.info["system"] != self.system.name:
             return t("reason.unknownCard")
         if self.unreadable:
             return self.unreadable
-        planned = self.app.planned_suite()
+        planned = self.app.planned_suite(self.suite_row)
         if not planned and not self.found:
-            return t("themes.noSuite")
+            return t("themes.noSuite", suite=self.suite_row.policy["name"])
         if not planned and self.uncertain():
             return t("themes.uncertainSuite")
         found, version = self.suite(), (planned or self.found)[0] or t("packages.unknown")
@@ -207,7 +226,7 @@ class ThemePanel:
     def themes(self):
         """What is shown of each theme: those of the list, then those on the card that the list no longer has."""
         listed, suite = self.index["themes"] if self.index else [], self.suite()
-        installed = self.installed if self.installed is not None and self.edgetx() else {}
+        installed = self.installed if self.installed is not None and self.card_ready() else {}
 
         def shown(theme, found):
             record = found["record"] if found else None
@@ -231,6 +250,9 @@ class ThemePanel:
             widget.destroy()
         self.controls, self.drawn_for = [], self.suite()
         self.lines.clear()
+        if self.silent():
+            self.panel.grid_remove()
+            return
         self.panel.grid(row=self.place, column=0, sticky="ew", padx=(18, 0), pady=(0, 6))
         ttk.Label(self.panel, text=t("themes.title"), style="Strong.TLabel").pack(anchor="w")
         if self.index is None:
@@ -255,7 +277,7 @@ class ThemePanel:
         row.pack(fill="x")
         row.columnconfigure(1, weight=1)
         # A variable by its name in Tk alone: an object for it would go with the row and could be freed in a thread.
-        name = "theme-tick-" + shown["id"]
+        name = f"theme-tick-{self.system.name}-{shown['id']}"
         row.setvar(name, "1" if self.is_ticked(shown) else "0")
         tick = ttk.Checkbutton(row, variable=name, command=lambda: self.choose(shown["id"], tick.instate(["selected"])))
         tick.grid(row=0, column=0, padx=(0, 4))
@@ -392,7 +414,7 @@ class ThemePanel:
 
             def load():
                 with self.loads:
-                    return download(index, theme, "screenshots", file, self.address)
+                    return download(self.system, index, theme, "screenshots", file, self.address)
 
             def done(data, error):
                 if error:
@@ -431,7 +453,7 @@ class ThemePanel:
 
     def question(self, shown):
         """What is on the card for a theme as the pilot is asked, and what has to be said before a yes."""
-        question = theme_question(self.app.store, shown["id"], shown["record"])
+        question = theme_question(self.system, self.app.store, shown["id"], shown["record"])
         return question, [t("themes.confirmOwn" if question[0] == "own" else "themes.confirmChanged", id=shown["id"], name=shown["name"])] if question and question[0] else []
 
     def prepare(self):
@@ -457,7 +479,7 @@ class ThemePanel:
         def gone(_result):
             self.ticks.pop(shown["id"], None)
             self.finished(t("themes.removed", name=name))
-        app.worker(lambda: ThemeInstaller(app.catalog.policies, app.store, app.report).remove(shown["id"], question), gone, on_card=True)
+        app.worker(lambda: ThemeInstaller(self.system, app.catalog.policies, app.store, app.report).remove(shown["id"], question), gone, on_card=True)
 
 
 class ThemeRun:
@@ -478,13 +500,18 @@ class ThemeRun:
                 continue
             self.asked.append((shown, question))
             self.warnings += warning
-            self.names.append(f"{shown['name']} {shown['theme']['version']}")
+            self.names.append(self.name(shown))
+
+    def name(self, shown):
+        """As the pilot finds it again: RFSuite for Ethos lists a theme by its folder."""
+        name = f"{shown['name']} {shown['theme']['version']}"
+        return f"{name} ({shown['id']})" if self.panel.system.name == "Ethos" else name
 
     def fail(self, shown, error):
         changed = isinstance(error, ThemesChanged)
         self.over.add(shown["id"])
         if changed:
-            self.app.events.put(("call", lambda: self.app.themes.load()))
+            self.app.events.put(("call", lambda: self.panel.now.load()))
         self.failed.append(t("themes.notInstalled", name=shown["name"], error=t("themes.changed") if changed else self.app.error_text(error)))
 
     def remaining(self):
@@ -496,7 +523,7 @@ class ThemeRun:
         for shown, _question in self.asked:
             stopped()
             try:
-                self.files[shown["id"]] = prepare_theme(self.index, shown["theme"], self.suite, self.panel.address, self.app.report, stopped)
+                self.files[shown["id"]] = prepare_theme(self.panel.system, self.index, shown["theme"], self.suite, self.panel.address, self.app.report, stopped)
             except Cancelled:
                 raise
             except Exception as error:
@@ -512,7 +539,7 @@ class ThemeRun:
                 continue
             self.begun = True
             try:
-                ThemeInstaller(self.app.catalog.policies, self.app.store, self.app.report).install(self.index, shown["theme"], self.suite, self.files[shown["id"]], question)
+                ThemeInstaller(self.panel.system, self.app.catalog.policies, self.app.store, self.app.report).install(self.index, shown["theme"], self.suite, self.files[shown["id"]], question)
                 self.done.append(self.names[at])
                 self.over.add(shown["id"])
             except Exception as error:
@@ -520,16 +547,17 @@ class ThemeRun:
 
     def finished(self):
         """In the window's own thread, behind an action that came to the themes; every other end is App.with_themes()."""
+        panel, themes = self.panel.now, ", ".join(self.done)
         for shown, _question in self.asked:
-            if f"{shown['name']} {shown['theme']['version']}" in self.done:
-                self.app.themes.ticks.pop(shown["id"], None)
+            if self.name(shown) in self.done:
+                panel.ticks.pop(shown["id"], None)
         if self.done:
-            self.app.themes.finished(t("themes.installed", list=", ".join(self.done)))
+            panel.finished(t("themes.installedEthos", list=themes) if panel.system.name == "Ethos" else t("themes.installed", list=themes))
         if self.left:
-            self.app.themes.finished(t("themes.cancelled", list=", ".join(self.left)))
+            panel.finished(t("themes.cancelled", list=", ".join(self.left)))
         if self.failed:
             self.app.open_log(True)
-            self.app.themes.finished("\n\n".join(self.failed))
+            panel.finished("\n\n".join(self.failed))
             messagebox.showerror(t("app.title"), "\n\n".join(self.failed))
 
 

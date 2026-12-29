@@ -9,6 +9,17 @@
   {"name": "a number of its own", "files": {"SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 9\n", "SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-0.3.9\n"}, "suite": null},
   {"name": "no suite", "files": {}, "suite": null}
  ],
+ "ethos": {
+  "card": {"sdcard.cpuid": "marker", "radio.bin": "radio", "scripts/other/main.lua": "another script"},
+  "cards": [
+   {"name": "a published snapshot in German", "files": {"scripts/rfsuite/main.lua": "local version = {major = 0, minor = 3, revision = 0, suffix = \"0.3.0\"}", "scripts/rfsuite/audio/en/beep.wav": "beep", "scripts/rfsuite/audio/de/beep.wav": "beep"}, "suite": {"tag": "snapshot/0.3.0", "contract": 1, "language": "de"}},
+   {"name": "in English", "files": {"scripts/rfsuite/main.lua": "local version = {major = 0, minor = 3, revision = 0, suffix = \"\"}", "scripts/rfsuite/audio/en/beep.wav": "beep"}, "suite": {"tag": "snapshot/0.3.0", "contract": 1, "language": "en"}},
+   {"name": "a language that is not known gets no theme in English", "files": {"scripts/rfsuite/main.lua": "local version = {major = 0, minor = 3, revision = 0, suffix = \"\"}", "scripts/rfsuite/audio/de/beep.wav": "beep", "scripts/rfsuite/audio/en/beep.wav": "beep", "scripts/rfsuite/audio/fr/beep.wav": "beep"}, "suite": null},
+   {"name": "no language at all", "files": {"scripts/rfsuite/main.lua": "local version = {major = 0, minor = 3, revision = 0, suffix = \"\"}"}, "suite": null},
+   {"name": "built from a branch", "files": {"scripts/rfsuite/main.lua": "local version = {major = 0, minor = 3, revision = 0, suffix = \"0.3.0-master-0123456789ab\"}", "scripts/rfsuite/audio/en/beep.wav": "beep", "scripts/rfsuite/audio/de/beep.wav": "beep"}, "suite": null},
+   {"name": "no suite", "files": {}, "suite": null}
+  ]
+ },
  "releases": [
   { "name": "a snapshot", "installed": { "version": "0.3.0", "language": "de" }, "suite": { "tag": "snapshot/0.3.0", "contract": 1, "language": "de" } },
   { "name": "a number published as both is the release", "installed": { "version": "1.0.0", "language": "en" }, "suite": { "tag": "release/1.0.0", "contract": 1, "language": "en" } },

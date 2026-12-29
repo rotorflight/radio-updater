@@ -682,9 +682,9 @@ def connection_lost(error):
     return isinstance(error, (OSError, http.client.HTTPException))
 
 
-def try_again(request, message, retrying=lambda *_: None):
+def try_again(request, message, retrying=lambda *_: None, say=note):
     """One request, tried again after a lost connection only (the web page's tryAgain). `message`: the
-    translation key and its values for the activity log; `retrying` is called before and after the pause."""
+    translation key and its values for the activity log, or for what `say` is; `retrying` is called before and after the pause."""
     for attempt in range(1, len(RETRY_PAUSES) + 2):
         try:
             return request()
@@ -692,7 +692,7 @@ def try_again(request, message, retrying=lambda *_: None):
             if not connection_lost(error) or attempt > len(RETRY_PAUSES):
                 raise
             key, values = message
-            note(t(key, **values, error=error, attempt=attempt + 1, tries=len(RETRY_PAUSES) + 1))
+            say(t(key, **values, error=error, attempt=attempt + 1, tries=len(RETRY_PAUSES) + 1))
             retrying()
             time.sleep(RETRY_PAUSES[attempt - 1])
             retrying()  # Cancel may have been pressed during the pause
