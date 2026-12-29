@@ -1135,7 +1135,7 @@ try {
     site.on("request", (request) => requests.push(request.url));
     const asked = () => requests.filter((address) => address.includes("theme") && !address.includes("/app/"));
     try {
-      const context = await browser.newContext({ locale: "en-US" });
+      const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block" });
       await context.addInitScript(() => {
         Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: async () => navigator.storage.getDirectory() });
         // Every folder the page opens on the card, by its name.
@@ -1154,253 +1154,210 @@ try {
       const mine = "SCRIPTS/RFSUITE/user/dashboard/";
       await seed(page, { "RADIO/radio.yml": "board: tx16smk3\nsemver: 2.12.6\n", "SCRIPTS/TOOLS/rfsuite.lua": "/SCRIPTS/RFSUITE/core", "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 0\n",
         "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "de"', [mine + "mine/init.lua"]: "the pilot's own theme" });
-      const fold = page.locator("#experimental"), box = page.locator("#show-themes"), panel = page.locator("#themes"), test = page.locator("#include-test");
-      const tick = async (on) => { if (!await box.isVisible()) await fold.locator("summary").click(); await box.setChecked(on); };
+      const panel = page.locator("#themes"), test = page.locator("#include-test"), install = page.locator("#install-selected");
       const chooseCard = async () => { await page.locator("#choose-card").click(); await waitOperation(page); };
-      const visible = async () => (await page.locator("body").innerText()).toLowerCase().includes("theme");
+      const listed = () => page.waitForFunction((loading) => { const here = document.querySelector("#themes"); return here && !here.textContent.includes(loading); }, EN["themes.loading"]);
+      const loads = async () => { await page.locator("#refresh-catalog").click(); await ready(); await listed(); };
+      const now = () => new Date().toISOString().replace(/\.\d+/, "");
+      const dialogs = page.locator("dialog"), row = (id) => panel.locator('[data-theme="' + id + '"]'), tick = (id) => row(id).locator("input");
+      const lines = () => panel.locator(":scope > p").allTextContents();
+      const rows = () => panel.evaluate((element) => [...element.querySelectorAll(".theme-row")].map((one) => one.dataset.theme + ": " + [...one.querySelectorAll(".theme-by, .theme-says, .theme-state, :scope > button.secondary")].map((part) => part.textContent.trim()).join("; ")));
+      const actions = () => dialogs.locator(".theme-buttons button").allTextContents(), tags = () => dialogs.locator(".theme-tag").allTextContents();
+      const pairs = (list) => dialogs.locator(list).evaluate((list) => Object.fromEntries([...list.querySelectorAll("dt")].map((name) => [name.textContent, name.nextElementSibling.textContent])));
+      const facts = () => pairs(".theme-facts"), news = async () => await dialogs.locator("h3").count() ? [await dialogs.locator("h3").textContent(), Object.keys(await pairs(".theme-news")).join(" ")] : [];
+      const details = async (id) => { await row(id).locator(".theme-open").click(); await dialogs.waitFor(); };
+      const escape = async () => { await page.keyboard.press("Escape"); await page.waitForFunction(() => !document.querySelector("dialog")); };
+      const press = async (id, name) => { if (!await dialogs.count()) await details(id); await dialogs.getByRole("button", { name, exact: true }).click(); if (name !== "Remove") await page.waitForFunction(() => !document.querySelector("dialog")); await ready(); };
+      const ticked = () => panel.evaluate((element) => [...element.querySelectorAll(".theme-row input:checked")].map((one) => one.closest(".theme-row").dataset.theme));
+      const go = async () => { questions.length = 0; await install.click(); await ready(); return page.locator("#result").textContent(); };
 
-      // Off, as the page comes: a whole installation, and not a word, a request or a look at the card.
-      const zip = zipFiles(suiteFiles), install = async () => {
-        await page.locator("#tab-local").click();
-        await page.locator("#local-file").setInputFiles({ name: "local.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
-        await page.locator("#install-local").click(); await waitOperation(page);
-        await page.locator("#tab-download").click();
-      };
-      await page.evaluate(() => { window.foldersOpened.length = 0; });
-      await chooseCard(); await install();
-      await test.check();
-      check(!await visible() && await panel.evaluate((element) => element.hidden && !element.childNodes.length), "the page does not mention themes, with test versions neither");
-      check(await fold.locator("summary").textContent() === EN["experimental.title"] && await fold.evaluate((element) => element === document.querySelector("main").lastElementChild && !element.open), "at its end stands a closed fold");
-      await fold.locator("summary").click();
-      check(same(await fold.locator("label").allTextContents(), [" " + EN["themes.title"]]) && !await box.isChecked() && await panel.isHidden(), "which holds the one tick for them, off");
-      await chooseCard(); await install(); await test.uncheck();
-      check(asked().length === 0 && !(await page.evaluate(() => window.foldersOpened)).includes("dashboard"), "while it is off no list is asked for, and the pilot's themes are not looked at");
-      check(!/theme/i.test(await page.locator("#activity-text").textContent()), "nor does the log mention them");
-      await page.locator("#tab-ethos").click();
-      check(await fold.isHidden(), "the Ethos tab does not have it"); await page.locator("#tab-edgetx").click();
+      // As the page opens: no card, nothing to tick, and what an older page stored about them counts for nothing.
+      await page.evaluate(() => localStorage.setItem("updater.themes", "0")); await page.reload(); await ready(); await listed();
+      check(await panel.evaluate((element) => element.previousElementSibling.dataset.package === "edgetx-suite" && element.nextElementSibling.dataset.package === "lua-scripts"), "the themes stand right below their suite, without a tick for them");
+      check(same(await lines(), [EN["themes.noCard"]]) && same(await rows(), ["demo-gauge: 0.9.2 | Example", "demo-later: 2.0.0 | Example", "demo-tiles: 1.1.0 | Example Rotorflight"]) && await panel.locator("input:enabled").count() === 0,
+        "without a card one line says so, and none can be ticked");
+      check(await page.locator("details.help").count() === 1, "and the page has no fold for them");
+      await page.locator("#tab-ethos").click(); check(await panel.count() === 0, "the Ethos tab does not have them"); await page.locator("#tab-edgetx").click();
+      await chooseCard();
+      check(same(await lines(), []) && same(await rows(), ["demo-gauge: 0.9.2 | Example; Not tested with 0.3.0 (snapshot) | Partly English", "demo-later: 2.0.0 | Example; Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", "demo-tiles: 1.1.0 | Example Rotorflight"]),
+        "each says who publishes it and what does not fit; only the maintained one has the mark, and the pilot's own is not named");
+      check(same(await ticked(), []) && await tick("demo-later").isDisabled() && await tick("demo-tiles").isEnabled() && await install.isDisabled(), "nothing is ticked by itself, and one that does not fit cannot be");
+      check(await row("demo-tiles").locator("img").first().evaluate(async (image) => { await image.decode(); return image.naturalWidth === 480; }) && asked().filter((entry) => entry.includes("inflight")).length === 0, "each has one picture there; the others are not loaded yet");
 
-      // On: the page has what is on the card, the dialog all there are to choose from.
-      await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 0\n", "SCRIPTS/RFSUITE/core/lib/system_locale.lua": 'local BAKED = "de"' });
-      await chooseCard(); await tick(true);
-      const escape = async () => { // the dialog is taken from the page a moment after it has closed
-        const open = await page.locator("dialog").count(); await page.keyboard.press("Escape");
-        await page.waitForFunction((open) => document.querySelectorAll("dialog").length < open, open);
-      };
-      const dialogs = page.locator("dialog"), top = dialogs.last(), item = (id) => page.locator('.theme-item[data-theme="' + id + '"]'), row = (id) => panel.locator('[data-theme="' + id + '"]');
-      const pick = panel.locator(".theme-buttons button").first(), actions = () => top.locator(".theme-buttons button").allTextContents(), tags = () => top.locator(".theme-tag").allTextContents();
-      const said = (locator) => locator.evaluate((element) => [...element.querySelectorAll("b, .muted, .theme-by, .theme-state, .primary")].map((part) => part.textContent).join("|"));
-      const rows = () => panel.evaluate((element) => [...element.querySelectorAll(".theme-row")].map((one) => one.dataset.theme + ": " + [...one.querySelectorAll(".muted, .theme-state, .primary")].map((part) => part.textContent).join(", ")));
-      const closeAll = async () => { while (await dialogs.count()) await escape(); };
-      const pairs = (list) => top.locator(list).evaluate((list) => Object.fromEntries([...list.querySelectorAll("dt")].map((name) => [name.textContent, name.nextElementSibling.textContent])));
-      const facts = () => pairs(".theme-facts"), news = async () => await top.locator("h3").count() ? [await top.locator("h3").textContent(), Object.keys(await pairs(".theme-news")).join(" ")] : [];
-      const press = async (id, name) => { if (!await dialogs.count()) { await pick.click(); await item(id).click(); } await top.getByRole("button", { name, exact: true }).click(); await page.waitForFunction(() => !document.querySelector("#choose-card").disabled); };
-      await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)")); // the list and the card
-      check(same(await rows(), []) && (await panel.textContent()).includes(EN["themes.none"]) && same(await panel.locator("button").allTextContents(), [EN["themes.choose"]]) && await dialogs.count() === 0, "with no theme of the list on the card the page has one line and one button, and does not name the pilot's own");
-      await pick.click();
-      check(await said(item("demo-tiles")) === "Demo Tiles||Example Rotorflight" && await said(item("demo-gauge")) === "Demo Gauge||Example" && await said(item("demo-later")) === "Demo Later|Not compatible|Example",
-        "the dialog lists every theme with who publishes it and its state; only the maintained one has the mark of Rotorflight");
-      check(await item("demo-tiles").locator("img").first().evaluate(async (image) => { await image.decode(); return image.naturalWidth === 480; }) && asked().filter((entry) => entry.includes("inflight")).length === 0, "each has one picture there; the others are not loaded yet");
-      await item("demo-tiles").click();
+      // The details.
+      const demo = index.themes.find((one) => one.id === "demo-tiles");
+      await details("demo-tiles");
       await page.waitForFunction(() => [...document.querySelectorAll("dialog .theme-pictures img")].filter((image) => image.naturalWidth).length === 3);
-      check(same(await facts(), { Publisher: "Example Rotorflight", Version: "1.1.0", "Tested with": "0.3.0 (snapshot)", Screens: "800x480, 480x320, 480x272", Size: Math.ceil(index.themes.find((one) => one.id === "demo-tiles").size / 1024) + " KB" }) &&
-        same(await top.locator("figcaption").allTextContents(), ["before the flight", "in flight", "after the flight"]) && same(await tags(), []) && same(await actions(), ["Install"]), "a press on it opens the details: three pictures, the facts and the button");
-      const demo = index.themes.find((one) => one.id === "demo-tiles"), words = await top.locator(".theme-body > p").allTextContents();
-      check(same(words, [demo.description, demo.about]) && same(await news(), [EN["themes.new"], "1.1.0 1.0.10 1.0.9"]) && (await pairs(".theme-news"))["1.1.0"] === demo.changes[0].text && await top.locator("dd i, p b").count() === 0,
+      check(same(await facts(), { Publisher: "Example Rotorflight", Version: "1.1.0", "Tested with": "0.3.0 (snapshot)", Screens: "800x480, 480x320, 480x272", Size: Math.ceil(demo.size / 1024) + " KB" }) &&
+        same(await dialogs.locator("figcaption").allTextContents(), ["before the flight", "in flight", "after the flight"]) && same(await tags(), []) && same(await actions(), ["Select"]), "a press on it opens the details: three pictures, the facts and the button");
+      check(same(await dialogs.locator(".theme-body > p").allTextContents(), [demo.description, demo.about]) && same(await news(), [EN["themes.new"], "1.1.0 1.0.10 1.0.9"]) && (await pairs(".theme-news"))["1.1.0"] === demo.changes[0].text && await dialogs.locator("dd i, p b").count() === 0,
         "with what to expect and the last changes, as they stand and never as a part of the page");
-      await top.getByRole("button", { name: "Back" }).click(); await page.waitForFunction(() => document.querySelectorAll("dialog").length === 1); await item("demo-gauge").click();
-      check(same(await tags(), ["Not tested with 0.3.0 (snapshot)", "Partly English"]) && same(await actions(), ["Install"]), "one that is not tested with this RFSuite can be installed and says so in two words");
-      check(await top.locator(".theme-body > p").count() === 1 && same(await news(), [EN["themes.new"], "0.9.2"]), "each of the two stands there where the theme has it");
-      await escape(); await item("demo-later").click();
-      check(same(await news(), []), "and nothing where it has none");
-      check(same(await tags(), ["Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"]) && same(await actions(), []), "one that needs a newer RFSuite cannot be installed");
       await escape();
-      check(await dialogs.count() === 1 && await page.evaluate(() => document.activeElement.dataset.theme) === "demo-later", "Escape closes the details first and leads back to the row in the list");
-      await escape();
-      check(await dialogs.count() === 0 && await pick.evaluate((button) => button === document.activeElement), "then the list, back to its button");
-      await pick.click(); await item("demo-tiles").click(); await top.getByRole("button", { name: "Close" }).click(); await page.waitForFunction(() => !document.querySelector("dialog"));
-      check(await dialogs.count() === 0, "the close button of the details closes both");
+      check(await page.evaluate(() => document.activeElement.closest(".theme-row")?.dataset.theme) === "demo-tiles", "Escape closes them and leads back to the row");
+      await details("demo-gauge");
+      check(await dialogs.locator(".theme-body > p").count() === 1 && same(await news(), [EN["themes.new"], "0.9.2"]) && same(await tags(), ["Not tested with 0.3.0 (snapshot)", "Partly English"]), "each of the two stands there where the theme has it"); await escape();
+      await details("demo-later"); check(same(await news(), []) && same(await actions(), []), "and nothing where it has none, nor a button where it does not fit");
+      await dialogs.getByRole("button", { name: "Close" }).click(); await page.waitForFunction(() => !document.querySelector("dialog"));
+      await press("demo-tiles", "Select");
+      check(same(await ticked(), ["demo-tiles"]) && await dialogs.count() === 0 && await install.isEnabled(), "chosen in the details it is ticked in the list, and a theme alone can be installed");
+      await press("demo-tiles", "Do not select"); check(same(await ticked(), []) && await install.isDisabled(), "and the other way round");
 
-      await pick.click(); await item("demo-tiles").click(); await page.evaluate(() => document.querySelector("#refresh-catalog").click());
-      await page.waitForFunction(() => !document.querySelector("#choose-card").disabled && document.querySelector("#themes .theme-buttons button:not(:disabled)"));
-      check(await dialogs.count() === 0, "nor does one outlive the list it shows");
-
-      // A long list on a phone, in every language: nothing cut off, the way back leads to the same place.
+      // Long texts, many themes, on a phone and on a tablet, in every language: nothing is cut off.
       const longest = { ...index.themes[0], id: "demo-longest", name: "W".repeat(24), version: "123456.123456.123456", description: "W".repeat(20) + " w".repeat(50), maintainers: ["A-Name-As-Long-As-They-Can-Be-On-GitHub1", "Another-Example"], maintained: true,
         about: "W".repeat(60) + " w".repeat(270), changes: [{ version: "123456.123456.123456", text: "W".repeat(40) + " w".repeat(80) }] };
       await cp(path.join(themed, "themes", index.commit, index.themes[0].id), path.join(themed, "themes", index.commit, longest.id), { recursive: true });
-      await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: [...index.themes, longest, ...Array.from({ length: 20 }, (_, at) => ({ ...index.themes[0], id: "demo-more-" + at, name: "More " + at }))] });
-      await tick(false); await tick(true); await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)"));
+      const record = (id, name, version) => JSON.stringify({ format: 1, state: "installed", id, name, version, commit: index.commit, suite: "snapshot/0.3.0", language: "de", files: [{ path: "init.lua", size: 1, sha256: "a".repeat(64) }] });
+      await seed(page, { [mine + "demo-longest/installed.json"]: record("demo-longest", longest.name, "123456.123456.123455"), [mine + "demo-longest/init.lua"]: "x" });
+      await publish({ ...index, generatedAt: now(), themes: [...index.themes, longest] }); await loads(); await chooseCard();
+      check(same(await ticked(), ["demo-longest"]) && (await rows()).at(-1).endsWith("; Update; Remove"), "an update is ticked, as with a package, and what is installed has its Remove in the row");
       await page.setViewportSize({ width: 390, height: 700 });
       for (const [code, texts] of Object.entries(languages)) {
-        await speak(page, code); await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)"));
-        await pick.click(); const cut = await cutOff(page, 390);
-        check((await top.locator("h2").textContent()) === texts["themes.choose"] && (await said(item("demo-later"))).includes("|" + texts["themes.state.incompatible"] + "|"), code + ": the list is in the page's language");
-        const whole = await top.evaluate((dialog) => { const at = dialog.getBoundingClientRect(); return at.width === innerWidth && at.height === innerHeight; });
-        await item("demo-more-15").scrollIntoViewIfNeeded(); const place = await top.locator(".theme-body").evaluate((body) => body.scrollTop);
-        check(whole && place > 300 && await top.getByRole("button", { name: texts["themes.close"] }).isVisible() && await page.evaluate(() => document.querySelector(".theme-close").getBoundingClientRect().top >= 0), code + ": on a phone the list fills the window, scrolls by itself, and its close button stays");
-        await item("demo-more-15").click(); await escape();
-        check(await top.locator(".theme-body").evaluate((body) => body.scrollTop) === place && await page.evaluate(() => document.activeElement.dataset.theme) === "demo-more-15", code + ": back in the list at the same place");
+        await speak(page, code); await ready(); const cut = await cutOff(page, 390);
         for (const id of ["demo-longest", "demo-later", "demo-gauge"]) {
-          await item(id).click(); cut.push(...await cutOff(page, 390));
+          await details(id); cut.push(...await cutOff(page, 390));
           check(same(Object.keys(await facts()), ["publisher", "version", "tested", "screens", "size"].map((key) => texts["themes." + key])), code + ": the facts of " + id);
-          await escape();
+          const whole = await dialogs.evaluate((dialog) => { const at = dialog.getBoundingClientRect(); return at.width === innerWidth && at.height === innerHeight; });
+          check(whole && await dialogs.getByRole("button", { name: texts["themes.close"] }).isVisible(), code + ": on a phone they fill the window"); await escape();
         }
-        check(cut.length === 0, code + ": nothing of it is cut off on a phone" + (cut.length ? ": " + cut.join("; ") : "")); await closeAll();
+        check(cut.length === 0, code + ": nothing of it is cut off on a phone" + (cut.length ? ": " + cut.join("; ") : ""));
       }
-      await page.setViewportSize({ width: 1280, height: 720 }); await speak(page, "en");
-      await fitsTablet(page, "with the list of themes", ["dialog", '.theme-item[data-theme="demo-longest"]'], { prepare: async () => { await closeAll(); await pick.click(); } }); await closeAll();
-      await fitsTablet(page, "with the details of a theme", ["dialog .theme-pictures"], { prepare: async () => { await closeAll(); await pick.click(); await item("demo-longest").click(); } }); await closeAll();
-      await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, "") }); await tick(false); await tick(true); await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)"));
+      await page.setViewportSize({ width: 1280, height: 720 }); await speak(page, "en"); await ready();
+      await fitsTablet(page, "with the themes", ["#themes", '.theme-row[data-theme="demo-longest"]']);
+      await fitsTablet(page, "with the details of a theme", ["dialog .theme-pictures"], { prepare: async () => { if (await dialogs.count()) await escape(); await ready(); await details("demo-longest"); } });
+      if (await dialogs.count()) await escape(); await ready();
+      answer = true; await row("demo-longest").getByRole("button", { name: "Remove: " + longest.name }).click(); await ready(); // changed files are asked about
+      check(questions.at(-1).includes("Remove the theme " + longest.name) && await read(page, mine + "demo-longest/installed.json") === null, "a theme is removed from its row");
+      check(await page.evaluate(() => !!document.activeElement.closest(".theme-row")), "and the focus stays among the themes");
+      await publish({ ...index, generatedAt: now() }); await loads();
 
-      // Installed and removed.
-      answer = false; await press("demo-tiles", "Install");
-      check(await read(page, mine + "demo-tiles/init.lua") === null && await dialogs.count() === 2 && await page.evaluate(() => document.activeElement.textContent) === "Install", "nothing is installed without a yes, and the details stay open");
-      await page.evaluate(() => { // how many dialogs are open when the first file of a theme is asked for
-        const ask = window.fetch; window.fetch = (...args) => { if (String(args[0]).includes("/radio/")) window.openThen ??= document.querySelectorAll("dialog[open]").length; return ask(...args); };
-      });
-      answer = true; await press("demo-tiles", "Install"); await waitOperation(page);
-      check(await page.evaluate(() => window.openThen) === 0, "both dialogs are closed before the first file of the theme is asked for");
-      await page.waitForFunction(() => !document.querySelector("dialog"));
-      check((await read(page, mine + "demo-tiles/preflight.lua")).includes('title = "EMPFANG AUSSEN"') && JSON.parse(await read(page, mine + "demo-tiles/installed.json")).state === "installed", "a theme is installed with its texts in the suite's language");
-      check(await dialogs.count() === 0 && (await page.locator("#result").textContent()).startsWith("Theme Demo Tiles 1.1.0 installed.") && same(await rows(), ["demo-tiles: 1.1.0, Up to date"]) && (await panel.locator(".section-head").textContent()).includes("1 on the card"),
-        "the dialogs are closed, the page says so and has the theme now");
-      check(await pick.evaluate((button) => button === document.activeElement), "and the focus is on the button that opens the list");
-      await page.reload(); await ready(); await chooseCard(); await row("demo-tiles").waitFor();
-      check(await box.isChecked(), "the switch is remembered");
-      await seed(page, { [mine + "demo-gauge/init.lua"]: "the pilot's own gauge" }); await chooseCard();
-      await pick.click(); check(await said(item("demo-gauge")) === "Demo Gauge|Your own theme|Example" && await said(item("demo-tiles")) === "Demo Tiles|Installed|Example Rotorflight", "the list says what is on the card"); await closeAll();
-      answer = false; questions.length = 0; await press("demo-gauge", "Install");
-      check(questions[0].startsWith("The folder demo-gauge on the card holds a theme that the updater did not install") && await read(page, mine + "demo-gauge/init.lua") === "the pilot's own gauge" && same(await actions(), ["Install"]) && !(await rows()).some((one) => one.startsWith("demo-gauge")),
-        "a theme of the pilot's own under that name is asked about, kept, and not offered for removal");
-      // Another tab puts a file there while the question is open: the yes was not for that.
-      const other = await context.newPage(); await other.goto(address);
-      answer = true; meanwhile = () => seed(other, { [mine + "demo-gauge/new.lua"]: "came meanwhile" }); await press("demo-gauge", "Install"); meanwhile = async () => {};
-      check((await page.locator("#result").textContent()).includes("The theme's folder has changed") && await read(page, mine + "demo-gauge/init.lua") === "the pilot's own gauge" && await read(page, mine + "demo-gauge/new.lua") === "came meanwhile",
-        "a yes is only for what was there when it was asked");
-      // The suite changes in the other tab while the theme is prepared for the one that was there.
-      const locale = "SCRIPTS/RFSUITE/core/lib/system_locale.lua";
-      meanwhile = () => seed(other, { [locale]: 'local BAKED = "en"' }); await press("demo-gauge", "Install"); meanwhile = async () => {};
-      check((await page.locator("#result").textContent()).includes("RFSuite on the card has changed") && await read(page, mine + "demo-gauge/init.lua") === "the pilot's own gauge", "nor is a theme installed for a suite that is no longer there");
-      await seed(page, { [locale]: 'local BAKED = "de"' }); await other.close(); await chooseCard();
-      await press("demo-gauge", "Install"); await waitOperation(page);
+      // Several in one go.
+      await tick("demo-tiles").check(); await tick("demo-gauge").check(); answer = false; await go();
+      check(questions.length === 1 && questions[0].startsWith("Install theme Demo Gauge 0.9.2, theme Demo Tiles 1.1.0 on ") && await read(page, mine + "demo-tiles/init.lua") === null && same(await ticked(), ["demo-gauge", "demo-tiles"]), "it asks once about both, and a no changes nothing");
+      answer = true;
+      check((await go()).startsWith("Themes installed: Demo Gauge 0.9.2, Demo Tiles 1.1.0. Choose one on the radio") && same(await ticked(), []) && same((await rows()).filter((one) => one.endsWith("; Up to date; Remove")).map((one) => one.split(":")[0]), ["demo-gauge", "demo-tiles"]),
+        "both are installed, and there is nothing left to tick");
+      check((await read(page, mine + "demo-tiles/preflight.lua")).includes('title = "EMPFANG AUSSEN"') && JSON.parse(await read(page, mine + "demo-tiles/installed.json")).state === "installed", "with their texts in the suite's language");
+      check(await tick("demo-tiles").isHidden(), "one that is up to date has no tick");
 
-      // Updates: one has its button, two also one for all, which asks once and stops at the first that fails.
-      const raised = (...ids) => publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.map((theme) => ids.includes(theme.id) ? { ...theme, version: "3.0.0", changes: [{ version: "3.0.0", text: "New." }, { version: "2.0.0", text: "Also new." }, ...theme.changes] } : theme) });
-      const again = async () => { await tick(false); await tick(true); await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)")); };
-      const all = panel.getByRole("button", { name: EN["themes.updateAll"], exact: true });
-      await raised("demo-tiles"); await again();
-      check(same(await rows(), ["demo-tiles: 1.1.0 → 3.0.0, Update", "demo-gauge: 0.9.2, Up to date"]) && await all.count() === 0, "a theme with an update is first, and its row has the button for it");
-      await row("demo-tiles").locator(".theme-open").click();
-      check(same(await news(), [EN["themes.newSince"].replace("{version}", "1.1.0"), "3.0.0 2.0.0"]), "its details say what is new since the version on the card, and nothing older"); await closeAll();
-      await raised("demo-tiles", "demo-gauge"); await again();
-      check(await all.count() === 1, "two updates have a button for all");
-      await fitsTablet(page, "with updates for themes on the card", ["#themes", '.theme-row[data-theme="demo-tiles"]']);
-      await page.setViewportSize({ width: 390, height: 844 }); const cut = [];
-      for (const code of Object.keys(languages)) { await speak(page, code); cut.push(...await cutOff(page, 390)); }
-      check(cut.length === 0, "nor is anything of them cut off on a phone" + (cut.length ? ": " + cut.join("; ") : ""));
-      await page.setViewportSize({ width: 1280, height: 720 }); await speak(page, "en");
-      await seed(page, { [mine + "demo-tiles/extra.lua"]: "added by hand" }); // the second of the two: its answer is its own
-      answer = false; questions.length = 0; await all.click(); await ready();
-      check(questions.length === 1 && questions[0] === "Files of the theme Demo Tiles on the card were changed, added or deleted by hand. These changes will be lost.\n\nUpdate 2 themes on ? Keep the card connected.\n\nDemo Gauge 0.9.2 → 3.0.0\nDemo Tiles 1.1.0 → 3.0.0" &&
-        await read(page, mine + "demo-tiles/extra.lua") === "added by hand", "it asks once, about all of them and what would be lost, and a no leaves them");
+      // One that fails does not stop the others.
+      const raised = (version, ...ids) => publish({ ...index, generatedAt: now(), themes: index.themes.map((theme) => ids.includes(theme.id) ? { ...theme, version, changes: [{ version, text: "New." }, { version: "2.0.0", text: "Also new." }, ...theme.changes ?? []] } : theme) });
+      await raised("3.0.0", "demo-gauge", "demo-tiles"); await seed(page, { [mine + "demo-tiles/extra.lua"]: "added by hand" }); await loads(); await chooseCard();
+      check(same(await ticked(), ["demo-gauge", "demo-tiles"]) && (await rows())[2].startsWith("demo-tiles: 1.1.0 → 3.0.0 |"), "two updates are ticked");
+      await details("demo-tiles"); check(same(await news(), [EN["themes.newSince"].replace("{version}", "1.1.0"), "3.0.0 2.0.0"]), "the details say what is new since the version on the card, and nothing older"); await escape();
       await page.evaluate(() => {
-        window.openFile = FileSystemDirectoryHandle.prototype.getFileHandle;
-        FileSystemDirectoryHandle.prototype.getFileHandle = function (name, options) { return name === "tiles.lua" && options?.create ? Promise.reject(new Error("no room for tiles.lua")) : window.openFile.call(this, name, options); };
+        window.openFile = FileSystemDirectoryHandle.prototype.getFileHandle; window.themeFolder = "";
+        const folder = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
+        FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function (name, options) { const found = await folder.call(this, name, options); found.called = name; return found; };
+        FileSystemDirectoryHandle.prototype.getFileHandle = function (name, options) { return this.called === "demo-gauge" && name.startsWith("inflight.lua") && options?.create ? Promise.reject(new Error("no room for it")) : window.openFile.call(this, name, options); };
       });
-      answer = true; await all.click(); await ready();
-      check((await page.locator("#result").textContent()).includes("no room for tiles.lua") && same(await rows(), ["demo-gauge: 3.0.0, Up to date", "demo-tiles: 3.0.0, Not finished"]) && await read(page, mine + "demo-tiles/extra.lua") === null,
-        "a failure ends it: the theme before is updated, the one it happened in is named as not finished");
+      const failed = await go();
+      check(questions[0].startsWith("Files of the theme Demo Tiles on the card were changed, added or deleted by hand. These changes will be lost.\n\nInstall theme Demo Gauge 3.0.0, theme Demo Tiles 3.0.0"), "what would be lost is said in the same question");
+      check(failed.startsWith("The theme Demo Gauge was not installed: no room for it") && failed.includes("Themes installed: Demo Tiles 3.0.0.") && await page.locator("#result").evaluate((element) => element.classList.contains("error")) &&
+        (await rows())[0].includes("Not finished: install it again") && (await rows())[2].endsWith("Up to date; Remove") && await read(page, mine + "demo-tiles/extra.lua") === null, "the other is installed, and the one that failed is named with a sentence");
       await page.evaluate(() => { FileSystemDirectoryHandle.prototype.getFileHandle = window.openFile; });
-      await row("demo-tiles").locator(".theme-open").click();
-      check(await dialogs.count() === 1 && await top.getByRole("button", { name: "Back" }).count() === 0 && same(await tags(), ["Not finished: install it again"]) && same(await actions(), ["Install", "Remove"]), "a press on its row opens the details, without a way back to a list that was not open");
-      await press("demo-tiles", "Install"); await waitOperation(page);
-      check(same(await rows(), ["demo-gauge: 3.0.0, Up to date", "demo-tiles: 3.0.0, Up to date"]), "installed again it is finished");
-      await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.map((theme) => ({ ...theme, version: "4.0.0" })) }); await again();
-      await all.click(); await waitOperation(page);
-      check(await page.locator("#result").textContent() === "2 themes updated." && same(await rows(), ["demo-gauge: 4.0.0, Up to date", "demo-tiles: 4.0.0, Up to date"]), "all are updated");
+      await tick("demo-gauge").check(); await go(); check((await rows())[0].endsWith("Up to date; Remove"), "installed again it is finished");
 
-      // With an RFSuite that is no published release nobody has looked for an update.
-      const build = "SCRIPTS/RFSUITE/core/build.txt"; await seed(page, { [build]: "0123456789abcdef-0.3.0-master-0123456789ab" }); await chooseCard();
-      check(same(await rows(), ["demo-gauge: 4.0.0, Installed", "demo-tiles: 4.0.0, Installed"]), "beside an RFSuite built from source a theme is installed, not up to date");
-      await row("demo-tiles").locator(".theme-open").click();
-      check((await top.locator("p.muted").textContent()).includes("is not a published version") && same(await actions(), ["Remove"]), "its details say why nothing can be installed");
-      await box.evaluate((input) => input.click()); await page.waitForFunction(() => !document.querySelector("dialog"));
-      check(await panel.isHidden(), "switched off, the dialog goes with the panel");
-      await seed(page, { [build]: "0123456789abcdef-0.3.0\n" }); await tick(true); await chooseCard(); await row("demo-tiles").waitFor(); // the list is there too
+      // Cancel holds before the next theme is written.
+      await raised("4.0.0", "demo-gauge", "demo-tiles"); await loads(); await page.route("**/demo-tiles/radio/**", async (route) => { await page.locator("#cancel-action").click(); await route.continue(); }, { times: 1 });
+      const cancelled = await go();
+      check(cancelled === "Cancelled. Not installed: Demo Tiles 4.0.0.\n\nThemes installed: Demo Gauge 4.0.0. Choose one on the radio in RFSuite: System > Settings > Dashboard > Theme." && (await rows())[0].startsWith("demo-gauge: 4.0.0 |") && (await rows())[2].startsWith("demo-tiles: 3.0.0 → 4.0.0"), "a Cancel leaves the first installed and the second as it was: " + cancelled + " | " + await rows());
 
-      // With an RFSuite whose language cannot be read nothing is offered that the writer would refuse: there is an update.
-      await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.map((theme) => ({ ...theme, version: "5.0.0" })) }); await again();
-      check(await all.count() === 1, "two themes have an update");
+      // A Cancel behind a failure does not hide it, and one that cannot be read does not stop the other.
+      await raised("4.1.0", "demo-gauge", "demo-tiles"); await loads();
+      await page.evaluate(() => {
+        FileSystemDirectoryHandle.prototype.getFileHandle = function (name, options) { if (this.called !== "demo-gauge" || !name.startsWith("inflight.lua") || !options?.create) return window.openFile.call(this, name, options); document.querySelector("#cancel-action").click(); return Promise.reject(new Error("no room for it")); };
+      });
+      const hidden = await go();
+      check(hidden === "The theme Demo Gauge was not installed: no room for it\n\nCancelled. Not installed: Demo Tiles 4.1.0." && (await rows())[0].includes("Not finished: install it again"), "a Cancel behind a failure does not hide it: " + hidden);
+      await page.evaluate(() => {
+        FileSystemDirectoryHandle.prototype.getFileHandle = function (name, options) { return this.called === "demo-tiles" && name === "preflight.lua" ? Promise.reject(new DOMException("bad sector", "NotReadableError")) : window.openFile.call(this, name, options); };
+      });
+      await tick("demo-gauge").check(); const unread = await go();
+      check(questions[0].startsWith("Install theme Demo Gauge 4.1.0 on ") && unread.startsWith("The theme Demo Tiles was not installed: bad sector") && unread.includes("Themes installed: Demo Gauge 4.1.0."), "one that cannot be read does not stop the other: " + questions[0] + " | " + unread);
+      await page.evaluate(() => { FileSystemDirectoryHandle.prototype.getFileHandle = window.openFile; });
+
+      // The card is gone behind the first failure: what came of the themes is said all the same.
+      await raised("4.2.0", "demo-gauge", "demo-tiles"); await loads(); await chooseCard();
+      await page.evaluate(() => {
+        FileSystemDirectoryHandle.prototype.getFileHandle = function (name, options) { if (this.called !== "demo-gauge" || !name.startsWith("inflight.lua") || !options?.create) return window.openFile.call(this, name, options); window.badFolder = "SCRIPTS"; return Promise.reject(new Error("no room for it")); };
+      });
+      const gone = await go();
+      check(gone.startsWith("The theme Demo Gauge was not installed: no room for it\n\nThe theme Demo Tiles was not installed: ") && await page.locator("#notice").isVisible(), "a card that is gone does not hide what came of the themes: " + gone);
+      await page.evaluate(() => { window.badFolder = ""; FileSystemDirectoryHandle.prototype.getFileHandle = window.openFile; }); await chooseCard();
+
+      // With the suite, in one go, for the suite that is ticked.
+      await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n" }); await chooseCard(); await test.check(); await ready();
+      const meant = await page.locator('[data-package="edgetx-suite"] select[data-field="version"]').inputValue(); await test.uncheck(); // the version the page offers this card
+      const suite = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.tag === meant && release.language === "en"), number = suite.version.split(".");
+      const known = { ...index, generatedAt: now(), suites: [{ tag: suite.tag, contract: 1 }, ...index.suites.filter((one) => one.tag !== suite.tag)], themes: index.themes.map((theme) => ({ ...theme, version: theme.id === "demo-tiles" ? "5.0.0" : theme.version, suites: { ...theme.suites, ...(theme.suites["snapshot/0.3.0"] ? { [suite.tag]: theme.suites["snapshot/0.3.0"] } : {}) } })) };
+      await publish(known); await loads();
+      check(same(await lines(), [EN["themes.oldSuite"].replace("{version}", "0.2.1")]) && await panel.locator("input:enabled").count() === 0 && !(await rows()).some((one) => one.includes("Not compatible")), "a suite that can show none of them is named once, not at each");
+      await test.check(); await ready(); const box = page.locator('[data-package="edgetx-suite"] .package-head input');
+      await box.check(); check(same(await lines(), []) && await tick("demo-later").isDisabled() && await tick("demo-tiles").isEnabled(), "with the newer suite ticked they are held against that one");
+      await box.uncheck(); check(same(await lines(), [EN["themes.oldSuite"].replace("{version}", "0.2.1")]), "and without the tick against the one on the card"); await box.check();
+      await page.locator('[data-package="edgetx-suite"] select[data-field="language"]').selectOption("en"); // the one language each catalogue has
+      check(same(await ticked(), ["demo-tiles"]), "the update is ticked for it");
+      // A package that fails or is cancelled ends the action: the themes behind it are named.
+      await page.evaluate(() => { window.zipFetch = window.fetch; window.fetch = (...args) => { const done = window.zipFetch(...args); if (String(args[0]).endsWith(".zip")) document.querySelector("#cancel-action").click(); return done; }; });
+      const cut = await go(); await page.evaluate(() => { window.fetch = window.zipFetch; });
+      check(cut === "Cancelled. Nothing was written to the card.\n\nThemes not installed: Demo Tiles 5.0.0." && same(await ticked(), ["demo-tiles"]), "a Cancel during a package names the themes behind it: " + cut);
+      const both = await go();
+      check(questions[0].startsWith("Install RFSuite for EdgeTX " + suite.version + ", theme Demo Tiles 5.0.0 on ") && both.startsWith("Installed 1 package(s)") && both.includes("Themes installed: Demo Tiles 5.0.0."), "suite and theme are installed in one go: " + both);
+      check((await read(page, "SCRIPTS/RFSUITE/core/lib/version.lua")).includes(number[1]) && JSON.parse(await read(page, mine + "demo-tiles/installed.json")).suite === suite.tag, "the theme for the suite that came with it");
+      await test.uncheck();
+
+      // An RFSuite that is no published one, or cannot be read whole: what is there can be removed, and nothing is offered.
+      const build = "SCRIPTS/RFSUITE/core/build.txt", stamp = await read(page, build);
+      await publish({ ...known, themes: known.themes.map((theme) => ({ ...theme, version: "6.0.0" })) }); await loads();
+      await seed(page, { [build]: "0123456789abcdef-" + suite.version + "-master-0123456789ab" }); await chooseCard();
+      check((await lines())[0].startsWith("There are no themes for RFSuite " + suite.version + "-master-0123456789ab") && same(await ticked(), []) && (await rows())[2].endsWith("; Installed; Remove"), "beside an RFSuite built from source a theme is installed, not up to date");
+      await seed(page, { [build]: stamp });
       await page.evaluate(() => {
         window.readFile = FileSystemFileHandle.prototype.getFile;
         FileSystemFileHandle.prototype.getFile = function () { return this.name === "system_locale.lua" ? Promise.reject(new DOMException("bad sector", "NotReadableError")) : window.readFile.call(this); };
       });
-      await chooseCard();
-      check(same(await rows(), ["demo-gauge: 4.0.0, Installed", "demo-tiles: 4.0.0, Installed"]) && await all.count() === 0 && (await panel.textContent()).includes(EN["themes.uncertainSuite"]), "beside an RFSuite whose language cannot be read, the page says so");
-      await row("demo-tiles").locator(".theme-open").click();
-      check((await top.locator("p.muted").textContent()) === EN["themes.uncertainSuite"] && same(await actions(), ["Remove"]), "and a theme can only be removed"); await closeAll();
-      await page.evaluate(() => { FileSystemFileHandle.prototype.getFile = window.readFile; }); await chooseCard(); await row("demo-tiles").waitFor();
+      await chooseCard(); check(same(await lines(), [EN["themes.uncertainSuite"]]) && same(await ticked(), []), "nor is anything offered that the writer would refuse");
+      await details("demo-tiles"); check((await dialogs.locator("p.muted").textContent()) === EN["themes.uncertainSuite"] && same(await actions(), ["Remove"]), "and the details say why"); await escape();
+      await page.evaluate(() => { FileSystemFileHandle.prototype.getFile = window.readFile; });
 
-      // One that is no longer in the list, and the removal.
-      await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.filter((theme) => theme.id !== "demo-tiles") }); await again();
-      check(same(await rows(), ["demo-gauge: 4.0.0, Up to date", "demo-tiles: 4.0.0, No longer offered"]), "a theme that is no longer offered stays on the page");
-      await pick.click(); check(await item("demo-tiles").count() === 0, "and is not in the list to choose from"); await closeAll();
-      await row("demo-tiles").locator(".theme-open").click();
-      check(same(await facts(), { Version: "4.0.0" }) && same(await actions(), ["Remove"]) && await top.locator("img").count() === 0, "its details have what the card says, and the button to remove it");
-      await closeAll(); await seed(page, { [mine + "demo-tiles/installed.json"]: (await read(page, mine + "demo-tiles/installed.json")).replace('"installed"', '"installing"') }); await chooseCard();
-      await row("demo-tiles").locator(".theme-open").click();
-      check(same(await tags(), ["Not finished", "No longer offered"]) && same(await actions(), ["Remove"]), "one that is not finished either is not asked to be installed");
-      // Cancel while the folder is read for the question: nothing is asked and nothing goes.
-      await page.evaluate(() => {
+      // The pilot's own folder under the name of one in the list.
+      await seed(page, { [mine + "demo-later/init.lua"]: "the pilot's own" }); await chooseCard();
+      check((await rows())[1].includes("Your own theme in the folder demo-later: the updater removes only themes it has installed") && !(await rows())[1].endsWith("Remove"), "a folder the updater did not install says why it cannot be removed here");
+
+      // No longer in the list; and the removal.
+      await publish({ ...known, themes: known.themes.filter((theme) => theme.id !== "demo-tiles") }); await loads();
+      check((await rows()).at(-1) === "demo-tiles: 5.0.0; No longer offered; Remove", "a theme that is no longer offered stays, with its Remove");
+      await details("demo-tiles"); check(same(await facts(), { Version: "5.0.0" }) && same(await actions(), ["Remove"]) && await dialogs.locator("img").count() === 0, "its details have what the card says"); await escape();
+      await page.evaluate(() => { // Cancel while the folder is read for the question
         const read = FileSystemFileHandle.prototype.getFile;
         FileSystemFileHandle.prototype.getFile = async function () { if (this.name === "installed.json") { FileSystemFileHandle.prototype.getFile = read; document.querySelector("#cancel-action").click(); } return read.call(this); };
       });
-      questions.length = 0; await top.getByRole("button", { name: "Remove", exact: true }).click(); await ready();
+      questions.length = 0; await press("demo-tiles", "Remove");
       check(questions.length === 0 && await page.locator("#progress-label").textContent() === EN["status.stopped"] && await read(page, mine + "demo-tiles/installed.json") !== null, "a removal can be cancelled before it is asked about");
-      await closeAll(); await row("demo-tiles").locator(".theme-open").click();
-      await press("demo-tiles", "Remove"); await waitOperation(page);
-      check(await page.locator("#progress-label").textContent() === EN["themes.done"] && await page.locator("#result").textContent() === "Theme Demo Tiles removed.", "a removal does not end as an installation");
-      check(await read(page, mine + "demo-tiles/installed.json") === null && await read(page, mine + "mine/init.lua") === "the pilot's own theme", "a theme is removed, the pilot's own stay");
-      await tick(false);
-      check(await panel.evaluate((element) => element.hidden && !element.childNodes.length) && await dialogs.count() === 0, "switched off, the panel is gone");
+      await escape(); const theirs = record("demo-tiles", "Demo Tiles", "9.9.9"); await chooseCard(); await seed(page, { [mine + "demo-tiles/installed.json"]: theirs }); questions.length = 0;
+      await row("demo-tiles").getByRole("button", { name: "Remove: Demo Tiles" }).click(); await ready();
+      check(questions.length === 0 && (await page.locator("#result").textContent()).includes("folder has changed") && await read(page, mine + "demo-tiles/installed.json") === theirs && (await rows()).at(-1).startsWith("demo-tiles: 9.9.9"), "an installation the pilot has not seen is not removed, and is shown");
+      await row("demo-tiles").getByRole("button", { name: "Remove: Demo Tiles" }).click(); await waitOperation(page);
+      check(await page.locator("#progress-label").textContent() === EN["themes.done"] && await page.locator("#result").textContent() === "Theme Demo Tiles removed." && await read(page, mine + "demo-tiles/installed.json") === null && await read(page, mine + "mine/init.lua") === "the pilot's own theme", "a theme is removed, the pilot's own stay");
 
-      await page.evaluate(() => { // the connection is lost once
-        const ask = window.fetch, wait = window.setTimeout; window.lists = 0;
-        window.fetch = (...args) => {
-          if (!String(args[0]).endsWith("themes.json") || ++window.lists > 1) return ask(...args);
-          // The pause of a second before the next try ends when the check says so.
-          window.setTimeout = (work, time, ...rest) => { if (time !== 1000) return wait(work, time, ...rest); window.setTimeout = wait; window.nextTry = work; return 0; };
-          return Promise.reject(new TypeError("lost"));
-        };
-      });
-      await tick(true); await page.waitForFunction(() => window.nextTry); await tick(false);
-      await page.evaluate(() => { window.nextTry(); return new Promise((resolve) => setTimeout(resolve, 100)); });
-      check(await page.evaluate(() => window.lists) === 1 && await panel.isHidden(), "switched off meanwhile, the list is not tried again");
-      await tick(true); await pick.waitFor(); check(await page.evaluate(() => window.lists) === 2, "on again, it comes"); await tick(false);
-
-      // Without a list, and with an old and empty one.
-      await rm(path.join(themed, "themes.json")); await page.evaluate(() => localStorage.setItem("updater.themes", "1")); await page.reload(); await ready();
-      await page.waitForFunction((text) => document.querySelector("#themes").textContent.includes(text), EN["themes.failed"].split("{")[0]);
-      check(await page.locator("#install-selected").isVisible() && (await page.locator("#catalog-state").textContent()).startsWith(EN["catalogue.hosted"]), "a list that cannot be loaded is said in its place, and the packages are there");
-      await page.evaluate(() => { window.badFolder = "dashboard"; }); await chooseCard();
-      check(same(await rows(), []), "themes that cannot be read are not shown");
-      await page.evaluate(() => { window.badFolder = ""; }); await tick(false); await tick(true);
-      await page.waitForFunction(() => document.querySelector(".theme-row .theme-open:not(:disabled)"));
-      check(same(await rows(), ["demo-gauge: 4.0.0, Installed"]) && await panel.getByRole("button", { name: EN["themes.choose"] }).count() === 0, "switched off and on they are read again, and without a list those on the card are shown");
-      await row("demo-gauge").locator(".theme-open").click();
-      // Another updater puts another version there meanwhile: nothing is asked about it, and it is shown.
-      const theirs = (await read(page, mine + "demo-gauge/installed.json")).replace('"4.0.0"', '"5.0.0"'); await seed(page, { [mine + "demo-gauge/installed.json"]: theirs });
-      questions.length = 0; await press("demo-gauge", "Remove"); await ready();
-      check(questions.length === 0 && (await page.locator("#result").textContent()).includes("folder has changed") && await read(page, mine + "demo-gauge/installed.json") === theirs && same(await rows(), ["demo-gauge: 5.0.0, Installed"]),
-        "an installation the pilot has not seen is not removed");
-      await row("demo-gauge").locator(".theme-open").click();
-      check(same(await facts(), { Version: "5.0.0" }) && same(await actions(), ["Remove"]) && same(await tags(), []), "and can be removed");
-      await press("demo-gauge", "Remove"); await waitOperation(page);
-      check(await read(page, mine + "demo-gauge/installed.json") === null && same(await rows(), []), "without the list too");
-      await publish({ ...index, themes: [], generatedAt: "2026-01-02T12:00:00Z" });
-      await panel.getByRole("button", { name: EN["themes.retry"] }).click();
-      await page.waitForFunction((text) => document.querySelector("#themes").textContent.includes(text), EN["themes.empty"]);
-      check((await panel.textContent()).includes("Newer themes may be missing"), "an empty list says so, and an old one its date");
+      // A list that does not come, or is none: one line, and the packages do not wait for it.
+      const quiet = async (name) => {
+        await listed(); const said = await lines();
+        check(said.length === 1 && said[0].startsWith(EN["themes.failed"].split("{")[0]) && same((await rows()).map((one) => one.split(":")[0]), ["demo-gauge"]) && await page.locator("#notice").isHidden() && await page.locator("#activity-log").evaluate((log) => !log.open), name + ": one line, with what is on the card and can be removed: " + said);
+      };
+      await page.locator("#activity-log").evaluate((log) => { log.open = false; }); // an error above has opened it
+      await writeFile(path.join(themed, "themes.json"), "<html>"); await loads(); await quiet("a broken list");
+      await rm(path.join(themed, "themes.json")); await loads(); await quiet("no list");
+      let release; const held = new Promise((resolve) => { release = resolve; });
+      await page.route("**/themes.json", async (route) => { await held; await route.abort(); });
+      await page.reload(); await ready(); await test.check();
+      check(await panel.locator("p").textContent() === EN["themes.loading"], "while the list is asked for"); await chooseCard();
+      const scripts = page.locator('[data-package="lua-scripts"] .package-head input'); await page.locator('[data-package="edgetx-suite"] .package-head input').uncheck(); await scripts.check();
+      check((await go()).startsWith("Installed 1 package(s)") && await panel.locator("p").first().textContent() === EN["themes.loading"], "a package is installed meanwhile"); release();
+      await quiet("an address that cannot be reached"); await page.unroute("**/themes.json");
+      await page.evaluate(() => { window.badFolder = "dashboard"; }); await publish({ ...index, themes: [], generatedAt: "2026-01-02T12:00:00Z" }); await loads();
+      check((await lines()).some((line) => line === EN["themes.empty"]) && (await lines())[0].includes("Newer themes may be missing"), "an empty list says so, and an old one its date");
+      await publish(known); await loads(); await chooseCard(); check((await lines())[0].startsWith(EN["themes.cardUnreadable"].split("{")[0]) && await panel.locator("input:enabled").count() === 0, "themes on the card that cannot be read are said in one line too");
       check(errors.length === 0, "the themes: no uncaught errors" + errors.join("; "));
       await context.close();
     } finally { await new Promise((resolve) => site.close(resolve)); }

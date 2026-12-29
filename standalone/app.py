@@ -426,6 +426,7 @@ class App:
         self.stop = None  # the Cancel of the running action on the card, if it has one
         self.prepared = None  # the Installer made last
         self.running = None  # the Installer of the running action, if it has one
+        self.theme_run = None  # the themes the running action installs, behind its packages
         self.closing = self.asking = False  # the pilot chose to close during an installation; is being asked
         # Kept when the window is rebuilt in another language: background lookups still report here.
         self.events = getattr(self, "events", None) or queue.Queue()
@@ -618,9 +619,10 @@ class App:
         group.columnconfigure(0, weight=1)
         self.rows = []
         for i, policy in enumerate(catalog.policies.values()):
-            self.rows.append(PackageRow(self, group, i, policy, self.availability))
-        actions = ttk.Frame(self.download, style="Panel.TFrame")
-        actions.pack(fill="x", pady=(5, 0))
+            self.rows.append(PackageRow(self, group, 2 * i, policy, self.availability))
+        # Below the part that scrolls: however long the list of themes is, the install button stays in view, as on the web page.
+        self.actions, actions = theme.panel(bottom)
+        actions.configure(padding=(14, 5))
         self.install_button = ttk.Button(actions, text=t("packages.install"), command=self.install, style="Primary.TButton")
         self.install_button.pack(side="right")
         # Why the install button is grey, beside it (the web page's install-reason).
@@ -628,8 +630,9 @@ class App:
         self.install_reason.pack(side="right", padx=(8, 10))
         self.clear_button = ttk.Button(actions, text=t("packages.clearCache"), command=self.clear_cache)
         self.clear_button.pack(side="left")
-        # The dashboard themes below the packages: a preview, there only when the pilot has asked for it.
-        self.themes = ThemePanel(self, self.download, below=actions, end=page)
+        # The dashboard themes below their suite.
+        self.suite_row = next(row for row in self.rows if row.policy["id"] == "edgetx-suite")
+        self.themes = ThemePanel(self, group, row=2 * self.rows.index(self.suite_row) + 1)
         # Install from a local ZIP.
         self.local = ttk.Frame(self.source_body, style="Panel.TFrame")
         ttk.Label(self.local, text=t("local.text"), style="Muted.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(4, 0))
@@ -711,6 +714,10 @@ class App:
         shown, hidden = (self.local, self.download) if source == "local" else (self.download, self.local)
         hidden.pack_forget()
         shown.pack(fill="x")
+        self.actions.pack_forget()
+        if source == "download":  # above the log, which comes later as the window is built
+            below = self.actions.master.pack_slaves()
+            self.actions.pack(fill="x", pady=(3, 0), **({"before": below[0]} if below else {}))
 
     def show_steps(self):
         """The Ethos storage-mode step belongs to the Ethos tab only."""
@@ -912,15 +919,15 @@ class App:
             self.log_line(t("status.phaseTook", phase=i18n.phase(self.last_phase), seconds=f"{took:.1f}"))
         self.last_phase = ""
 
-    def worker(self, action, callback=None, stop=None, on_card=False):
+    def worker(self, action, callback=None, stop=None, on_card=False, themes=None):
         """`stop`: the threading.Event of an action on the card the pilot can cancel (the Installer's).
-        `on_card`: one that cannot be cancelled."""
+        `on_card`: one that cannot be cancelled. `themes`: the ThemeRun it installs behind its packages."""
         if self.busy:
             return
         self.busy = True
         if self.view.over:  # what an earlier action left there
             self.view.clear()
-        self.stop = stop
+        self.stop, self.theme_run = stop, themes
         # Noted here: a discard gives up its Cancel (`Installer.stop`) once it removes files.
         self.running = self.prepared if stop is not None and self.prepared is not None and self.prepared.stop is stop else None
         self.installed_now = 0  # packages this action has finished installing
@@ -1021,8 +1028,8 @@ class App:
                         self.view.end("stopped" if event == "cancelled" else "failed")
                     if self.closing:
                         # The card is left as after any stop; nothing further is started or read.
-                        if event == "error":
-                            messagebox.showerror(t("app.title"), self.error_text(value))
+                        if event == "error" or self.theme_run and self.theme_run.failed:
+                            messagebox.showerror(t("app.title"), self.with_themes(*([self.error_text(value)] if event == "error" else [])))
                         self.root.destroy()
                         return
                     if event == "cancelled":
@@ -1032,13 +1039,13 @@ class App:
                         self.log_line(t("action.cancelledLog", phase=i18n.phase(phase)))
                         key = (("action.cancelledPartlyResume" if written else "action.cancelledPartly") if self.installed_now
                                else "action.cancelledResume" if written else "action.cancelledNothing")
-                        message = t(key, count=self.installed_now)
+                        message = self.with_themes(t(key, count=self.installed_now))
                         self.status.set(message)
                         self.log_line(message)
                         self.inspect_after()
                     elif event == "error":
                         self.open_log(True)  # it shows what led to the error
-                        value = self.error_text(value)
+                        value = self.with_themes(self.error_text(value))
                         self.status.set(value)
                         self.log_line(value)
                         messagebox.showerror(t("app.title"), value)
@@ -1057,6 +1064,11 @@ class App:
             pass
         self.view.tick()
         self.root.after(70, self.poll)
+
+    def with_themes(self, *said):
+        """What is said at the end of an action, with what came of its themes: each that failed, and those it did not come to."""
+        failed, left = (self.theme_run.failed, self.theme_run.remaining()) if self.theme_run else ([], [])
+        return "\n\n".join([*said, *failed, *([t("themes.left", list=", ".join(left))] if left else [])])
 
     @staticmethod
     def error_text(error):
@@ -1084,7 +1096,7 @@ class App:
             else:
                 self.status.set(t("catalogue.updated"))
             self.render()
-        self.themes.reload()
+        self.themes.load()
         self.worker(refresh_catalogue, loaded)
 
     def scan(self, choose_single=False):
@@ -1167,7 +1179,7 @@ class App:
                 pending = Installer(self.catalog.policies, candidate).pending()
                 self.store, self.info, self.pending = candidate, info, pending
                 self.view.clear()  # what an earlier action left there was about the card then
-                self.themes.forget()
+                self.themes.forget(card=True)
                 for row in self.rows:
                     row.forget()
                 self.log_line(t("status.selected", path=path, system=info["system"]))
@@ -1210,6 +1222,15 @@ class App:
 
     def compatible(self, package):
         return self.info is not None and self.info["system"] == self.catalog.policies[package]["system"]
+
+    def planned_suite(self):
+        """The RFSuite that is ticked, (version, language, tag), the tag None for one that is built from source; None where it is not ticked."""
+        row = self.suite_row
+        if not row.checked.get() or not self.compatible(row.policy["id"]):
+            return None
+        release, branch = row.selected(), row.selected_branch()
+        language = row.shown()["language"]
+        return (branch.name, language, None) if branch else (release["version"], language, release["tag"]) if release else None
 
     def render(self):
         if self.store and self.info:
@@ -1282,10 +1303,11 @@ class App:
         self.themes.enable(enabled)
         for tab in (*self.tab_buttons.values(), *self.source_buttons.values()):
             state(tab, enabled)
+        themes = self.themes.selected()
         ticked = [row for row in self.rows if row.checked.get() and self.compatible(row.policy["id"]) and row.on_tab()]
         reason = install_reason(self.info["system"] if self.store is not None and self.info else None, self.system_tab.get(),
-                                self.pending is not None, False, bool(ticked), any(
-            row.selected_development() or (row.selected() and self.catalog.downloadable(row.selected())) for row in ticked))
+                                self.pending is not None, False, bool(ticked or themes), any(
+            row.selected_development() or (row.selected() and self.catalog.downloadable(row.selected())) for row in ticked) or bool(themes))
         state(self.install_button, enabled and not reason)
         self.install_reason.configure(text=t(reason, system=self.info["system"] if self.info else "") if enabled and reason else "")
         state(self.local_button, ready and self.local_ready())
@@ -1334,8 +1356,8 @@ class App:
         return messagebox.askyesno(t("app.title"), self.with_edgetx_warning(t("confirm.card", action=title, card=self.store.root), packages))
 
     def install(self):
-        """Download the chosen releases and build the chosen development commits, then install all
-        of them through the same installer. A development build goes the Master / Branches
+        """Download the chosen releases and themes and build the chosen development commits, then install all
+        of them, the packages through the same installer and the themes behind them. A development build goes the Master / Branches
         dialog's way (download the pinned commit, build, verify), without a ZIP being saved."""
         chosen = []
         for row in self.rows:
@@ -1350,13 +1372,18 @@ class App:
                 # Not available from this catalogue (offline, or only cached metadata): the other
                 # ticked packages are still installed.
                 self.log_line(t("packages.notDownloadable", name=row.policy["name"], version=row.selected()["version"]))
-        if not chosen:
+        themes = self.themes.prepare()
+        if not chosen and not themes.names:
+            if themes.failed:
+                themes.finished()
+                self.inspect()  # what is shown may not hold any more
             return
         names = [release["asset"] if release else f"{self.catalog.policies[package]['name']} {branch.name} {branch.commit[:7]}"
-                 for package, release, branch, _ in chosen]
-        if not self.confirm(t("confirm.install", list=", ".join(names)), [package for package, *_ in chosen]):
+                 for package, release, branch, _ in chosen] + [t("confirm.theme", name=name) for name in themes.names]
+        if not self.confirm("\n\n".join(themes.warnings + [t("confirm.install", list=", ".join(names))]), [package for package, *_ in chosen]):
             return
         policies, store = self.catalog.policies, self.store
+        themes.alone = not chosen
 
         stop = threading.Event()
 
@@ -1387,18 +1414,22 @@ class App:
                     built, data = download_and_build(policies, package, branch, language, report)
                     self.events.put(("log", t("development.built", branch=branch.name, commit=branch.commit[:7], sha=built["sha256"])))
                     packages.append((built, data))
+            themes.fetch(check_stop)
             check_stop()
             return packages
 
         def install_all(packages):
             if stop.is_set():  # pressed after the last download, before the window heard of its end
-                self.worker(check_stop, stop=stop)
+                self.worker(check_stop, stop=stop, themes=themes)
                 return
             # Ethos sources may leave translation markers; the pilot decides, as in the dialog.
             packages = [(release, data, entry) for (release, data), entry in zip(packages, about) if confirm_translation_warnings(release, self.root)
                         or self.log_line(t("development.cancelled"))]
             if not packages:
+                themes.alone = True
                 self.view.clear()
+            if not packages and not themes.asked:
+                themes.finished()  # each may have failed before the question
                 return
             installer = self.installer()
 
@@ -1411,9 +1442,16 @@ class App:
                     # As on the web page: each package is unticked as soon as it is installed,
                     # so a later failure does not offer it again.
                     self.events.put(("installed", release["packageId"]))
-            self.worker(run, lambda _result: self.status.set(t("status.complete")), stop=installer.stop)
+                if themes.asked and packages:
+                    self.tell_view("clear")  # its steps are those of a package
+                themes.install(installer.stop)
 
-        self.worker(fetch_all, install_all, stop=stop)
+            def complete(_result):
+                self.status.set(t("status.complete"))
+                themes.finished()
+            self.worker(run, complete, stop=installer.stop, themes=themes)
+
+        self.worker(fetch_all, install_all, stop=stop, themes=themes)
 
     def clear_cache(self):
         try:
@@ -1628,7 +1666,8 @@ class App:
             running = self.running
             # A discard that has begun to remove files runs to its end.
             discarding = running is not None and running.discarding
-            question = (("close.questionDiscard", "close.discarding") if discarding else
+            of_themes = self.theme_run is not None and (self.theme_run.begun or self.theme_run.alone)  # nothing Resume could finish
+            question = (("close.questionDiscard", "close.discarding") if discarding else ("close.question", "close.theme") if of_themes else
                         ("close.question", "close.written" if running is not None and running.written else "close.untouched"))
             self.asking = True
             try:
@@ -1640,7 +1679,7 @@ class App:
                 self.closing = True
                 if self.stop is not None:
                     self.stop_action()
-                self.status.set(t("close.closingDiscard" if discarding else "close.closing"))
+                self.status.set(t("close.closingDiscard" if discarding else "close.closingTheme" if of_themes else "close.closing"))
                 return
         self.root.destroy()
 

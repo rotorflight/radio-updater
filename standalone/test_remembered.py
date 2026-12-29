@@ -73,7 +73,7 @@ class Remembered(unittest.TestCase):
             self.row().forget()
             self.app.render()
             self.assertFalse(self.row().checked.get(), "a remembered language ticks nothing")
-            self.assertEqual((reason(), str(self.app.install_button["state"])), ("Tick a package first.", "disabled"))
+            self.assertEqual((reason(), str(self.app.install_button["state"])), ("Tick something to install first.", "disabled"))
             for box in (self.row().versions, self.row().languages):
                 choose(box, box.get())
                 self.assertTrue(self.row().checked.get())
