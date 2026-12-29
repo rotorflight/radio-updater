@@ -1,0 +1,1 @@
+- An installed RFSuite for Ethos in another language than English is recognised as such, so that a version in its language is preselected where one is offered. Before, its language was not known, and the version ticked by itself could be one in another language, usually English.

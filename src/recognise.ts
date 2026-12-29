@@ -206,10 +206,12 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
     if (main !== null) {
       const { version: installedVersion, suffix } = ethosVersion(main);
       const audio = await card.names(layout + "/audio");
-      const locales = (audio ?? []).filter((entry) => entry.kind === "directory" &&
-        /^[a-z]{2}(?:-[a-z]{2})?$/.test(entry.name));
+      const folders = (audio ?? []).filter((entry) => entry.kind === "directory" &&
+        /^[a-z]{2}(?:-[a-z]{2})?$/.test(entry.name)).map((entry) => entry.name);
+      // An English package holds audio/en alone, one in another language audio/en and its own.
+      const languages = folders.length === 2 ? folders.filter((name) => name !== "en") : folders;
       result.packages.push({ id: "ethos-suite", layout, version: installedVersion,
-        language: locales.length === 1 ? locales[0].name : null, build: suffix || null, ...(audio ? {} : { uncertain: true as const }) });
+        language: languages.length === 1 ? languages[0] : null, build: suffix || null, ...(audio ? {} : { uncertain: true as const }) });
     } else if (await card.has(layout, "directory")) result.leftovers.push(layout);
   }
   return result;

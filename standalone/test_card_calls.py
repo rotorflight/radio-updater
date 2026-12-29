@@ -209,6 +209,26 @@ class CardCalls(unittest.TestCase):
         with patch.object(store, "read", read):
             self.assertEqual(recognise(store)["uncertain"], {"edgetx-suite"})
 
+    def test_the_language_of_an_ethos_suite_is_the_folder_beside_english(self):
+        """The folders below audio/ of the published packages: English ones hold en, the others en and their
+        own; 2.2.0 was one package with six. The cases of test/card-calls.mjs."""
+        others = {name: text for name, text in FIELD_ETHOS.items() if "rfsuite/audio" not in name}
+        for folders, language in (("en", "en"), ("de", "de"), ("de en", "de"), ("en pt-br", "pt-br"), ("de fr", None), ("de en fr", None), ("", None)):
+            with self.subTest(folders):
+                info = recognise(self.card({**others, "scripts/rfsuite/audio/alarm.wav": "alarm",
+                                            **{f"scripts/rfsuite/audio/{name}/beep.wav": "beep" for name in folders.split()}}))
+                self.assertEqual((info["packages"], info["uncertain"]), ({"ethos-suite": ("2.3.0", language)}, set()))
+
+    def test_an_ethos_suite_installed_in_another_language_leaves_no_folder_of_the_one_before(self):
+        def package(*languages):
+            return archive({"main.lua": FIELD_ETHOS["scripts/rfsuite/main.lua"], **{f"audio/{name}/beep.wav": "beep " + name for name in languages}})
+        store = self.card({name: text for name, text in FIELD_ETHOS.items() if not name.startswith("scripts/rfsuite")})
+        for languages, language in ((("en", "de"), "de"), (("en", "fr"), "fr"), (("en",), "en")):
+            data = package(*languages)
+            Installer(Catalogue(CATALOGUE).policies, store).install(local_release("ethos-suite", "local.zip", data), data)
+            self.assertEqual(recognise(store)["packages"]["ethos-suite"], ("2.3.0", language))
+            self.assertEqual(sorted(name for name, _ in store.list("scripts/rfsuite/audio")), sorted(languages))
+
     def test_an_ethos_suite_whose_audio_folder_cannot_be_listed_has_an_uncertain_language(self):
         store = self.card(FIELD_ETHOS)
         plain = store.list
