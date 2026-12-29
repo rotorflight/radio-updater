@@ -26,7 +26,7 @@ test("every key the page and the desktop app ask for exists", async () => {
     for (const match of text.matchAll(/(?:\bt\(|data-i18n(?:-placeholder)?=)["']([a-z]+\.[A-Za-z.]+)["']/g)) used.add(match[1]);
   }
   // The themes' texts are not all asked for in t() itself; and none of them is left over.
-  const themes = new Set();
+  const themes = new Set([...used].filter((key) => key.startsWith("themes.")));
   for (const file of ["src/theme-panel.ts", "standalone/theme_panel.py"]) {
     const asked = [...(await readFile(new URL(file, root), "utf8")).matchAll(/"(themes\.[A-Za-z.]*[A-Za-z])"/g)].map((match) => match[1]);
     assert.ok(asked.length > 30, file);
