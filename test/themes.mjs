@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { BrowserCardStore } from "../dist/app/browser-store.js";
 import { sha256 } from "../dist/app/hash.js";
-import { installedThemes, installTheme as install, loadThemeIndex, prepareTheme, putTextsIn, removeTheme as remove, suiteRelease, themeOffer, themeQuestion, themesFolder,
+import { installedThemes, installTheme as install, loadThemeIndex, prepareTheme, putTextsIn, removeTheme as remove, suiteRelease, themeNews, themeOffer, themeQuestion, themesFolder,
   ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
 import { recognise } from "../dist/app/recognise.js";
 import { cancelInstallation, installPackage, resumeInstallation } from "../dist/app/transaction.js";
@@ -72,6 +72,11 @@ for (const c of cases.offers) test("themes, a row: " + c.name, () => {
   const installed = c.installed && { folder: "x", record: c.installed === "own" ? null : c.installed };
   assert.deepEqual(themeOffer(theme, c.suite && suiteOf(...c.suite), installed), c.offer);
 });
+for (const c of cases.news) test("themes, what is new: " + c.name, () => {
+  const theme = { ...tiles, ...c.change }, offer = themeOffer(theme, DE, c.installed && { folder: "x", record: c.installed });
+  const { since, changes } = themeNews(theme, offer, c.installed);
+  assert.deepEqual([since, changes.map((change) => change.version)], [c.since, c.versions]);
+});
 for (const c of cases.texts) test("themes, the texts: " + c.name, () => {
   const put = () => decoder.decode(putTextsIn(encoder.encode(c.source), c.table));
   if (c.result === null) assert.throws(put, /A text of the theme is missing/); else assert.equal(put(), c.result);
@@ -98,6 +103,15 @@ test("themes: a list that is not what the page build writes is refused", () => {
 test("themes: a text is as long as its characters", () => {
   const value = JSON.parse(raw); value.themes[2].description = "\u{1f681}".repeat(120);
   assert.equal(validateThemeIndex(value).themes.length, 3);
+});
+
+test("themes: a word on a theme that is not as expected counts as not there, and the list stays", () => {
+  const words = (change) => { const value = JSON.parse(raw); Object.assign(value.themes[2], change); const { about, changes } = validateThemeIndex(value).themes[2]; return [about, changes]; };
+  const { about: said, changes: listed } = JSON.parse(raw).themes[2]; // as the build wrote them
+  assert.deepEqual(words({}), [said, listed]); assert.equal(listed.length, 4);
+  assert.deepEqual(words({ about: "\u{1f681}".repeat(3000), changes: [{ version: "1.0.0", text: "\u{1f681}".repeat(1000) }] }).map((one) => one.length), [6000, 1]);
+  for (const about of [5, null, "", { en: "x" }, "x".repeat(3001)]) assert.deepEqual(words({ about }), [undefined, tiles.changes]);
+  for (const changes of [5, null, { "1.0.0": "x" }, ["x"], [{ version: "1.0.0" }], [{ version: "1.0.0", text: { en: "x" } }], [...tiles.changes, { version: 1, text: "x" }]]) assert.deepEqual(words({ changes }), [tiles.about, undefined]);
 });
 
 test("themes: the files are checked and carry the pilot's texts before the card is touched", async () => {

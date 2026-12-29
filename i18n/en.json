@@ -361,6 +361,8 @@
  "themes.incomplete": "The theme {name} is not finished.",
  "themes.retry": "Try again",
  "themes.empty": "There are no themes to install yet.",
+ "themes.new": "What is new",
+ "themes.newSince": "New since {version}",
  "themes.tested": "Tested with",
  "themes.done": "Done.",
  "themes.note.unfinished": "Not finished: install it again",

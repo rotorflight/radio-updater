@@ -61,6 +61,19 @@
   { "name": "cut short and no longer in the list", "theme": null, "suite": ["snapshot/0.3.0", "de"], "installed": { "state": "installing", "version": "1.0.0", "language": "de" },
     "offer": { "state": "unfinished", "action": null, "remove": true, "notes": [] } }
  ],
+ "news": [
+  {"name": "not on the card: the last three", "installed": null, "since": null, "versions": ["1.1.0", "1.0.10", "1.0.9"]},
+  {"name": "an update over two versions", "installed": {"state": "installed", "version": "1.0.9", "language": "de"}, "since": "1.0.9", "versions": ["1.1.0", "1.0.10"]},
+  {"name": "an update from the first version: all of them", "installed": {"state": "installed", "version": "0.1.0", "language": "de"}, "since": "0.1.0", "versions": ["1.1.0", "1.0.10", "1.0.9", "1.0.0"]},
+  {"name": "an update from a version nothing is said about", "installed": {"state": "installed", "version": "1.0.5", "language": "de"}, "since": "1.0.5", "versions": ["1.1.0", "1.0.10", "1.0.9"]},
+  {"name": "up to date", "installed": {"state": "installed", "version": "1.1.0", "language": "de"}, "since": null, "versions": ["1.1.0", "1.0.10", "1.0.9"]},
+  {"name": "only the language of the suite is another one", "installed": {"state": "installed", "version": "1.1.0", "language": "en"}, "since": null, "versions": ["1.1.0", "1.0.10", "1.0.9"]},
+  {"name": "a newer one than the list has", "installed": {"state": "installed", "version": "2.0.0", "language": "de"}, "since": null, "versions": ["1.1.0", "1.0.10", "1.0.9"]},
+  {"name": "a version that is no number", "installed": {"state": "installed", "version": "new", "language": "de"}, "since": null, "versions": ["1.1.0", "1.0.10", "1.0.9"]},
+  {"name": "cut short", "installed": {"state": "installing", "version": "1.0.9", "language": "de"}, "since": null, "versions": ["1.1.0", "1.0.10", "1.0.9"]},
+  {"name": "an update, and the theme says nothing", "change": {"changes": null}, "installed": {"state": "installed", "version": "1.0.9", "language": "de"}, "since": null, "versions": []},
+  {"name": "an update nothing is said about", "change": {"changes": [{"version": "1.0.0", "text": "First version."}]}, "installed": {"state": "installed", "version": "1.0.9", "language": "de"}, "since": null, "versions": ["1.0.0"]}
+ ],
  "texts": [
   { "name": "both forms, inside longer strings", "source": "a = \"@i18n(a.b)@: @i18n( a.b ):upper()@\" -- @", "table": { "@i18n(a.b)@": "Größe $& \\\"x\\\"", "@i18n( a.b ):upper()@": "GRÖSSE" }, "result": "a = \"Größe $& \\\"x\\\": GRÖSSE\" -- @" },
   { "name": "no marker", "source": "return {}", "table": {}, "result": "return {}" },

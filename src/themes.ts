@@ -18,6 +18,8 @@ import { pendingTransaction } from "./transaction.js";
 import { debug, note, traced } from "./trace.js";
 
 export interface ThemeTexts { texts?: Record<string, Record<string, string>>; partly?: string[]; missing?: string[] }
+/** What is new in a version of a theme. */
+export interface ThemeChange { version: string; text: string }
 export interface Theme {
   id: string; name: string; description: string; version: string; maintainers: string[];
   /** The version of RFSuite's theme contract it needs. */
@@ -26,6 +28,8 @@ export interface Theme {
   tested: string[];
   /** Whether the Rotorflight team maintains it: from a list in the themes repository, not from the theme. */
   maintained: boolean;
+  /** What to expect of it, in English like its description, and what is new, the newest version first: where it says so. */
+  about?: string; changes?: ThemeChange[];
   resolutions: string[]; status: "active" | "unmaintained"; size: number;
   files: FileRecord[]; pictures: FileRecord[];
   /** Per suite release: what stands for the theme's translation markers. */
@@ -73,7 +77,9 @@ function fileRecords(value: unknown): value is FileRecord[] {
 const reserved = (file: FileRecord) => key(file.path).split("/").some((name) => [RECORD, ".ds_store"].includes(name) || name.startsWith("._") || name.endsWith(".crswap"));
 const plainObject = (value: unknown): value is Record<string, any> => !!value && typeof value === "object" && !Array.isArray(value);
 
-/** The list as the page build writes it; anything else is refused as a whole. */
+const isChange = (value: unknown) => plainObject(value) && isText(value.version) && isText(value.text, 1000);
+/** The list as the page build writes it; anything else is refused as a whole. Only `about` and `changes` are words
+ * nothing depends on: one that is not as expected counts as not there, so that a list of later years still opens. */
 export function validateThemeIndex(value: unknown): ThemeIndex {
   const refuse = (): never => { throw new Error("Invalid list of themes."); };
   if (!plainObject(value) || value.format !== 1 || typeof value.generatedAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value.generatedAt) || !Number.isFinite(Date.parse(value.generatedAt)) ||
@@ -86,6 +92,8 @@ export function validateThemeIndex(value: unknown): ThemeIndex {
         typeof theme.maintained !== "boolean" || (theme.status !== "active" && theme.status !== "unmaintained") || !count(theme.size) || !fileRecords(theme.files) || !fileRecords(theme.pictures) || theme.pictures.map((file) => file.path).join(" ") !== PICTURES ||
         !theme.files.some((file) => file.path === ENTRY) || theme.files.some(reserved) || !plainObject(theme.suites)) return refuse();
     ids.add(theme.id);
+    if (!isText(theme.about, 3000)) delete theme.about;
+    if (!Array.isArray(theme.changes) || !theme.changes.every(isChange)) delete theme.changes;
     for (const found of Object.values(theme.suites)) {
       if (!plainObject(found) || (found.missing === undefined) === (found.texts === undefined) || (found.missing === undefined ? !plainObject(found.texts) || !plainObject(found.texts.en) || !Array.isArray(found.partly) ||
           Object.values(found.texts).some((table) => !plainObject(table) || Object.values(table).some((text) => typeof text !== "string")) : !texts(found.missing))) refuse();
@@ -136,6 +144,12 @@ export function themeOffer(theme: Theme | null, suite: ThemeSuite | null, instal
   if (newer > 0) { offer.state = "update"; offer.action = "update"; }
   else if (newer === 0 && record!.language !== language) { offer.state = "update"; offer.action = "update"; offer.notes.push("language"); }
   return offer;
+}
+
+/** What is new in a theme: with an update all since the version on the card (`since`), else the last three versions. */
+export function themeNews(theme: Theme, offer: ThemeOffer, record: ThemeRecord | null): { since: string | null; changes: ThemeChange[] } {
+  const all = theme.changes ?? [], newer = offer.action === "update" ? all.filter((change) => (compareVersions(change.version, record!.version) ?? 0) > 0) : [];
+  return newer.length ? { since: record!.version, changes: newer } : { since: null, changes: all.slice(0, 3) };
 }
 
 // ---- the texts

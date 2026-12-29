@@ -81,6 +81,29 @@ class Shared(unittest.TestCase):
                 installed = case["installed"] and dict(folder="x", record=None if case["installed"] == "own" else case["installed"])
                 self.assertEqual(themes.theme_offer(theme, case["suite"] and suite(*case["suite"]), installed), case["offer"])
 
+    def test_what_is_new(self):
+        for case in CASES["news"]:
+            with self.subTest(case["name"]):
+                theme, record = dict(TILES, **case.get("change", {})), case["installed"]
+                offer = themes.theme_offer(theme, suite(), record and dict(folder="x", record=record))
+                since, changes = themes.theme_news(theme, offer, record)
+                self.assertEqual((since, [change["version"] for change in changes]), (case["since"], case["versions"]))
+
+    def test_a_word_on_a_theme_that_is_not_as_expected_counts_as_not_there(self):
+        def words(**change):
+            value = copy.deepcopy(INDEX)
+            value["themes"][2].update(change)
+            found = themes.validate_index(value)["themes"][2]
+            return found.get("about"), found.get("changes")
+        written = json.loads(RAW)["themes"][2]  # by the build
+        self.assertEqual((words(), len(written["changes"])), ((written["about"], written["changes"]), 4))
+        longest = "\U0001f681" * 3000, [dict(version="1.0.0", text="\U0001f681" * 1000)]
+        self.assertEqual(words(about=longest[0], changes=longest[1]), longest)
+        for about in (5, None, "", {"en": "x"}, "x" * 3001):
+            self.assertEqual(words(about=about), (None, TILES["changes"]))
+        for changes in (5, None, {"1.0.0": "x"}, ["x"], [{"version": "1.0.0"}], [{"version": "1.0.0", "text": {"en": "x"}}], [*TILES["changes"], {"version": 1, "text": "x"}]):
+            self.assertEqual(words(changes=changes), (TILES["about"], None))
+
     def test_the_texts(self):
         for case in CASES["texts"]:
             with self.subTest(case["name"]):
@@ -657,11 +680,17 @@ class Panel(Window):
             self.click(self.page(), theme)
         next(button for button in self.widgets(self.page(), tk.ttk.Button) if str(button["text"]) == text).invoke()
 
+    def tables(self):
+        """The details of a theme: what is said in pairs, first what is new and then the facts."""
+        found = []
+        for grid in self.widgets(self.page(), tk.ttk.Frame):
+            if grid.grid_size()[0] == 2:
+                cells = [self.words(cell) or [str(cell["text"])] for cell in reversed(grid.grid_slaves())]
+                found.append({name[0]: value for name, value in zip(cells[::2], cells[1::2])})
+        return found
+
     def facts(self):
-        """The details of a theme: what is said in pairs."""
-        grid = next(frame for frame in self.widgets(self.page(), tk.ttk.Frame) if frame.grid_size()[0] == 2)
-        cells = [self.words(cell) or [str(cell["text"])] for cell in reversed(grid.grid_slaves())]
-        return {name[0]: value for name, value in zip(cells[::2], cells[1::2])}
+        return self.tables()[-1]
 
     def buttons(self):
         return [str(button["text"]) for button in self.app.themes.dialog.buttons]
@@ -713,6 +742,8 @@ class Panel(Window):
         self.assertEqual(self.facts(), {"Publisher": ["Example"], "Version": ["1.1.0"], "Tested with": ["0.3.0 (snapshot)"], "Screens": ["800x480, 480x320, 480x272"], "Size": [f"{-(-TILES['size'] // 1024)} KB"]})
         words = self.words(self.page())
         self.assertEqual(words[:3], ["Close", "‹ Back", "Demo Tiles"])
+        self.assertEqual(words[words.index(TILES["about"]) + 1], "What is new")
+        self.assertEqual(self.tables()[0], {change["version"]: [change["text"]] for change in TILES["changes"][:3]}, "as they stand, whatever is in them")
         self.assertTrue({"before the flight", "in flight", "after the flight"} < set(words))
         self.assertEqual(self.buttons(), ["Install"])
         self.settle(lambda: not self.app.themes.waiting)
@@ -722,6 +753,7 @@ class Panel(Window):
             self.assertIs(self.page(), listed, "the way back leads to the list as it was")
             self.click(listed, name)
             self.assertIn(notes, self.words(self.page()))
+            self.assertEqual(len(self.tables()), 2 if name == "Demo Gauge" else 1, "nothing about what is new in a theme that does not say it")
             self.assertEqual(self.buttons(), buttons)
         self.assertTrue(self.app.themes.dialog.window.bind("<Escape>"))  # a key would need the focus, which a hidden window has not
         for left in (listed, None):
@@ -1117,7 +1149,8 @@ class Panel(Window):
         self.assertEqual((self.app.themes.unreadable, self.app.themes.installed is not None), ("", True), "read again with the list")
 
     def test_no_line_is_cut_off(self):
-        longest = dict(TILES, name="W" * 24, version="123456.123456.123456", description="W" * 20 + " w" * 50, maintainers=["A-Name-As-Long-As-They-Can-Be-On-GitHub1", "Another-Example"], tested=["snapshot/0.2.1", "snapshot/0.2.0", "snapshot/0.1.9", "snapshot/0.1.8", "snapshot/0.1.7", "snapshot/0.1.6"])
+        longest = dict(TILES, name="W" * 24, version="123456.123456.123456", description="W" * 20 + " w" * 50, maintainers=["A-Name-As-Long-As-They-Can-Be-On-GitHub1", "Another-Example"], tested=["snapshot/0.2.1", "snapshot/0.2.0", "snapshot/0.1.9", "snapshot/0.1.8", "snapshot/0.1.7", "snapshot/0.1.6"],
+                       about="W" * 60 + " w" * 270, changes=[dict(version="123456.123456.123456", text="W" * 40 + " w" * 80), dict(version="1.0.0", text="Older.")])
         self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[longest, THEMES["demo-gauge"]])).encode() if url.endswith("themes.json") else published(url, limit)
         path = self.card(dict(CARD, **SUITE_ON_CARD))
         self.installed(path, "demo-tiles", version="123456.123456.123455")
@@ -1148,7 +1181,8 @@ class Panel(Window):
             self.app.themes.choose()
             whole(self.page(), {texts[0], longest["name"], "Update"}, f"{code}, the list")
             self.click(self.page(), longest["name"])
-            whole(self.page(), {texts[2], longest["name"]}, f"{code}, the details")
+            whole(self.page(), {texts[2], longest["name"], longest["about"], longest["changes"][0]["text"], i18n.t("themes.newSince", version="123456.123456.123455")}, f"{code}, the details")
+            self.assertNotIn("Older.", self.words(self.page()))
             line = next(label for label in self.widgets(self.page(), tk.ttk.Label) if str(label["text"]) == longest["description"])
             before = int(str(line["wraplength"]))
             self.app.themes.dialog.window.geometry("900x620")

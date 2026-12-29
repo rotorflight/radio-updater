@@ -1,0 +1,1 @@
+- The details of a dashboard theme say what to expect of it and what is new in its last versions; with an update they say what is new since the version on the card. A theme that does not say so is shown as before. These texts are in English, like a theme's description.

@@ -7,7 +7,8 @@ every theme of the themes repository at one commit, its files and pictures with 
 every published release of RFSuite for EdgeTX the texts that stand for the theme's translation markers, in
 each of the suite's languages. So the texts are worked out here, once: the apps only put them in.
 
-A theme that breaks a rule is left out and named in the output, with the reason; the others are published.
+A theme that breaks a rule is left out and named in the output, with the reason; the others are published. Only its
+`about` and `changes` are left out alone: they are words, and whether it can be installed does not depend on them.
 Nothing of a theme is run. If the repositories cannot be read, the list the page has now is published again,
 with its own date; if that cannot be read either, nothing is written and the exit status is 1.
 """
@@ -90,11 +91,14 @@ def read_json(name, data):
     return value
 
 
+def _is_line(value, longest):
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= longest and not re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value)
+
+
 def _text(manifest, field, longest):
-    value = manifest.get(field)
-    if not isinstance(value, str) or not value.strip() or len(value) > longest or re.search(r"[\x00-\x1f\x7f]", value):
+    if not _is_line(manifest.get(field), longest):
         raise Rejected(f"theme.json: {field}")
-    return value
+    return manifest[field]
 
 
 def _list(value, field, pattern):
@@ -124,6 +128,24 @@ def read_manifest(folder, data):
                 version=manifest["version"], maintainers=_list(manifest.get("maintainers"), "maintainers", HANDLE),
                 contract=contract, tested=_list(suite.get("tested") if isinstance(suite, dict) else None, "suite.tested", TAG),
                 resolutions=_list(manifest.get("resolutions"), "resolutions", SCREEN), status=status)
+
+
+def read_words(data):
+    """What a theme says of itself beside its description, each only where theme.json has it (the limits are those of
+    tools/lint_themes.py there), and the names of those that are not as they should be."""
+    manifest, words, wrong = read_json("theme.json", data), {}, []
+    about, changes = manifest.get("about"), manifest.get("changes")
+    if _is_line(about, 600):
+        words["about"] = about
+    elif "about" in manifest:
+        wrong.append("about")
+    if (isinstance(changes, list) and 0 < len(changes) <= 20 and all(isinstance(change, dict) and _is_line(change.get("version"), 20)
+            and VERSION.fullmatch(change["version"]) and _is_line(change.get("text"), 200) for change in changes)
+            and changes[0]["version"] == manifest.get("version")):
+        words["changes"] = [dict(version=change["version"], text=change["text"]) for change in changes]
+    elif "changes" in manifest:
+        wrong.append("changes")
+    return words, wrong
 
 
 def read_own_texts(files):
@@ -343,6 +365,15 @@ def build(files, commit, suites, now=None):
         for tag, found in theme["suites"].items():
             if "missing" in found:
                 left_out.append(f"{folder} for {tag}: texts the release has not: {', '.join(found['missing'])}")
+    for theme in themes:  # last, so that no words take the room of a theme
+        words, wrong = read_words(folders[theme["id"]]["theme.json"])
+        left_out += [f"{theme['id']}: only {field} of its theme.json, which is not as it should be" for field in wrong]
+        size = len(json.dumps(words, ensure_ascii=False).encode("utf-8"))
+        if words and size > room:
+            left_out.append(f"{theme['id']}: only what its theme.json says of it, the list would become too large")
+            continue
+        room -= size
+        theme.update(words)
     themes.sort(key=lambda theme: (theme["name"].casefold(), theme["id"]))
     return validate_index(dict(listed, themes=themes)), output, left_out
 
