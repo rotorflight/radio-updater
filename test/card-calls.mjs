@@ -152,6 +152,26 @@ test("with two suites on the card and an entry that cannot be read, which one ru
   assert.deepEqual(taken(await recognise(card), "edgetx-suite"), ["edgetx-suite", "0.3.1", "en", "059fe7cd", "uncertain"]);
 });
 
+// The folders below audio/ of the published packages: English ones hold en, the others en and their own;
+// 2.2.0 was one package with six. The cases of standalone/test_card_calls.py.
+for (const [folders, language] of [["en", "en"], ["de", "de"], ["de en", "de"], ["en pt-br", "pt-br"], ["de fr", null], ["de en fr", null], ["", null]])
+  test("an Ethos suite with " + (folders ? "audio/" + folders.replaceAll(" ", " and audio/") : "no language folder") + (language ? " is in " + language : " names no language"), async () => {
+    const { "scripts/rfsuite/audio/en/beep.wav": _beep, ...others } = fieldEthosFiles;
+    const audio = Object.fromEntries(folders.split(" ").filter(Boolean).map((name) => ["scripts/rfsuite/audio/" + name + "/beep.wav", "beep"]));
+    const info = await recognise(await countingCard({ ...others, "scripts/rfsuite/audio/alarm.wav": "alarm", ...audio }));
+    assert.deepEqual(taken(info, "ethos-suite"), ["ethos-suite", "2.3.0", language, null]);
+  });
+
+test("an Ethos suite installed in another language leaves no folder of the one before", async () => {
+  const card = await countingCard(Object.fromEntries(Object.entries(fieldEthosFiles).filter(([path]) => !path.startsWith("scripts/rfsuite"))));
+  for (const [languages, language] of [[["en", "de"], "de"], [["en", "fr"], "fr"], [["en"], "en"]]) {
+    const zip = zipFiles({ "main.lua": fieldEthosFiles["scripts/rfsuite/main.lua"], ...Object.fromEntries(languages.map((name) => ["audio/" + name + "/beep.wav", "beep " + name])) });
+    await installPackage(card, localRelease("ethos-suite", zip, "2.3.0", language), zip);
+    assert.deepEqual(taken(await recognise(card), "ethos-suite"), ["ethos-suite", "2.3.0", language, null]);
+    assert.deepEqual((await card.list("scripts/rfsuite/audio")).map((entry) => entry.name).sort(), languages.toSorted());
+  }
+});
+
 test("an Ethos suite whose audio folder cannot be listed has an uncertain language", async () => {
   const card = await countingCard(fieldEthosFiles), plain = card.list.bind(card);
   card.list = async (path) => { if (path === "scripts/rfsuite/audio") throw new DOMException("not readable", "NotReadableError"); return plain(path); };

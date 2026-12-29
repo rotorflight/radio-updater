@@ -1403,6 +1403,9 @@ def recognise(store, stop=None):
                 uncertain.add("ethos-suite")
             languages = [name for name, kind in audio or ()
                          if kind == "directory" and re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", name)]
+            # An English package holds audio/en alone, one in another language audio/en and its own.
+            if len(languages) == 2:
+                languages = [name for name in languages if name != "en"]
             packages["ethos-suite"] = (ethos_version(main) or "unknown",
                                        languages[0] if len(languages) == 1 else None)
     # Development provenance is written inside the package's owned directory.
