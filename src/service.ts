@@ -12,7 +12,8 @@ import { cancelInstallation, installPackage, pendingTransaction, resumeInstallat
 
 export type CatalogueSource = "github" | "hosted" | "bundled" | "bundled-metadata";
 export interface LoadedCatalogue { catalogue: Catalog; source: CatalogueSource }
-export interface CardSession { label: string; card: CardInfo; pending: Transaction | null }
+/** `themes`: the dashboard themes on an EdgeTX card by the name of their folder, or why they could not be read. */
+export interface CardSession { label: string; card: CardInfo; pending: Transaction | null; themes?: Map<string, InstalledTheme> | { error: unknown } }
 export interface DesktopUpdater {
   select(): Promise<CardSession | null>;
   inspect(): Promise<CardSession>;
@@ -44,7 +45,7 @@ export class UpdaterService {
     return session;
   }
 
-  /** Reads what is on the card and whether an installation was left unfinished, naming each step. */
+  /** Reads what is on the card, its themes too, and whether an installation was left unfinished, naming each step. */
   private async read(store: BrowserCardStore, signal?: AbortSignal): Promise<CardSession> {
     // Cancel may land in the last read of a step, which has no card call after it to stop before.
     const go = () => { if (signal?.aborted) throw new Cancelled("Checking the card", false); };
@@ -58,7 +59,9 @@ export class UpdaterService {
       const pending = card.system === "unknown" ? null : await traced("checking for an unfinished installation", () => pendingTransaction(store));
       go();
       if (pending) note("Unfinished installation found: " + pending.phase);
-      return { label: store.label, card, pending };
+      const themes = card.system === "EdgeTX" && !pending ? await installedThemes(store).catch((error: unknown) => ({ error })) : undefined;
+      go();
+      return { label: store.label, card, pending, themes };
     });
   }
 
@@ -114,7 +117,6 @@ export class UpdaterService {
   }
 
   // The dashboard themes (themes.ts), which only the page's own access to the card has.
-  async installedThemes(): Promise<Map<string, InstalledTheme>> { return installedThemes(this.requireStore()); }
   async themeQuestion(id: string, shown: ThemeRecord | null): Promise<ThemeQuestion> { return themeQuestion(this.requireStore(), id, shown); }
   async installTheme(index: ThemeIndex, theme: Theme, suite: ThemeSuite, files: readonly PreparedFile[], agreed: ThemeQuestion, listener: ProgressListener): Promise<void> {
     await this.locked(() => installTheme(this.requireStore(), index, theme, suite, files, agreed, listener));

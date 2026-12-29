@@ -1,0 +1,1 @@
+- The dashboard themes are always there on the EdgeTX tab, without the tick under "Experimental". Several can be installed with one press, on their own or together with the packages, and each installed one has a "Remove" button in its row.

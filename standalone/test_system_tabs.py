@@ -243,7 +243,9 @@ class SourceTabs(Window):
                     self.app.source_buttons[source].invoke()
                     self.root.update()
                     self.assertTrue(button.winfo_ismapped())
-                    self.assertLessEqual(bottom(button), bottom(page))
+                    # That of the packages stands below the part that scrolls, whatever is listed in it.
+                    self.assertLessEqual(bottom(button), bottom(page) if source == "local" else bottom(self.root))
+                    self.assertTrue(source == "local" or button.winfo_rooty() >= bottom(page))
 
     def test_both_rows_of_tabs_share_one_line_and_nothing_is_cut_off_in_the_smallest_window(self):
         self.root.deiconify()

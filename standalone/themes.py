@@ -205,7 +205,6 @@ class ThemesChanged(ValueError):
 
 
 def load_index(address=ADDRESS, stopped=lambda: None):
-    """Asked for only when the pilot has switched the themes on. `stopped` raises when they are off again."""
     stopped()
     return validate_index(json.loads(try_again(lambda: fetch(address + "themes.json", MAX_INDEX), ("status.listRetry", {}), stopped)))
 
@@ -276,7 +275,7 @@ def _read_record(data, folder):
                 and _records(value["files"]) and any(file["path"] == ENTRY for file in value["files"])
                 and not any(reserved(file["path"]) for file in value["files"])):
             return value
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, RecursionError):
         pass
     return None
 
@@ -415,7 +414,8 @@ class ThemeInstaller:
             if "edgetx-suite" in card["uncertain"]:
                 raise ValueError("Not everything about RFSuite on the card could be read. Read the card again.")
             now = suite_release(index, suite_on_card(self.store, card["packages"].get("edgetx-suite")))
-            if not now or (now["tag"], now["language"]) != (suite["tag"], suite["language"]):
+            # The card says the version, not whether that was a release or a snapshot.
+            if not now or (now["tag"].split("/")[1], now["language"]) != (suite["tag"].split("/")[1], suite["language"]):
                 raise ValueError("RFSuite on the card has changed. Read the card again.")
         base = themes_folder(self.store)
         question, record, present = _look(self.store, base, theme)

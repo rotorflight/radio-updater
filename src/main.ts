@@ -267,11 +267,13 @@ document.addEventListener("visibilitychange", () => {
 });
 const fileSize = (size: number) => (size / (1024 * 1024)).toFixed(1) + " MiB";
 
-/** The dashboard themes below the packages: a preview, on the page only when the pilot has asked for it. */
+/** The dashboard themes, below their suite. */
+const SUITE: PackageId = "edgetx-suite";
 const themes = new ThemePanel({
   service, base, session: () => session, busy: () => busy, progress, log: logActivity, errorText,
-  offered: () => systemTab === "EdgeTX",
-  run: (work) => runAction(work, true), read: (work) => runAction(work, false, true),
+  planned: () => { const choice = choices.get(SUITE); return choice?.checked && compatible(SUITE) ? choice.release : null; },
+  chosen: () => updateAvailability(),
+  run: (work) => runAction(work, true),
   committed: () => { committed = true; showActionBar(); },
   finished: async (message, state) => { await refreshCard(); finishProgress(state); result(message); }
 });
@@ -357,7 +359,7 @@ function updateAvailability() {
   button("switch-ethos").disabled = busy;
   // A card chosen during an action still opens its own tab (selectTab is not a click).
   for (const tab of [...tabButtons(), ...rowButtons("source-tabs")]) tab.disabled = busy;
-  const ticked = [...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id));
+  const ticked = [...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id)) || themes.selected().length > 0;
   const reason = !service.supported ? "reason.unsupported" : installReason({ card: session?.card.system ?? null, tab: systemTab, pending: !!session?.pending,
     offline: catalogueSource === "bundled-metadata", ticked, ready: ticked });
   button("install-selected").disabled = busy || !!reason;
@@ -419,6 +421,7 @@ function showStanding(status: HTMLElement, installed: InstalledPackage, found: S
 
 function renderPackages() {
   const list = el("packages"); list.replaceChildren();
+  const place = (row: HTMLElement) => { list.append(row); if (row.dataset.package === SUITE && !service.desktop) list.append(themes.panel); };
   const ids = Object.keys(policies) as PackageId[];
   if (session && session.card.system !== "unknown" && session.card.system !== systemTab) {
     const other = document.createElement("p"); other.className = "muted"; other.id = "other-card";
@@ -458,7 +461,7 @@ function renderPackages() {
         fields.append(field(t("packages.version"), versions));
         row.append(fields, developmentNote());
       }
-      list.append(row); continue;
+      place(row); continue;
     }
     const previous = choices.get(id), tick = previous?.tick ?? takenAway.get(id) ?? null;
     takenAway.delete(id);
@@ -522,9 +525,9 @@ function renderPackages() {
     const footer = document.createElement("div"); footer.className = "package-footer"; footer.append(metadata, download);
     row.append(fields, footer, notes.box);
     if (includeTest) row.append(developmentNote());
-    list.append(row);
+    place(row);
   }
-  themes.show();
+  themes.draw();
   updateAvailability();
 }
 
@@ -578,9 +581,8 @@ function developmentNote() {
 async function refreshCard() {
   if (session) {
     el("progress-label").textContent = t("card.reading"); el("progress-file").textContent = "";
-    themes.forget();
     session = await service.inspect();
-    await themes.readCard();
+    themes.cardRead();
   }
   showCard(); renderPackages();
 }
@@ -590,7 +592,7 @@ async function refreshCard() {
 async function cardAfter() {
   if (!session) return undefined;
   try { await refreshCard(); return session.pending?.phase ?? null; }
-  catch (reason) { themes.show(); notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
+  catch (reason) { themes.draw(); notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
 }
 
 /** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on.
@@ -672,9 +674,12 @@ function downloadZip(release: Release, signal?: AbortSignal, written = false) {
 
 async function installSelected(signal: AbortSignal) {
   const selected = [...choices].filter(([id, choice]) => compatible(id) && onTab(id) && choice.checked).map(([, choice]) => choice.release);
-  if (!selected.length) throw new Error(t("error.selectPackage"));
-  if (!window.confirm(withEdgetxWarning(t("confirm.installSelected", { list: selected.map((release) => policyFor(release.packageId).name + " " + release.version).join(", "), card: session!.label }),
-    selected.map((release) => release.packageId)))) return;
+  const chosen = themes.selected().length ? await themes.prepare(signal) : null;
+  if (signal.aborted) throw new Cancelled(t("status.downloading"), false);
+  if (!selected.length && !chosen?.names.length) throw new Error(chosen?.failed.join("\n\n") || t("error.selectPackage"));
+  const names = [...selected.map((release) => policyFor(release.packageId).name + " " + release.version), ...chosen?.names.map((name) => t("confirm.theme", { name })) ?? []];
+  if (!window.confirm([...chosen?.warnings ?? [], withEdgetxWarning(t("confirm.installSelected", { list: names.join(", "), card: session!.label }),
+    selected.map((release) => release.packageId))].join("\n\n"))) return;
   const verified: string[] = [];
   for (const [i, release] of selected.entries()) {
     beginPackage(release, i + 1, selected.length, "download"); view.enter("download");
@@ -690,8 +695,17 @@ async function installSelected(signal: AbortSignal) {
     const choice = choices.get(release.packageId); if (choice) { choice.checked = false; choice.tick = { on: false, given: shownOf(choice.release) }; }
     await refreshCard();
   }
+  const said = selected.length ? [t("status.installed", { count: selected.length, list: verified.join(", ") })] : [];
+  if (chosen) {
+    view.clear(); // its steps are those of a package
+    await chosen.install(); await cardAfter(); // what came of it is said also where the card is gone
+    const { done, left, failed } = chosen;
+    if (done.length) said.push(t("themes.installed", { list: done.join(", ") }));
+    if (left.length) said.unshift(t("themes.cancelled", { list: left.join(", ") }));
+    if (left.length || failed.length) { finishProgress(t("status.stopped")); result([...failed, ...said].join("\n\n"), failed.length > 0); return; }
+  }
   finishProgress(t("status.complete")); view.done();
-  result(t("status.installed", { count: selected.length, list: verified.join(", ") }));
+  result(said.join("\n\n"));
 }
 
 /** A local ZIP is taken on the tab of the chosen card, with nothing interrupted; its package is
@@ -787,15 +801,14 @@ button("choose-card").addEventListener("click", () => void runAction(async (sign
   try { chosen = await service.select(signal); }
   finally { el("progress-label").textContent = t("status.ready"); }
   if (chosen) {
-    session = chosen; choices.clear(); takenAway.clear(); themes.forget();
+    session = chosen; choices.clear(); takenAway.clear(); themes.cardRead(true);
     ethosSwitched = false;
     showEthosState(null);
     if (chosen.card.system === "EdgeTX" || chosen.card.system === "Ethos") selectTab(chosen.card.system, true);
-    await themes.readCard();
     showCard(); renderPackages(); checkDrive();
   }
 }, true));
-button("refresh-catalog").addEventListener("click", () => void runAction(async () => { await loadCatalogue(); await themes.refresh(); }));
+button("refresh-catalog").addEventListener("click", () => { void themes.load(); void runAction(loadCatalogue); });
 document.getElementById("clear-cache")?.addEventListener("click", () => void runAction(async () => { await service.clearZips(); result(t("status.cacheCleared")); }));
 input("include-test").addEventListener("change", () => {
   try { localStorage.setItem(INCLUDE_TEST_KEY, input("include-test").checked ? "1" : "0"); } catch { /* not remembered */ }
@@ -963,6 +976,7 @@ try {
   }
 } catch (error) { console.error(error); }
 void runAction(loadCatalogue);
+if (!service.desktop) void themes.load();
 void loadDesktopRelease();
 // Installable as an app; the worker keeps its own copy of the catalogue for offline use.
 if ("serviceWorker" in navigator && window.isSecureContext) {

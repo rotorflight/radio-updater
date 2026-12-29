@@ -75,12 +75,6 @@ def apply(root):
     style.configure("Link.TButton", background=SURFACE, foreground=TEXT, bordercolor=SURFACE, lightcolor=SURFACE,
                     darkcolor=SURFACE, padding=(0, 1))
     style.map("Link.TButton", background=[("active", SURFACE)])
-    # On the page itself, outside the panels.
-    style.configure("PageLink.TButton", background=BG, foreground=MUTED, bordercolor=BG, lightcolor=BG, darkcolor=BG, padding=(0, 1),
-                    font=(name, 9), focuscolor=BG)
-    style.map("PageLink.TButton", background=[("active", BG)], foreground=[("active", TEXT)])
-    style.configure("Page.TCheckbutton", background=BG, foreground=TEXT, indicatorbackground=SURFACE, focuscolor=BG)
-    style.map("Page.TCheckbutton", background=[("active", BG)])
     style.configure("TCombobox", fieldbackground=SURFACE, background=SURFACE, bordercolor=BORDER, lightcolor=SURFACE,
                     darkcolor=SURFACE, arrowcolor=MUTED)
     style.map("TCombobox", fieldbackground=[("readonly", SURFACE), ("disabled", SUNKEN)],

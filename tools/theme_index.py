@@ -2,7 +2,7 @@
 
     python3 tools/theme_index.py            # reads the public themes repository and the suite's releases
 
-The page and the desktop app read themes.json only when the pilot has asked for the themes. It names, for
+The page and the desktop app read themes.json when they read the catalogue. It names, for
 every theme of the themes repository at one commit, its files and pictures with size and SHA-256, and for
 every published release of RFSuite for EdgeTX the texts that stand for the theme's translation markers, in
 each of the suite's languages. So the texts are worked out here, once: the apps only put them in.

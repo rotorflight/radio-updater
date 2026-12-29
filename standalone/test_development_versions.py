@@ -39,6 +39,7 @@ class DevelopmentVersions(unittest.TestCase):
             patch.object(i18n, "settings_path", lambda: Path(self.settings.name) / "settings.json"),
             # No network in these tests: the catalogue stays the bundled one, no card search, no update check.
             patch.object(catalogue, "refresh", lambda: catalogue.releases),
+            patch("theme_panel.load_index", side_effect=OSError("offline")),
             patch("app.detect.find_cards", return_value=[]),
             patch("app.detect.usb_hint", return_value=None),
             patch("app.update_check.check", return_value=None),

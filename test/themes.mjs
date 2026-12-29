@@ -105,6 +105,15 @@ test("themes: a text is as long as its characters", () => {
   assert.equal(validateThemeIndex(value).themes.length, 3);
 });
 
+test("themes: a snapshot is not the release of the same number, and a card does not tell them apart", async () => {
+  const card = new MemoryCard();
+  for (const [path, content] of Object.entries({ ...cases.card, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 1\nM.MINOR = 0\nM.PATCH = 0\n", "SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-1.0.0\n" })) await card.put(path, content);
+  const snapshot = suiteOf("snapshot/1.0.0", "de"), files = await prepared(tiles, snapshot);
+  await install(card, index, tiles, snapshot, files, null);
+  assert.equal((await installedThemes(card)).get("demo-tiles").record.suite, "snapshot/1.0.0");
+  await assert.rejects(install(card, index, tiles, suiteOf("snapshot/0.3.0", "de"), files, await themeQuestion(card, "demo-tiles")), /RFSuite on the card has changed/);
+});
+
 test("themes: a word on a theme that is not as expected counts as not there, and the list stays", () => {
   const words = (change) => { const value = JSON.parse(raw); Object.assign(value.themes[2], change); const { about, changes } = validateThemeIndex(value).themes[2]; return [about, changes]; };
   const { about: said, changes: listed } = JSON.parse(raw).themes[2]; // as the build wrote them

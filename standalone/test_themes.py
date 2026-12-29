@@ -641,10 +641,6 @@ class Panel(Window):
             found += self.words(child)
         return found
 
-    def turn_on(self):
-        self.app.themes.unfold(True)
-        self.app.themes.toggle.invoke()
-
     def card(self, files):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -658,15 +654,30 @@ class Panel(Window):
                 yield child
             yield from Panel.widgets(child, kind)
 
+    def lines(self):
+        """Every theme of the panel: what stands in its row, in order."""
+        return [self.words(row) for row in self.app.themes.panel.winfo_children() if isinstance(row, tk.ttk.Frame)]
+
     def rows(self):
-        """The themes on the card, as they stand below the packages: name, version, what is beside them."""
-        return [self.words(row) for row in self.app.themes.panel.winfo_children() if isinstance(row, tk.Frame) and row.winfo_children()
-                and len(self.words(row)) == 3]
+        """The themes on the card that the updater can remove: name, version and publisher, what else is said."""
+        return [words[:-1] for words in self.lines() if words[-1] == "Remove"]
+
+    def tick(self, name):
+        """The tick in the row of that theme."""
+        row = next(row for row in self.app.themes.panel.winfo_children() if name in self.words(row) and isinstance(row, tk.ttk.Frame))
+        return next(self.widgets(row, tk.ttk.Checkbutton))
+
+    def ticked(self):
+        return [shown["name"] for shown in self.app.themes.selected()]
+
+    def install(self):
+        self.app.install_button.invoke()
+        self.settle(lambda: not self.app.busy)
 
     def page(self):
-        """The open page of the window of the themes, None without one."""
+        """The open window of a theme, None without one."""
         dialog = self.app.themes.dialog
-        return dialog.pages[-1][0] if dialog else None
+        return dialog.window if dialog else None
 
     def click(self, widget, name):
         """A press on the row that begins with that name."""
@@ -674,10 +685,9 @@ class Panel(Window):
         label.event_generate("<ButtonRelease-1>")
 
     def press(self, text, theme):
-        """The button of that text in the details of that theme, by way of the list."""
+        """The button of that text in the details of that theme."""
         if not self.app.themes.dialog:
-            self.app.themes.choose()
-            self.click(self.page(), theme)
+            self.click(self.app.themes.panel, theme)
         next(button for button in self.widgets(self.page(), tk.ttk.Button) if str(button["text"]) == text).invoke()
 
     def tables(self):
@@ -700,205 +710,391 @@ class Panel(Window):
             store = CardStore(path)
             themes.ThemeInstaller(POLICIES, store).install(INDEX, dict(THEMES[name], version=version or THEMES[name]["version"]), suite(), prepared(THEMES[name]), themes.theme_question(store, name))
 
-    def test_off_there_is_nothing_of_it(self):
-        path = self.card(dict(CARD, **SUITE_ON_CARD))
-        looked = []
-        with patch("theme_panel.installed_themes", side_effect=lambda store: looked.append(store) or {}):
-            for include_test in (False, True):
-                self.app.include_test.set(include_test)
-                self.app.toggle_test()
-                self.app.select_card(path)
-                self.app.inspect()
-                self.assertEqual(self.words(self.app.themes.fold), ["▸ Experimental"], "a closed fold")
-                self.assertIs(self.app.page_layout.master.pack_slaves()[-1], self.app.themes.fold, "at the end of the page")
-                self.assertFalse(self.app.themes.toggle.winfo_manager())
-                self.assertFalse(self.app.themes.panel.winfo_manager())
-                self.assertEqual(self.app.themes.panel.winfo_children(), [])
-                self.assertIsNone(self.app.themes.dialog)
-            self.app.choose_tab("Ethos")
-            self.assertFalse(self.app.themes.fold.winfo_manager(), "nothing of it on the Ethos tab")
-            self.app.choose_tab("EdgeTX")
-            self.app.themes.fold_button.invoke()
-            self.assertTrue(self.app.themes.toggle.winfo_manager())
-            self.assertEqual((str(self.app.themes.toggle["text"]), self.app.themes.ticked.get()), ("Dashboard themes (preview)", False), "opened, it holds the tick, off")
-        self.assertEqual((self.asked, looked), ([], []), "no request, no look at the card")
-        self.assertIsNone(i18n.setting("themes"))
-        self.assertNotIn("theme", self.log().lower())
+    def test_as_the_window_opens(self):
+        """No card yet: the themes stand there, calm, and what an older updater stored about them counts for nothing."""
+        i18n.store_setting("themes", False)
+        self.app.themes.index, self.app.themes.loading = None, True
+        self.app.language.set("Deutsch")
+        self.app.change_language()
+        self.assertEqual(self.words(), ["Dashboard-Themes (Vorschau)", "Themes werden geladen..."])
+        self.app.language.set("English")
+        self.app.change_language()
+        self.app.themes.loading = False
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", "Choose the radio card first to install a theme.", "Demo Gauge", "0.9.2 | Example",
+                                        "Demo Later", "2.0.0 | Example", "Demo Tiles", "1.1.0 | Example"])
+        self.assertTrue(all(self.tick(name).instate(["disabled"]) for name in ("Demo Gauge", "Demo Later", "Demo Tiles")))
+        self.app.choose_tab("Ethos")
+        self.assertFalse(self.app.themes.panel.winfo_manager(), "on the EdgeTX tab only")
+        self.app.choose_tab("EdgeTX")
+        self.assertTrue(self.app.themes.panel.winfo_manager())
+
+    def test_the_other_tab_installs_none(self):
+        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.tick("Demo Tiles").invoke()
+        self.app.choose_tab("Ethos")
+        self.assertEqual(self.ticked(), [])
+        self.app.choose_tab("EdgeTX")
+        self.assertEqual(self.ticked(), ["Demo Tiles"])
+
+    def test_a_list_that_does_not_come_is_one_line(self):
+        """And it holds up nothing: the packages can be installed before, while and after it fails."""
+        held = threading.Event()
+        self.addCleanup(held.set)
+
+        def unreachable(url, limit):
+            held.wait(60)
+            raise ConnectionResetError("lost")
+        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        scripts = next(row for row in self.app.rows if row.policy["id"] == "lua-scripts")
+        with patch.object(self.app.catalog, "downloadable", return_value=True), patch("core.RETRY_PAUSES", ()), patch("tkinter.messagebox.showerror") as said:
+            scripts.checked.set(True)
+            scripts.ticked()
+            for answer, error in ((unreachable, "lost"), (lambda *_: b"<html>", "Expecting value"), (lambda *_: json.dumps(dict(INDEX, format=2)).encode(), "Invalid list of themes.")):
+                self.answer = answer
+                self.app.themes.load()
+                self.assertEqual((self.app.busy, str(self.app.install_button["state"])), (False, "normal"))
+                self.assertEqual(self.words(), ["Dashboard themes (preview)", "Loading the themes..."])
+                held.set()
+                self.settle(lambda: self.app.themes.failure)
+                words = self.words()
+                self.assertEqual((len(words), words[1].startswith("The list of themes could not be loaded: ")), (2, True), words)
+                self.assertIn(error, words[1])
+                self.assertEqual((self.app.busy, str(self.app.install_button["state"])), (False, "normal"))
+            held.clear()
+            self.answer, installed = unreachable, []
+            self.app.themes.load()
+            with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(self.app.catalog, "download", return_value=b""), patch("app.install_kept", lambda _installer, release, _data: installed.append(release["packageId"])):
+                self.install()
+            self.assertEqual((installed, self.app.themes.loading, self.app.status.get()), (["lua-scripts"], True, "Installation complete."), "installed while the list is asked for")
+            held.set()
+            self.settle(lambda: self.app.themes.failure)
+        said.assert_not_called()
+        self.assertFalse(self.app.log_open, "nor does the log open")
+
+    def test_a_theme_that_is_damaged_stops_no_package(self):
+        """A record Python's reader gives up on, and one that cannot be read."""
+        path = self.card(dict(CARD, **SUITE_ON_CARD, **{NEW + "/demo-gauge/init.lua": "x", NEW + "/demo-gauge/installed.json": "[" * 200000}))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.app.select_card(path)
+        self.assertTrue(any(line[0] == "Demo Gauge" and line[2].startswith("Your own theme in the folder demo-gauge") for line in self.lines()))
+        with patch("theme_panel.installed_themes", side_effect=RuntimeError("anything")):
+            self.app.inspect()
+        self.assertIn("The themes on the card could not be read: anything", self.words())
+        self.assertEqual(str(next(row for row in self.app.rows if row.policy["id"] == "lua-scripts").check["state"]), "normal")
+
+    def test_a_suite_that_can_show_none(self):
+        self.app.select_card(self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"}))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", "RFSuite 0.2.1 cannot show themes from this list yet. They need a newer one.", "Demo Gauge", "0.9.2 | Example",
+                                        "Demo Later", "2.0.0 | Example", "Demo Tiles", "1.1.0 | Example"], "said once, not for each")
+        self.assertTrue(self.tick("Demo Tiles").instate(["disabled"]))
 
     def test_the_list_and_the_details(self):
         self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
-        self.turn_on()
-        self.assertTrue(i18n.setting("themes"))
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(self.words(), ["Dashboard themes (preview)", "The updater has not installed a theme on this card yet.", "Choose themes"], "nothing else, and not the pilot's own")
-        next(self.widgets(self.app.themes.panel, tk.ttk.Button)).invoke()
-        listed = self.page()
-        self.assertEqual(self.words(listed), ["Close", "Choose themes", "Demo Gauge", "Example", "›", "Not compatible", "Demo Later", "Example", "›", "Demo Tiles", "Example", "›"])
-        marks = [label.master.master.master for label in self.widgets(listed, tk.Label) if str(label["text"]) == "Rotorflight"]
-        self.assertEqual([self.words(row)[0] for row in marks], ["Demo Tiles"], "only the maintained one has the mark")
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", "Demo Gauge", "0.9.2 | Example", "Not tested with 0.3.0 (snapshot) | Partly English",
+                                        "Demo Later", "2.0.0 | Example", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", "Demo Tiles", "1.1.0 | Example"], "nothing else, and not the pilot's own")
+        marks = [next(label for label in self.lines() if words[0] in label)[0] for words in self.lines()
+                 for row in self.app.themes.panel.winfo_children() if self.words(row) == words and any(str(label["text"]) == "Rotorflight" for label in self.widgets(row, tk.Label))]
+        self.assertEqual(marks, ["Demo Tiles"], "only the maintained one has the mark")
+        self.assertEqual(int(self.app.themes.panel.grid_info()["row"]), int(self.app.suite_row.border.grid_info()["row"]) + 1, "right below its suite")
+        self.assertLess(int(self.app.themes.panel.grid_info()["row"]), min(int(row.border.grid_info()["row"]) for row in self.app.rows if row is not self.app.suite_row and row.on_tab()))
         self.settle(lambda: not self.app.themes.waiting)
         self.assertFalse([url for url in self.asked if "inflight" in url], "one picture of each, the others are not loaded yet")
-        self.click(listed, "Demo Tiles")
+        self.click(self.app.themes.panel, "Demo Tiles")
         self.assertEqual(self.facts(), {"Publisher": ["Example"], "Version": ["1.1.0"], "Tested with": ["0.3.0 (snapshot)"], "Screens": ["800x480, 480x320, 480x272"], "Size": [f"{-(-TILES['size'] // 1024)} KB"]})
         words = self.words(self.page())
-        self.assertEqual(words[:3], ["Close", "‹ Back", "Demo Tiles"])
+        self.assertEqual(words[:2], ["Close", "Demo Tiles"])
         self.assertEqual(words[words.index(TILES["about"]) + 1], "What is new")
         self.assertEqual(self.tables()[0], {change["version"]: [change["text"]] for change in TILES["changes"][:3]}, "as they stand, whatever is in them")
         self.assertTrue({"before the flight", "in flight", "after the flight"} < set(words))
-        self.assertEqual(self.buttons(), ["Install"])
+        self.assertEqual(self.buttons(), ["Select"])
         self.settle(lambda: not self.app.themes.waiting)
         self.assertEqual(sum(1 for label in self.widgets(self.page(), tk.Label) if str(label["image"]) and str(label["background"]) == "#000000"), 3)
-        for name, notes, buttons in (("Demo Gauge", "Not tested with 0.3.0 (snapshot)   |   Partly English", ["Install"]), ("Demo Later", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", [])):
-            self.app.themes.dialog.back()
-            self.assertIs(self.page(), listed, "the way back leads to the list as it was")
-            self.click(listed, name)
+        for name, notes, buttons in (("Demo Gauge", "Not tested with 0.3.0 (snapshot)   |   Partly English", ["Select"]), ("Demo Later", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", [])):
+            self.app.themes.close()
+            self.click(self.app.themes.panel, name)
             self.assertIn(notes, self.words(self.page()))
-            self.assertEqual(len(self.tables()), 2 if name == "Demo Gauge" else 1, "nothing about what is new in a theme that does not say it")
             self.assertEqual(self.buttons(), buttons)
+            self.assertEqual(len(self.tables()), 2 if name == "Demo Gauge" else 1, "nothing about what is new in a theme that does not say it")
         self.assertTrue(self.app.themes.dialog.window.bind("<Escape>"))  # a key would need the focus, which a hidden window has not
-        for left in (listed, None):
-            self.app.themes.dialog.back()
-            self.assertIs(self.page(), left, "the details close first, then the list")
-        self.press("Close", "Demo Tiles")
+        self.press("Close", "Demo Later")
         self.assertIsNone(self.app.themes.dialog)
 
-    def test_the_way_back_leads_to_the_same_place(self):
-        many = [dict(TILES, id=f"demo-more-{at}", name=f"More {at}") for at in range(40)]
-        self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=many)).encode() if url.endswith("themes.json") else published(url.replace(url.split("/")[-3], "demo-tiles"), limit)
-        self.turn_on()
+    def test_the_ticks(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.installed(path, "demo-gauge", version="0.9.0")
+        self.app.select_card(path)
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        self.root.deiconify()  # the window of the themes is arranged only beside one that is there
-        self.app.themes.choose()
-        listed = self.page()
-        canvas = next(self.widgets(listed, tk.Canvas))
-        self.settle(lambda: canvas.bbox("all") and canvas.bbox("all")[3] > 1000 and canvas.winfo_height() > 100 and canvas.yview()[1] < 1)
-        canvas.yview_moveto(0.6)
-        place = canvas.yview()
-        rows = {self.words(row)[0]: row for row in self.widgets(listed, tk.Frame) if str(row.cget("takefocus")) == "1"}
-        self.click(listed, "More 30")
-        self.settle(lambda: self.page().winfo_height() > 100 and not listed.winfo_viewable())
-        rows["More 0"].event_generate("<FocusIn>")  # it can come as late as this
-        self.assertEqual(canvas.yview(), place, "nothing scrolls while it is covered")
-        self.app.themes.dialog.back()
-        self.settle(lambda: canvas.winfo_viewable() and next(self.widgets(canvas, tk.Frame)).winfo_viewable())
-        self.assertEqual(canvas.yview(), place)
-        self.assertGreater(place[0], 0.5)
-        # By the keyboard: a row out of sight that gets the focus is scrolled to, whole.
-        for name in ("More 0", "More 39", "More 20"):
-            rows[name].event_generate("<FocusIn>")
-            top = canvas.winfo_rooty()
-            self.settle(lambda: top <= rows[name].winfo_rooty() and rows[name].winfo_rooty() + rows[name].winfo_height() <= top + canvas.winfo_height(), 10)
+        self.assertEqual(self.ticked(), ["Demo Gauge"], "an update is ticked, as with a package")
+        self.assertTrue(self.tick("Demo Later").instate(["disabled"]), "one that does not fit cannot be ticked")
+        self.tick("Demo Gauge").invoke()
+        self.assertEqual((self.ticked(), str(self.app.install_button["state"]), self.app.install_reason["text"]), ([], "disabled", "Tick something to install first."))
+        self.tick("Demo Tiles").invoke()
+        self.assertEqual((self.ticked(), str(self.app.install_button["state"])), (["Demo Tiles"], "normal"), "themes alone can be installed")
+        self.press("Do not select", "Demo Tiles")
+        self.assertEqual((self.ticked(), self.page()), ([], None))
+        self.press("Select", "Demo Tiles")
+        self.assertTrue(self.tick("Demo Tiles").instate(["selected"]), "chosen in the details, ticked in the list")
+        self.app.inspect()
+        self.assertEqual(self.ticked(), ["Demo Tiles"], "the same card keeps them, and the one taken away stays away")
+        self.app.select_card(path)
+        self.assertEqual(self.ticked(), ["Demo Gauge"], "a card chosen anew does not")
 
     def test_the_installation_and_the_removal(self):
-        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
-        self.turn_on()
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.app.select_card(path)
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
+        for name in ("Demo Tiles", "Demo Gauge"):
+            self.tick(name).invoke()
         with patch("tkinter.messagebox.askyesno", return_value=False):
-            self.press("Install", "Demo Tiles")
-        self.assertFalse(self.app.busy)
-        self.assertEqual(self.buttons(), ["Install"], "a no leaves the details open")
+            self.install()
+        self.assertEqual((self.ticked(), (Path(path) / NEW / "demo-tiles").exists()), (["Demo Gauge", "Demo Tiles"], False), "a no changes nothing")
         with patch("tkinter.messagebox.askyesno", return_value=True) as question:
-            self.press("Install", "Demo Tiles")
-            self.assertIsNone(self.app.themes.dialog, "after a yes the progress and Cancel are in sight")
-            self.settle(lambda: not self.app.busy)
-            self.assertIn("Install the theme Demo Tiles 1.1.0", question.call_args.args[1])
-            self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0", "Up to date"]])
-            self.assertIn("1 on the card", self.words())
-            self.assertIn("Theme Demo Tiles 1.1.0 installed.", self.log())
+            self.install()
+            self.assertIn("Install theme Demo Gauge 0.9.2, theme Demo Tiles 1.1.0?", question.call_args.args[1])
+            self.assertEqual(question.call_count, 1, "both are asked about once")
+            self.assertEqual(self.rows(), [["Demo Gauge", "0.9.2 | Example", "Not tested with 0.3.0 (snapshot) | Partly English", "Up to date"], ["Demo Tiles", "1.1.0 | Example", "Up to date"]])
+            self.assertIn("Themes installed: Demo Gauge 0.9.2, Demo Tiles 1.1.0. Choose one on the radio", self.log())
+            self.assertEqual(self.ticked(), [], "there is nothing left to install")
             held = []
-            self.click(self.app.themes.panel, "Demo Tiles")
-            self.assertEqual(self.words(self.page())[:2], ["Close", "Demo Tiles"], "no way back to a list that was not open")
+            remove = next(button for button in self.app.themes.controls if str(button.cget("text")) == "Remove")
             with patch("app.awake", side_effect=lambda refused: held.append("removal") or contextlib.nullcontext()):
-                self.press("Remove", "Demo Tiles")
+                remove.invoke()  # in the row itself
             self.settle(lambda: not self.app.busy)
-        self.assertEqual((self.rows(), held), ([], ["removal"]), "the computer is kept awake for it too")
+            self.assertIn("Remove the theme Demo Gauge from", question.call_args.args[1])
+            self.assertEqual([row[0] for row in self.rows()], ["Demo Tiles"])
+            self.press("Remove", "Demo Tiles")
+            self.settle(lambda: not self.app.busy)
+        self.assertEqual((self.rows(), held, self.ticked()), ([], ["removal"], []), "the computer is kept awake for it too, and what was removed is not offered ticked")
 
-    def test_updates(self):
+    def test_one_that_fails_does_not_stop_the_others(self):
         path = self.card(dict(CARD, **SUITE_ON_CARD))
         self.installed(path, "demo-tiles", version="1.0.0")
-        self.installed(path, "demo-gauge")
-        self.app.select_card(path)
-        self.turn_on()
-        self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(self.rows(), [["Demo Tiles", "1.0.0 → 1.1.0", "Update"], ["Demo Gauge", "0.9.2", "Up to date"]], "those with an update first")
-        self.assertNotIn("Update all", self.words())
         self.installed(path, "demo-gauge", version="0.9.0")
-        (Path(path) / NEW / "demo-tiles" / "extra.lua").write_text("added by hand")  # the second of the two: its answer is its own
-        self.app.inspect()
-        self.assertIn("Update all", self.words())
+        (Path(path) / NEW / "demo-tiles" / "extra.lua").write_text("added by hand")
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual([(row[0], row[1], row[-1]) for row in self.rows()], [("Demo Gauge", "0.9.0 → 0.9.2 | Example", "Update"), ("Demo Tiles", "1.0.0 → 1.1.0 | Example", "Update")])
         real = themes.ThemeInstaller._write
 
         def full(installer, name, data):
-            if name.endswith("tiles.lua"):
-                raise OSError("no room for tiles.lua")
+            if "demo-gauge" in name and name.endswith("preflight.lua"):
+                raise OSError("no room for it")
             real(installer, name, data)
-        everything = next(button for button in self.app.themes.buttons if str(button["text"]) == "Update all")
-        with patch("tkinter.messagebox.askyesno", return_value=False) as question:
-            everything.invoke()
-        self.assertEqual(question.call_args.args[1], "Files of the theme Demo Tiles on the card were changed, added or deleted by hand. These changes will be lost.\n\n"
-                         f"Update 2 themes on {self.app.store.root}? Keep the card connected.\n\nDemo Gauge 0.9.0 → 0.9.2\nDemo Tiles 1.0.0 → 1.1.0")
-        self.assertEqual((question.call_count, len(self.rows())), (1, 2))
-        with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(themes.ThemeInstaller, "_write", full):
-            everything.invoke()
-            self.settle(lambda: not self.app.busy)
-        self.assertIn("no room for tiles.lua", self.log())
-        self.assertEqual(self.rows(), [["Demo Gauge", "0.9.2", "Up to date"], ["Demo Tiles", "1.1.0", "Not finished"]], "the one before the failure is updated")
-        for name in ("demo-gauge", "demo-tiles"):
-            self.installed_again(path, name)
+        with patch("tkinter.messagebox.askyesno", return_value=True) as question, patch("tkinter.messagebox.showerror") as said, patch.object(themes.ThemeInstaller, "_write", full):
+            self.install()
+        self.assertTrue(question.call_args.args[1].startswith("Files of the theme Demo Tiles on the card were changed, added or deleted by hand. These changes will be lost.\n\nInstall theme Demo Gauge"))
+        self.assertEqual(said.call_args.args[1], "The theme Demo Gauge was not installed: no room for it")
+        self.assertIn("Themes installed: Demo Tiles 1.1.0.", self.log())
+        self.assertEqual([(row[0], row[2]) for row in self.rows()], [("Demo Gauge", "Not finished: install it again | Not tested with 0.3.0 (snapshot) | Partly English"), ("Demo Tiles", "Up to date")])
+
+        def refuse(url, limit):
+            if "demo-tiles/radio" in url:
+                raise ConnectionResetError("lost")
+            return published(url, limit)
+        self.answer = refuse
+        self.installed_again(path, "demo-tiles")
         self.app.inspect()
-        with patch("tkinter.messagebox.askyesno", return_value=True):
-            next(button for button in self.app.themes.buttons if str(button["text"]) == "Update all").invoke()
-            self.settle(lambda: not self.app.busy)
-        self.assertEqual((self.app.status.get(), self.rows()), ("2 themes updated.", [["Demo Gauge", "0.9.2", "Up to date"], ["Demo Tiles", "1.1.0", "Up to date"]]))
+        self.tick("Demo Gauge").invoke()
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch("tkinter.messagebox.showerror") as said, patch("core.RETRY_PAUSES", ()):
+            self.install()
+        self.assertTrue(said.call_args.args[1].startswith("The theme Demo Tiles was not installed: "))
+        self.assertEqual([(row[0], row[-1]) for row in self.rows()], [("Demo Gauge", "Up to date"), ("Demo Tiles", "Update")], "nor does one that cannot be downloaded; its folder is as it was")
+
+    def test_the_suite_that_is_ticked_is_the_one_they_are_for(self):
+        """And it is installed before them. The list knows RFSuite 1.0.0 and 0.3.0; on the card is 0.2.1, which has no contract."""
+        path = self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"})
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertTrue(self.tick("Demo Tiles").instate(["disabled"]))
+        self.assertIn("RFSuite 0.2.1 cannot show themes from this list yet. They need a newer one.", self.words())
+        one = next(release for release in self.app.catalog.releases if release["packageId"] == "edgetx-suite" and release["language"] == "de")
+        self.app.catalog.releases = [dict(one, tag=f"snapshot/{version}", version=version, channel="snapshot", file=f"{version}.zip") for version in ("0.3.0", "0.2.1")]
+        self.app.include_test.set(True)
+        self.app.toggle_test()
+        row = self.app.suite_row
+        names = {tag: name for name, tag in row.labels.items()}
+        row.versions.set(names["snapshot/0.3.0"])
+        row.change_version("de")
+        row.chosen_by_hand()
+        self.assertEqual(self.app.planned_suite(), ("0.3.0", "de", "snapshot/0.3.0"))
+        self.assertFalse(self.tick("Demo Tiles").instate(["disabled"]), "the panel follows the tick")
+        self.tick("Demo Tiles").invoke()
+        order = []
+
+        def suite_installed(_installer, release, _data):
+            order.append(release["packageId"])
+            (Path(path) / "SCRIPTS/RFSUITE/core/lib/version.lua").write_text(SUITE_ON_CARD["SCRIPTS/RFSUITE/core/lib/version.lua"])
+        real = themes.ThemeInstaller.install
+
+        def theme_installed(installer, *args):
+            order.append(args[1]["id"])
+            real(installer, *args)
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(self.app.catalog, "downloadable", return_value=True), patch.object(self.app.catalog, "download", return_value=b""), \
+                patch("app.install_kept", suite_installed), patch.object(themes.ThemeInstaller, "install", theme_installed):
+            self.app.availability()
+            self.install()
+        self.assertEqual(order, ["edgetx-suite", "demo-tiles"], self.log())
+        self.assertEqual(json.loads((Path(path) / NEW / "demo-tiles/installed.json").read_text())["suite"], "snapshot/0.3.0")
+        row.versions.set(names["snapshot/0.2.1"])
+        row.change_version("de")
+        row.chosen_by_hand()
+        self.assertIn("RFSuite 0.2.1 cannot show themes from this list yet. They need a newer one.", self.words(), "a step back is held against the older one")
+
+    def test_a_suite_that_is_another_one_than_was_chosen(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.tick("Demo Tiles").invoke()
+        (Path(path) / LOCALE).write_text('local BAKED = "en"')  # by another updater
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch("tkinter.messagebox.showerror") as said:
+            self.install()
+        self.assertIn("RFSuite on the card has changed", said.call_args.args[1])
+        self.assertFalse((Path(path) / NEW / "demo-tiles").exists())
 
     def test_the_pilots_own_under_the_name_of_one_in_the_list(self):
         self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD, **{NEW + "/demo-gauge/init.lua": "the pilot's own gauge"})))
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         self.assertEqual(self.rows(), [], "the updater did not install it")
-        self.app.themes.choose()
-        self.assertIn("Your own theme", self.words(self.page()))
-        self.click(self.page(), "Demo Gauge")
-        self.assertIn("Your own theme in the folder demo-gauge   |   Not tested with 0.3.0 (snapshot)   |   Partly English", self.words(self.page()))
-        self.assertEqual(self.buttons(), ["Install"], "it is not offered for removal")
+        own = "Your own theme in the folder demo-gauge: the updater removes only themes it has installed"
+        self.assertIn(own + " | Not tested with 0.3.0 (snapshot) | Partly English", self.words(), "and says so")
+        self.click(self.app.themes.panel, "Demo Gauge")
+        self.assertEqual(self.buttons(), ["Select"], "it is not offered for removal")
 
     def test_an_update_of_the_language_alone(self):
         path = self.card({**CARD, **SUITE_ON_CARD, LOCALE: 'local BAKED = "en"'})
         themes.ThemeInstaller(POLICIES, CardStore(path)).install(INDEX, TILES, suite(language="en"), prepared(on=suite(language="en")), None)
         (Path(path) / LOCALE).write_text(SUITE_ON_CARD[LOCALE])
         self.app.select_card(path)
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0", "Update"]])
-        self.click(self.app.themes.panel, "Demo Tiles")
-        self.assertIn("RFSuite has another language now", self.words(self.page()))
+        self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0 | Example", "RFSuite has another language now", "Update"]])
 
-    def test_cancel_at_the_last_moment(self):
-        """Pressed when everything is there and nothing is written: it holds, or it is no longer offered."""
+    def test_a_cancel_holds_before_the_next_theme(self):
         path = self.card(dict(CARD, **SUITE_ON_CARD))
         self.app.select_card(path)
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
+        for name in ("Demo Gauge", "Demo Tiles"):
+            self.tick(name).invoke()
+        real = themes.ThemeInstaller.install
 
-        commit = self.app.themes.commit
+        def pressed(installer, *args):
+            self.app.events.put(("call", self.app.stop_action))  # while the first is written
+            while not self.app.stop.is_set():
+                time.sleep(0.01)
+            real(installer, *args)
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(themes.ThemeInstaller, "install", pressed):
+            self.install()
+        self.assertEqual([row[0] for row in self.rows()], ["Demo Gauge"], "the one that is written is finished")
+        self.assertEqual(self.app.status.get(), "Cancelled. Not installed: Demo Tiles 1.1.0.")
+        self.assertIn("Themes installed: Demo Gauge 0.9.2.", self.log())
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch("theme_panel.prepare_theme", side_effect=lambda *_: self.app.stop.set() or {}):
+            self.install()
+        self.assertFalse((Path(path) / NEW / "demo-tiles").exists(), "and none is written after one in the downloads")
+        self.assertEqual(self.app.status.get(), "Cancelled. Nothing was written to the card.")
 
-        def last(*args):
-            time.sleep(0.5)  # a worker that did not wait would be writing by now
-            self.app.stop_action()
-            commit(*args)
-        with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(self.app.themes, "commit", last):
-            self.press("Install", "Demo Tiles")
-            self.settle(lambda: not self.app.busy)
-        self.assertFalse((Path(path) / NEW / "demo-tiles").exists())
-        self.assertIn("Cancelled", self.log())
+    def test_a_cancel_among_the_downloads_does_not_hide_a_failure(self):
+        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        for name in ("Demo Gauge", "Demo Tiles"):
+            self.tick(name).invoke()
+
+        def first_lost(_index, theme, *_):
+            if theme["id"] == "demo-gauge":
+                raise ConnectionResetError("lost")
+            self.app.stop.set()
+            return []
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch("theme_panel.prepare_theme", first_lost):
+            self.install()
+        self.assertEqual(self.app.status.get(), "Cancelled. Nothing was written to the card.")
+        self.assertIn("The theme Demo Gauge was not installed: lost", self.log())
+
+    def test_a_cancel_behind_a_failure_does_not_hide_it(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.installed(path, "demo-gauge", version="0.9.0")
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.tick("Demo Tiles").invoke()
+        real = themes.ThemeInstaller._write
+
+        def full(installer, name, data):
+            if name.endswith("preflight.lua"):
+                self.app.stop.set()
+                raise OSError("no room for it")
+            real(installer, name, data)
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch("tkinter.messagebox.showerror") as said, patch.object(themes.ThemeInstaller, "_write", full):
+            self.install()
+        self.assertEqual(said.call_args.args[1], "The theme Demo Gauge was not installed: no room for it")
+        self.assertIn("Cancelled. Not installed: Demo Tiles 1.1.0.", self.log())
+        self.assertNotIn("Nothing was written", self.log())
+        self.assertIn("Not finished: install it again", self.rows()[0][2], "the row says what is on the card now")
+
+    def test_one_that_cannot_be_read_does_not_stop_the_others(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.installed(path, "demo-gauge", version="0.9.0")
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        plain = CardStore.read
+
+        def read(store, name):
+            if name.endswith("demo-gauge/preflight.lua"):
+                raise OSError("bad sector")
+            return plain(store, name)
+        with patch("tkinter.messagebox.askyesno", return_value=True) as asked, patch("tkinter.messagebox.showerror") as said, patch.object(CardStore, "read", read):
+            self.install()  # the one alone
+            asked.assert_not_called()
+            self.assertEqual(said.call_args.args[1], "The theme Demo Gauge was not installed: bad sector")
+            self.assertEqual((self.ticked(), str(self.app.install_button["state"])), (["Demo Gauge"], "normal"), "what is ticked and the button agree")
+            self.tick("Demo Tiles").invoke()
+            self.install()
+            self.assertTrue(asked.call_args.args[1].startswith("Install theme Demo Tiles 1.1.0?"), "it is asked about those that can be installed")
+        self.assertEqual(said.call_args.args[1], "The theme Demo Gauge was not installed: bad sector")
+        self.assertEqual(self.ticked(), ["Demo Gauge"])
+        self.assertTrue((Path(path) / NEW / "demo-tiles/init.lua").is_file())
+
+    def test_a_snapshot_is_not_the_release_of_the_same_number(self):
+        """Both are in the list, with other texts; on the card nothing tells the one from the other."""
+        path = self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 1\nM.MINOR = 0\nM.PATCH = 0\n"})
+        both = copy.deepcopy(INDEX)
+        table = both["themes"][2]["suites"]["snapshot/1.0.0"]["texts"]["de"]
+        table.update({marker: "of the snapshot" for marker in table})
+        self.answer = lambda url, limit: json.dumps(both).encode() if url.endswith("themes.json") else published(url, limit)
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        with patch.object(self.app, "planned_suite", return_value=("1.0.0", "de", "snapshot/1.0.0")):
+            self.assertEqual(self.app.themes.suite()["tag"], "snapshot/1.0.0")
+            self.tick("Demo Tiles").invoke()
+            with patch("tkinter.messagebox.askyesno", return_value=True), patch("tkinter.messagebox.showerror") as said:
+                self.install()
+            said.assert_not_called()
+        self.assertIn("of the snapshot", (Path(path) / NEW / "demo-tiles/preflight.lua").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((Path(path) / NEW / "demo-tiles/installed.json").read_text())["suite"], "snapshot/1.0.0")
 
     def test_the_window_goes_with_what_it_shows(self):
         self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        for what in (self.app.themes.reload, self.app.inspect, lambda: self.app.choose_tab("Ethos")):
-            self.app.themes.choose()
-            self.click(self.page(), "Demo Tiles")
+        for what in (self.app.themes.load, self.app.inspect, lambda: self.app.choose_tab("Ethos")):
+            self.click(self.app.themes.panel, "Demo Tiles")
             window = self.app.themes.dialog.window
             what()
             self.assertIsNone(self.app.themes.dialog)
@@ -921,67 +1117,20 @@ class Panel(Window):
             return published(url.replace(url.split("/")[-3], "demo-tiles"), limit)
         self.answer = slow
         self.addCleanup(held.set)
-        self.turn_on()
-        self.settle(lambda: self.app.themes.index is not None)
-        self.app.themes.choose()
+        self.app.themes.load()
         self.settle(lambda: len(at_once) == 4)
-        self.app.themes.close()
         limit = self.app.themes.loads
         self.app.language.set("Deutsch")
         self.app.change_language()  # the window is built anew while they are under way
         self.assertIs(self.app.themes.loads, limit)
-        self.app.themes.choose()
-        self.click(self.page(), "More 7")
-        self.app.themes.dialog.back()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.click(self.app.themes.panel, "More 7")
+        self.app.themes.close()
         held.set()
         self.settle(lambda: not self.app.themes.waiting)
         self.assertEqual(max(most), 4)
-        shown = [label for label in self.widgets(self.page(), tk.Label) if str(label["background"]) == "#000000"]
+        shown = [label for label in self.widgets(self.app.themes.panel, tk.Label) if str(label["background"]) == "#000000"]
         self.assertEqual((len(shown), [at for at, label in enumerate(shown) if not str(label["image"])]), (12, [3]), "all there but the one that could not be loaded")
-
-    def test_switched_off_before_the_first_request(self):
-        later = []
-        with patch("theme_panel.threading.Thread", side_effect=lambda target, daemon: type("Thread", (), {"start": lambda _self: later.append(target)})()):
-            self.turn_on()
-            self.app.themes.toggle.invoke()
-        later[0]()  # the thread gets its turn only now
-        self.settle(lambda: not self.app.themes.loading)
-        self.assertEqual((self.asked, self.app.themes.failure), ([], ""))
-
-    def test_switched_off_nothing_more_is_asked_for(self):
-        held, on_its_way = threading.Event(), threading.Event()
-        self.addCleanup(held.set)
-
-        def answer(url, limit):
-            on_its_way.set()
-            held.wait(60)
-            raise ConnectionResetError("lost")
-        self.answer = answer
-        with patch("core.RETRY_PAUSES", (0, 0)):
-            self.turn_on()
-            self.settle(on_its_way.is_set)
-            self.app.themes.toggle.invoke()
-            held.set()
-            self.settle(lambda: not self.app.themes.loading)
-            self.assertEqual((len(self.asked), self.app.themes.failure), (1, ""), "the list is not tried again")
-        many = [dict(TILES, id=f"demo-more-{at}", name=f"More {at}") for at in range(12)]
-        held.clear()
-        self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=many)).encode() if url.endswith("themes.json") else held.wait(60) and published(url.replace(url.split("/")[-3], "demo-tiles"), limit)
-        self.app.themes.toggle.invoke()
-        self.settle(lambda: self.app.themes.index is not None)
-        asked = len(self.asked)
-        self.app.themes.choose()
-        self.settle(lambda: len(self.asked) == asked + 4)
-        self.app.themes.close()
-        self.app.themes.toggle.invoke()
-        held.set()
-        self.settle(lambda: not self.app.themes.waiting)
-        self.assertEqual(len(self.asked), asked + 4, "nor the pictures that waited for their turn")
-        self.app.themes.toggle.invoke()
-        self.settle(lambda: self.app.themes.index is not None)
-        self.app.themes.choose()
-        self.settle(lambda: not self.app.themes.waiting)
-        self.assertTrue(all(self.app.themes.pictures.values()), "on again, they come")
 
     def under_way(self, during, answer):
         """The connection is lost while the list is asked for; `during` happens before the app hears of it."""
@@ -994,7 +1143,7 @@ class Panel(Window):
             raise ConnectionResetError("lost")
         self.answer = lost
         with patch("core.RETRY_PAUSES", (0,)):
-            self.turn_on()
+            self.app.themes.load()
             self.settle(started.is_set)
             during()
             self.answer = answer
@@ -1008,18 +1157,12 @@ class Panel(Window):
             self.app.change_language()
         self.under_way(german, published)
         self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(len(self.asked), 2, "the one that was lost and its second try")
-        self.assertIn("Themes auswählen", self.words())
+        self.assertEqual(sum(url.endswith("themes.json") for url in self.asked), 2, "the one that was lost and its second try")
+        self.assertIn("Demo Tiles", self.words())
         self.app.themes.index, self.app.themes.failure = None, "lost"
         self.app.language.set("English")
         self.app.change_language()
         self.assertEqual((self.app.themes.failure, self.app.themes.loading), ("lost", False), "nor after a failure: the pilot does")
-
-    def test_off_and_on_again_before_the_end_is_heard_of(self):
-        self.under_way(lambda: self.app.themes.toggle.invoke(), published)
-        self.app.themes.toggle.invoke()
-        self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(self.app.themes.failure, "")
 
     def installed_again(self, path, name):
         """An older version of it, whatever is there."""
@@ -1031,7 +1174,7 @@ class Panel(Window):
         self.installed(path, "demo-tiles")
         self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[THEMES["demo-gauge"]])).encode()
         self.app.select_card(path)
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0", "No longer offered"]])
         self.click(self.app.themes.panel, "Demo Tiles")
@@ -1039,7 +1182,7 @@ class Panel(Window):
         record = Path(path) / NEW / "demo-tiles" / "installed.json"
         record.write_text(record.read_text().replace('"installed"', '"installing"'))
         self.app.inspect()
-        self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0", "Not finished"]])
+        self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0", "Not finished | No longer offered"]])
         self.click(self.app.themes.panel, "Demo Tiles")
         self.assertIn("Not finished   |   No longer offered", self.words(self.page()), "and nothing of an installation that is not offered")
 
@@ -1054,24 +1197,23 @@ class Panel(Window):
             real(installer, name, data)
         with patch.object(themes.ThemeInstaller, "_write", cut), self.assertRaises(Cut):
             themes.ThemeInstaller(POLICIES, CardStore(path)).install(INDEX, TILES, suite(), prepared(), None)
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         self.app.select_card(path)
         self.assertIn("The theme Demo Tiles is not finished.", self.log())
-        self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0", "Not finished"]])
+        self.assertEqual(self.rows(), [["Demo Tiles", "1.1.0 | Example", "Not finished: install it again"]])
         self.click(self.app.themes.panel, "Demo Tiles")
-        self.assertIn("Not finished: install it again", self.words(self.page()))
-        self.assertEqual(self.buttons(), ["Install", "Remove"])
+        self.assertEqual(self.buttons(), ["Select", "Remove"])
 
     def test_without_a_list(self):
         def refuse(url, limit):
             raise HTTPError(url, 404, "Not Found", None, None)
         self.answer = refuse
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.failure)
         self.assertTrue(any(word.startswith("The list of themes could not be loaded") for word in self.words()))
         self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[], generatedAt="2026-01-02T12:00:00Z")).encode()
-        next(button for button in self.app.themes.buttons).invoke()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         self.assertIn("There are no themes to install yet.", self.words())
         self.assertIn("This list is from 2026-01-02. Newer themes may be missing.", self.words())
@@ -1087,22 +1229,19 @@ class Panel(Window):
             return plain(store, name)
         with patch.object(CardStore, "read", read):
             self.app.select_card(path)
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(self.rows(), [["Demo Tiles", "1.0.0", "Installed"]], "no update is offered")
+        self.assertEqual(self.rows(), [["Demo Tiles", "1.0.0 | Example", "Installed"]], "no update is offered")
         self.assertTrue(any(word.startswith("Not everything about RFSuite on the card could be read") for word in self.words()))
         self.click(self.app.themes.panel, "Demo Tiles")
         self.assertEqual(self.buttons(), ["Remove"])
-        self.app.themes.close()
-        self.app.themes.choose()
-        self.click(self.page(), "Demo Gauge")
-        self.assertNotIn("Install", self.buttons())
+        self.assertTrue(self.tick("Demo Gauge").instate(["disabled"]))
 
     def test_an_installation_the_pilot_has_not_seen_is_not_removed(self):
         path = self.card(dict(CARD, **SUITE_ON_CARD))
         self.installed(path, "demo-tiles")
         self.app.select_card(path)
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         self.click(self.app.themes.panel, "Demo Tiles")
         self.installed(path, "demo-tiles", version="9.9.9")  # by another updater
@@ -1110,7 +1249,7 @@ class Panel(Window):
             self.press("Remove", "Demo Tiles")
         asked.assert_not_called()
         self.assertIn("folder has changed", said.call_args.args[1])
-        self.assertEqual(self.rows(), [["Demo Tiles", "9.9.9", "Up to date"]], "it is shown now")
+        self.assertEqual(self.rows(), [["Demo Tiles", "9.9.9 | Example", "Up to date"]], "it is shown now")
 
     def test_without_a_list_a_theme_can_still_be_removed(self):
         def refuse(url, limit):
@@ -1121,10 +1260,10 @@ class Panel(Window):
         record.write_text(record.read_text().replace('"installed"', '"installing"'))
         self.answer = refuse
         self.app.select_card(path)
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.failure)
         self.assertEqual(sorted(self.rows()), [["Demo Gauge", "0.9.2", "Not finished"], ["Demo Tiles", "1.1.0", "Installed"]])
-        self.assertEqual([str(button["text"]) for button in self.app.themes.buttons], ["Try again"], "nothing to choose from")
+        self.assertEqual([str(button["text"]) for button in self.app.themes.controls], ["Remove", "Remove"], "nothing to choose from")
         for name in ("Demo Tiles", "Demo Gauge"):
             self.click(self.app.themes.panel, name)
             self.assertNotIn("No longer offered", " ".join(self.words(self.page())), "nobody knows that")
@@ -1135,18 +1274,12 @@ class Panel(Window):
         self.assertEqual(self.rows(), [])
         self.assertFalse((Path(path) / NEW / "demo-tiles").exists())
 
-    def test_the_switch_and_the_card_after_a_failure(self):
-        with patch("theme_panel.i18n.store_setting", side_effect=lambda *_: None):  # settings that cannot be written
-            self.turn_on()
-            self.settle(lambda: self.app.themes.index is not None)
-            self.app.language.set("Deutsch")
-            self.app.change_language()
-            self.assertTrue(self.app.themes.on(), "a change of language does not go back to what is stored")
+    def test_the_card_after_a_failure(self):
         with patch("theme_panel.installed_themes", side_effect=OSError("bad sector")):
             self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
         self.assertTrue(self.app.themes.unreadable)
-        self.app.themes.reload()
-        self.assertEqual((self.app.themes.unreadable, self.app.themes.installed is not None), ("", True), "read again with the list")
+        self.app.inspect()
+        self.assertEqual((self.app.themes.unreadable, self.app.themes.installed is not None), ("", True), "read again with the card")
 
     def test_no_line_is_cut_off(self):
         longest = dict(TILES, name="W" * 24, version="123456.123456.123456", description="W" * 20 + " w" * 50, maintainers=["A-Name-As-Long-As-They-Can-Be-On-GitHub1", "Another-Example"], tested=["snapshot/0.2.1", "snapshot/0.2.0", "snapshot/0.1.9", "snapshot/0.1.8", "snapshot/0.1.7", "snapshot/0.1.6"],
@@ -1156,7 +1289,7 @@ class Panel(Window):
         self.installed(path, "demo-tiles", version="123456.123456.123455")
         self.installed(path, "demo-gauge", version="0.9.0")
         self.app.select_card(path)
-        self.turn_on()
+        self.app.themes.load()
         self.root.deiconify()
 
         def whole(widget, names, where):
@@ -1171,16 +1304,14 @@ class Panel(Window):
                     cut = [str(label["text"]) for label in found if label.winfo_reqwidth() > label.winfo_width() + 1 or label.winfo_rootx() + label.winfo_width() > edge]
             self.assertEqual(cut, [], where)
             self.assertTrue(names <= set(self.words(widget)), where)
-        for code, texts in (("en", ("Choose themes", "Update all", "Publisher")), ("de", ("Themes auswählen", "Alle aktualisieren", "Herausgeber"))):
+        for code, texts in (("en", ("Update", "Remove", "Publisher")), ("de", ("Update", "Entfernen", "Herausgeber"))):
             self.app.language.set(i18n.languages[code])
             self.app.change_language()
             self.settle(lambda: self.app.themes.index is not None)
             for size in ("900x700", "1100x880", "1400x900"):
                 self.root.geometry(size)
-                whole(self.app.themes.panel, {longest["name"], "123456.123456.123455 → 123456.123456.123456", *texts[:2]}, f"{code}, {size}")
-            self.app.themes.choose()
-            whole(self.page(), {texts[0], longest["name"], "Update"}, f"{code}, the list")
-            self.click(self.page(), longest["name"])
+                whole(self.app.themes.panel, {longest["name"], "123456.123456.123455 → 123456.123456.123456 | " + ", ".join(longest["maintainers"]), *texts[:2]}, f"{code}, {size}")
+            self.click(self.app.themes.panel, longest["name"])
             whole(self.page(), {texts[2], longest["name"], longest["about"], longest["changes"][0]["text"], i18n.t("themes.newSince", version="123456.123456.123455")}, f"{code}, the details")
             self.assertNotIn("Older.", self.words(self.page()))
             line = next(label for label in self.widgets(self.page(), tk.ttk.Label) if str(label["text"]) == longest["description"])
@@ -1190,57 +1321,48 @@ class Panel(Window):
             self.app.themes.dialog.close()
 
     def test_themes_that_cannot_be_read(self):
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         with patch("theme_panel.installed_themes", side_effect=OSError("bad sector")):
             self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
         self.assertIn("The themes on the card could not be read: bad sector", self.words())
-        self.app.themes.choose()
-        self.click(self.page(), "Demo Tiles")
+        self.click(self.app.themes.panel, "Demo Tiles")
         self.assertIn("The themes on the card could not be read: bad sector", self.words(self.page()))
         self.assertEqual(self.buttons(), [])
         self.app.inspect()
         self.assertIsNone(self.app.themes.dialog, "it shows what no longer holds")
-        self.app.themes.choose()
-        self.click(self.page(), "Demo Tiles")
-        self.assertEqual(self.buttons(), ["Install"], "read again, it is offered")
+        self.click(self.app.themes.panel, "Demo Tiles")
+        self.assertEqual(self.buttons(), ["Select"], "read again, it is offered")
 
     def test_the_list_is_asked_for_again(self):
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[])).encode()
         with patch.object(self.app.catalog, "refresh", return_value=[]):
             self.app.refresh()
             self.settle(lambda: not self.app.busy and self.app.themes.index is not None)
         self.assertIn("There are no themes to install yet.", self.words())
-        self.app.themes.ticked.set(False)
-        self.app.themes.switched()
-        asked = len(self.asked)
-        with patch.object(self.app.catalog, "refresh", return_value=[]):
-            self.app.refresh()
-            self.settle(lambda: not self.app.busy)
-        self.assertEqual(len(self.asked), asked, "not while they are switched off")
 
     def test_an_old_card_is_told_why(self):
-        self.turn_on()
+        self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
 
         def told(line):
             self.assertIn(line, self.words())
-            self.app.themes.choose()
-            self.click(self.page(), "Demo Tiles")
+            self.assertTrue(self.tick("Demo Tiles").instate(["disabled"]) or not self.tick("Demo Tiles").winfo_manager())
+            self.click(self.app.themes.panel, "Demo Tiles")
             self.assertIn(line, self.words(self.page()), "in the details too, where the button would be")
-            self.assertNotIn("Install", self.buttons())
+            self.assertNotIn("Select", self.buttons())
             self.app.themes.dialog.close()
         told("Choose the radio card first to install a theme.")
         self.app.select_card(self.card(CARD))
-        told("RFSuite for EdgeTX is not on the card. Install it first, then a theme.")
+        told("RFSuite for EdgeTX is not on the card. Tick it first, then a theme.")
         path = self.card(dict(CARD, **SUITE_ON_CARD))
         self.installed(path, "demo-tiles", version="1.0.0")
         (Path(path) / "SCRIPTS/RFSUITE/core/build.txt").write_text("0123456789abcdef-0.3.0-master-0123456789ab")
         self.app.select_card(path)
-        told("RFSuite 0.3.0-master-0123456789ab on the card is not a published version. Themes can only be installed with a published one.")
-        self.assertEqual(self.rows(), [["Demo Tiles", "1.0.0", "Installed"]], "not \"Up to date\": nobody has looked for an update")
+        told("There are no themes for RFSuite 0.3.0-master-0123456789ab: it is not a published version, or the list of themes does not know it yet.")
+        self.assertEqual(self.rows(), [["Demo Tiles", "1.0.0 | Example", "Installed"]], "not \"Up to date\": nobody has looked for an update")
 
 
 if __name__ == "__main__":

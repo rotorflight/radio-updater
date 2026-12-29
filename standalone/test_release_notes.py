@@ -95,6 +95,7 @@ class NotesWindow(unittest.TestCase):
         catalogue.notes = {("lua-scripts", self.first["tag"]): MARKUP, ("lua-scripts", self.second["tag"]): ""}
         self.patches = [patch.object(i18n, "settings_path", lambda: Path(self.settings.name) / "settings.json"),
                         patch.object(catalogue, "refresh", lambda: catalogue.releases),
+                        patch("theme_panel.load_index", side_effect=OSError("offline")),
                         patch("app.detect.find_cards", return_value=[]), patch("app.detect.usb_hint", return_value=None),
                         patch("app.update_check.check", return_value=None), patch("tkinter.messagebox.showerror")]
         for item in self.patches:

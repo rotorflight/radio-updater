@@ -170,7 +170,6 @@ const silentAfterMs = 20_000, DOWNLOADS = 6;
 /** What was published when the list was loaded is no longer there: the list has to be loaded again. */
 export class ThemesChanged extends Error { constructor() { super("The published themes have changed."); this.name = "ThemesChanged"; } }
 
-/** Asked for only when the pilot has switched the themes on. */
 export async function loadThemeIndex(base: URL, options: RetryOptions = {}): Promise<ThemeIndex> {
   return tryAgain(() => limited(silentAfterMs, async (signal, alive) => {
     const response = await fetch(new URL("themes.json", base), { cache: "no-store", signal });
@@ -335,7 +334,9 @@ async function begin(store: CardStore, id: string, agreed: ThemeQuestion, made?:
   if (made) { // another updater may have changed it since
     const installed = card.packages.find((entry) => entry.id === "edgetx-suite"), suite = suiteRelease(made.index, installed);
     if (installed?.uncertain) throw new Error("Not everything about RFSuite on the card could be read. Read the card again.");
-    if (suite?.tag !== made.suite.tag || suite.language !== made.suite.language) throw new Error("RFSuite on the card has changed. Read the card again.");
+    // The card says the version, not whether that was a release or a snapshot.
+    const version = (one: ThemeSuite | null) => one?.tag.slice(one.tag.indexOf("/") + 1);
+    if (version(suite) !== version(made.suite) || suite!.language !== made.suite.language) throw new Error("RFSuite on the card has changed. Read the card again.");
   }
   const base = await themesFolder(store), { question, record, present } = await look(store, base, id);
   // The answer was for what was there when the pilot was asked.
