@@ -32,7 +32,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "standalone"))
 import development_i18n as i18n  # noqa: E402
 from core import TAG, connection_lost, fetch, unique_paths, valid_path  # noqa: E402
-from themes import ADDRESS, MAX_BYTES, MAX_INDEX, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
+from themes import ADDRESS, MAX_BYTES, MAX_FILES, MAX_INDEX, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
 
 THEMES = "rotorflight/rotorflight-lua-edgetx-suite-themes"
 SUITE = "rotorflight/rotorflight-lua-edgetx-suite"
@@ -48,12 +48,10 @@ HANDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 SCREEN = re.compile(r"[0-9]{3,4}x[0-9]{3,4}")
 LANGUAGE = re.compile(r"[a-z]{2}(?:-[a-z]{2})?")
 PICTURES = ("preflight.png", "inflight.png", "postflight.png")
-MAX_RADIO = 300 * 1024
 MAX_PICTURE = 300 * 1024
 MAX_SIDE = 1024  # pixels; the largest screen of a radio is 800x480
 # What a radio needs of a theme. The files are served beside the page, so nothing a browser would run may be among them.
 KINDS = (".lua", ".png")
-MAX_FILES = 400
 MAX_TEXT = 200
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_UNPACKED = 512 * 1024 * 1024
@@ -269,7 +267,8 @@ def read_theme(folder, files, suites):
     for path in sorted(radio):
         if reserved(path):
             raise Rejected(f"radio/{path} has a name that is written to beside a theme's files")
-    if len(radio) > MAX_FILES or sum(map(len, radio.values())) > MAX_RADIO:
+    # What the apps take. The themes repository asks for less, RADIO_LIMIT in its tools/lint_themes.py, to leave room for the texts.
+    if len(radio) > MAX_FILES or sum(map(len, radio.values())) > MAX_BYTES:
         raise Rejected("radio/ is too large")
     pictures = {}
     for name in PICTURES:

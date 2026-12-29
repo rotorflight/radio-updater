@@ -112,7 +112,7 @@ class ThemeIndex(unittest.TestCase):
             "radio/a.lua has a translation marker outside a double-quoted string": put("radio/a.lua", b"a = '@i18n(theme.signal)@'"),
             "radio/b.lua has a translation marker outside a double-quoted string": put("radio/b.lua", b'a = [[ "@i18n(theme.signal)@" ]]'),
             "radio/c.lua has a translation marker outside a double-quoted string": put("radio/c.lua", b'a = "\\@i18n(theme.signal)@"'),
-            "radio/ is too large": put("radio/big.png", bytes(301 * 1024)), "radio/ is too large ": lambda files: files.update({f"{TILES}radio/{i}.png": b"" for i in range(400)}), "radio/: Invalid": put("radio/con.lua", b""),
+            "radio/ is too large": put("radio/big.png", bytes(theme_index.MAX_BYTES)), "radio/ is too large ": lambda files: files.update({f"{TILES}radio/{i}.png": b"" for i in range(400)}), "radio/: Invalid": put("radio/con.lua", b""),
             "radio/ is too large with its texts": lambda files: files.update({TILES + "radio/many.lua": b'a = "@i18n(theme.signal)@"\n' * 6000,
                                                                               TILES + "i18n/en.json": json.dumps({"signal": "x" * 200, "battery_tile": "y"}).encode(), TILES + "i18n/de.json": b"{}"}),
             "radio/: Duplicate": put("radio/INIT.lua", b""), "radio/a.lua is not UTF-8 text": put("radio/a.lua", b"\xff"),
@@ -140,6 +140,13 @@ class ThemeIndex(unittest.TestCase):
                 self.assertTrue(left_out[0].startswith("demo-tiles: " + reason.strip()), left_out)
                 self.assertFalse([path for path in output if "/demo-tiles/" in path])
 
+    def test_the_largest_theme_the_themes_repository_takes(self):
+        def change(files):  # RADIO_LIMIT there
+            files[TILES + "radio/big.png"] = bytes(1000 * 1024 - sum(len(data) for path, data in files.items() if path.startswith(TILES + "radio/")))
+        index, _, left_out = built(change)
+        self.assertEqual({theme["id"]: theme["size"] for theme in index["themes"]}["demo-tiles"], 1000 * 1024, left_out)
+        themes.validate_index(index)
+
     def test_strings_as_lua_reads_them(self):
         for source in (b'"a \\z\n   @i18n(a.b)@"', b'"a\\\r\n@i18n(a.b)@"', b'"\\\\@i18n(a.b)@"', b'"\\123@i18n(a.b)@"', b"x = 'it\\'s' .. \"@i18n(a.b)@\"", b'-- "@i18n(a.b)@"', b'"\\\\1@i18n(a.b)@"',
                        b'"\\\\x4@i18n(a.b)@"', b'"\\\\u{4@i18n(a.b)@"', b'"\\x4F@i18n(a.b)@"', b'"\\u{41}@i18n(a.b)@"'):
@@ -156,7 +163,7 @@ class ThemeIndex(unittest.TestCase):
         script = r"""
 import theme_index
 for start, part in (('"', r"\z"), ("'", r"\z "), ('"', r'\"'), ('"', "\\"), ("", "--[[\n"), ("", "[["), ("[==[", "]="), ("", '"@i18n(a.b)@"\n'), ("--", "@i18n(a.b)@"), ("--\U0001f681", "@i18n(a.b)@1")):
-    text = start + part * (theme_index.MAX_RADIO // len(part))
+    text = start + part * (theme_index.MAX_BYTES // len(part))
     theme_index.read_markers({"a.lua": text.encode()})
 print("read")"""
         done = subprocess.run([sys.executable, "-c", script], cwd=ROOT / "tools", capture_output=True, text=True, timeout=60)
