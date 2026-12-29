@@ -148,11 +148,14 @@ class ThemeIndex(unittest.TestCase):
             return (*(index["themes"][2].get(field) for field in ("about", "changes")), left_out)
         about, changes, _ = words()
         one = dict(version="1.1.0", text="x")
-        self.assertEqual(words(about="x" * 600, changes=[dict(one, text="x" * 200, more=1)] * 20), ("x" * 600, [dict(one, text="x" * 200)] * 20, []))
+        # 0.100.0 before 0.95.0: compared as numbers, not as text.
+        most = [dict(version=version, text="x" * 200) for version in ("1.1.0", *(f"0.{minor}.0" for minor in range(100, 5, -5)))]
+        self.assertEqual(words(about="x" * 600, changes=[dict(change, more=1) for change in most]), ("x" * 600, most, []))
         for wrong in (None, 5, " ", "a\nb", "a\u2028b", "x" * 601):
             with self.subTest(about=wrong):
                 self.assertEqual(words(about=wrong), (None, changes, ["demo-tiles: only about of its theme.json, which is not as it should be"]))
-        for wrong in (None, {}, [], ["x"], [one] * 21, [dict(one, version="1.1")], [dict(one, version=1)], [dict(one, text="")], [dict(one, text="a\tb")], [dict(one, text="x" * 201)], [one, {}], [dict(one, version="1.1.1"), one]):
+        for wrong in (None, {}, [], ["x"], [one] * 21, [dict(one, version="1.1")], [dict(one, version=1)], [dict(one, text="")], [dict(one, text="a\tb")], [dict(one, text="x" * 201)], [one, {}], [dict(one, version="1.1.1"), one],
+                      [dict(one, version=version) for version in ("1.1.0", "1.0.0", "1.0.9", "1.0.10")], [one, one]):
             with self.subTest(changes=wrong):
                 self.assertEqual(words(changes=wrong), (about, None, ["demo-tiles: only changes of its theme.json, which is not as it should be"]))
 

@@ -130,6 +130,11 @@ def read_manifest(folder, data):
                 resolutions=_list(manifest.get("resolutions"), "resolutions", SCREEN), status=status)
 
 
+def _newest_first(versions):
+    numbers = [tuple(map(int, version.split("."))) for version in versions]
+    return numbers == sorted(set(numbers), reverse=True)
+
+
 def read_words(data):
     """What a theme says of itself beside its description, each only where theme.json has it (the limits are those of
     tools/lint_themes.py there), and the names of those that are not as they should be."""
@@ -141,7 +146,7 @@ def read_words(data):
         wrong.append("about")
     if (isinstance(changes, list) and 0 < len(changes) <= 20 and all(isinstance(change, dict) and _is_line(change.get("version"), 20)
             and VERSION.fullmatch(change["version"]) and _is_line(change.get("text"), 200) for change in changes)
-            and changes[0]["version"] == manifest.get("version")):
+            and changes[0]["version"] == manifest.get("version") and _newest_first([change["version"] for change in changes])):
         words["changes"] = [dict(version=change["version"], text=change["text"]) for change in changes]
     elif "changes" in manifest:
         wrong.append("changes")
