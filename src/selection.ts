@@ -134,7 +134,7 @@ export function preferredRelease(visible: Release[], installed?: Installed | nul
     (installed ? best : targetFor(visible.filter((release) => release.language === "en" || release.language === "all"), version, visible)) ?? best;
 }
 
-/** Why "Install selected packages" cannot be pressed, as a translation key; "" when it can. `card`: the
+/** Why "Install selection" cannot be pressed, as a translation key; "" when it can. `card`: the
  * system of the chosen card, null without one; `ticked`: a package of the open tab is ticked; `ready`:
  * at least one of those can be had right now. */
 export function installReason({ card, tab, pending, offline, ticked, ready }:

@@ -300,7 +300,7 @@ def preferred_release(visible, installed=None, picked=None, remembered=None):
 
 
 def install_reason(card, tab, pending, offline, ticked, ready):
-    """Why "Install selected packages" cannot be pressed, as a translation key; "" when it can. card:
+    """Why "Install selection" cannot be pressed, as a translation key; "" when it can. card:
     the system of the chosen card, None without one; ticked: a package of the open tab is ticked;
     ready: at least one of those can be had right now."""
     if card is None:
