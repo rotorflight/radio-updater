@@ -17,7 +17,7 @@ from urllib.error import HTTPError
 import core
 import i18n
 import themes
-from core import CardStore, Catalogue, Installer, local_release
+from core import Cancelled, CardStore, Catalogue, Installer, local_release
 from mac_card import mac_card
 from self_test import CATALOGUE, SUITE, archive, populate
 from test_system_tabs import Window
@@ -920,8 +920,8 @@ class Panel(Window):
         self.settle(lambda: self.app.themes.index is not None)
         self.assertTrue(self.tick("Demo Tiles").instate(["disabled"]))
         self.assertIn("RFSuite 0.2.1 cannot show themes from this list yet. They need a newer one.", self.words())
-        one = next(release for release in self.app.catalog.releases if release["packageId"] == "edgetx-suite" and release["language"] == "de")
-        self.app.catalog.releases = [dict(one, tag=f"snapshot/{version}", version=version, channel="snapshot", file=f"{version}.zip") for version in ("0.3.0", "0.2.1")]
+        one = next(release for release in self.app.catalog.releases if release["packageId"] == "edgetx-suite")  # whatever languages the catalogue has
+        self.app.catalog.releases = [dict(one, tag=f"snapshot/{version}", version=version, language="de", channel="snapshot", file=f"{version}.zip") for version in ("0.3.0", "0.2.1")]
         self.app.include_test.set(True)
         self.app.toggle_test()
         row = self.app.suite_row
@@ -1006,7 +1006,7 @@ class Panel(Window):
         with patch("tkinter.messagebox.askyesno", return_value=True), patch("theme_panel.prepare_theme", side_effect=lambda *_: self.app.stop.set() or {}):
             self.install()
         self.assertFalse((Path(path) / NEW / "demo-tiles").exists(), "and none is written after one in the downloads")
-        self.assertEqual(self.app.status.get(), "Cancelled. Nothing was written to the card.")
+        self.assertEqual(self.app.status.get(), "Cancelled. Nothing was written to the card.\n\nThemes not installed: Demo Tiles 1.1.0.")
 
     def test_a_cancel_among_the_downloads_does_not_hide_a_failure(self):
         self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
@@ -1022,8 +1022,79 @@ class Panel(Window):
             return []
         with patch("tkinter.messagebox.askyesno", return_value=True), patch("theme_panel.prepare_theme", first_lost):
             self.install()
-        self.assertEqual(self.app.status.get(), "Cancelled. Nothing was written to the card.")
-        self.assertIn("The theme Demo Gauge was not installed: lost", self.log())
+        said = "Cancelled. Nothing was written to the card.\n\nThe theme Demo Gauge was not installed: lost\n\nThemes not installed: Demo Tiles 1.1.0."
+        self.assertEqual(self.app.status.get(), said)
+        self.assertEqual(self.log().count("The theme Demo Gauge was not installed: lost"), 1, "and once in the log")
+
+    def test_a_package_that_ends_the_action_names_the_themes_behind_it(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        scripts = next(row for row in self.app.rows if row.policy["id"] == "lua-scripts")
+        for error, said in ((Cancelled("Staging package", True), "Cancelled after the current file. The installation is not finished: Resume installation finishes it."), (OSError("no room for it"), "no room for it")):
+            if not self.ticked():
+                self.tick("Demo Tiles").invoke()
+            scripts.checked.set(True)
+            scripts.ticked()
+            with patch("tkinter.messagebox.askyesno", return_value=True), patch("tkinter.messagebox.showerror"), patch.object(self.app.catalog, "downloadable", return_value=True), \
+                    patch.object(self.app.catalog, "download", return_value=b""), patch("app.install_kept", side_effect=error):
+                self.install()
+            self.assertTrue(self.app.status.get().startswith(said), self.app.status.get())
+            self.assertTrue(self.app.status.get().endswith("\n\nThemes not installed: Demo Tiles 1.1.0."))
+        self.assertFalse((Path(path) / NEW / "demo-tiles").exists())
+
+    def test_the_question_on_closing_is_about_themes(self):
+        """No package is under way: nothing that Resume could finish."""
+        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.tick("Demo Tiles").invoke()
+        held, writing = threading.Event(), threading.Event()
+        self.addCleanup(held.set)
+
+        def slow(*_):
+            writing.set()
+            held.wait(60)
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch.object(themes.ThemeInstaller, "install", slow):
+            self.app.install_button.invoke()
+            self.settle(writing.is_set)
+            with patch("tkinter.messagebox.askyesno", return_value=False) as question:
+                self.app.close()
+            asked = question.call_args.args[1]
+            self.assertIn("A theme that is being written is finished first", asked)
+            self.assertNotIn("Resume", asked)
+            self.assertNotIn("Nothing of the current package", asked)
+            held.set()
+            self.settle(lambda: not self.app.busy)
+
+    def test_a_failure_is_said_before_the_window_closes(self):
+        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.tick("Demo Tiles").invoke()
+        held, writing = threading.Event(), threading.Event()
+        self.addCleanup(held.set)
+
+        def failing(*_):
+            writing.set()
+            held.wait(60)
+            raise OSError("no room for it")
+        with patch("tkinter.messagebox.askyesno", return_value=True), patch("tkinter.messagebox.showerror") as said, patch.object(themes.ThemeInstaller, "install", failing), \
+                patch.object(self.root, "destroy") as gone:
+            self.app.install_button.invoke()
+            self.settle(writing.is_set)
+            self.app.close()
+            held.set()
+            self.settle(lambda: gone.called)
+            self.assertEqual(said.call_args.args[1], "The theme Demo Tiles was not installed: no room for it")
+            # A theme fails, then a package, and the window closes.
+            run = type("Run", (), {"failed": ["The theme Demo Gauge was not installed: lost"], "remaining": lambda _self: ["Demo Tiles 1.1.0"]})()
+            self.app.busy, self.app.closing, self.app.theme_run = True, True, run
+            self.app.events.put(("error", OSError("the card is full")))
+            self.app.poll()
+        self.assertEqual(said.call_args.args[1], "the card is full\n\nThe theme Demo Gauge was not installed: lost\n\nThemes not installed: Demo Tiles 1.1.0.")
+        self.app.closing = False
 
     def test_a_cancel_behind_a_failure_does_not_hide_it(self):
         path = self.card(dict(CARD, **SUITE_ON_CARD))
@@ -1316,6 +1387,10 @@ class Panel(Window):
             self.assertNotIn("Older.", self.words(self.page()))
             line = next(label for label in self.widgets(self.page(), tk.ttk.Label) if str(label["text"]) == longest["description"])
             before = int(str(line["wraplength"]))
+            mark = next(label for label in self.widgets(self.app.themes.panel, tk.Label) if str(label["text"]) == "Rotorflight").master
+            for width, side in ((330, "top"), (1200, "left")):
+                self.app.themes.lines.resized(width)
+                self.assertEqual(mark.pack_info()["side"], side, "the mark goes below its line where that is too narrow, and back")
             self.app.themes.dialog.window.geometry("900x620")
             self.settle(lambda: int(str(line["wraplength"])) > max(800, before))  # a wider window, longer lines
             self.app.themes.dialog.close()

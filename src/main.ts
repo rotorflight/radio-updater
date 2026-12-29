@@ -17,7 +17,7 @@ import { discoverVersionEntries, type VersionEntry, versionEntry } from "./branc
 import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
 import { UNKNOWN_VERSION } from "./catalog.js";
-import { ThemePanel } from "./theme-panel.js";
+import { ThemePanel, type ThemeRun } from "./theme-panel.js";
 import { changelogPage, notesFor, releasePage } from "./release-notes.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -226,6 +226,9 @@ let action: AbortController | null = null;
 let committed = false; // the running action can no longer be cancelled
 let reported = false; // whether the running action has reported progress
 let installedNow = 0; // packages the running action has finished installing
+let themesBehind: ThemeRun | null = null; // the themes it would install behind them, until it comes to these
+/** What an action that ended among its packages has to say about them. */
+const leftOut = () => [...themesBehind?.failed ?? [], ...themesBehind?.names.length ? [t("themes.left", { list: themesBehind.names.join(", ") })] : []].map((said) => "\n\n" + said).join("");
 function showActionBar() {
   const bar = document.getElementById("action-bar");
   // Shown while an action on the card runs, or one that reports progress (a ZIP download); loading
@@ -599,7 +602,7 @@ async function cardAfter() {
  * `keepOutcome`: what the last action left in the status bar stays there. */
 async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = false, keepOutcome = false) {
   if (busy) return;
-  busy = true; action = onCard ? new AbortController() : null; installedNow = 0; reported = false; committed = false;
+  busy = true; action = onCard ? new AbortController() : null; installedNow = 0; themesBehind = null; reported = false; committed = false;
   if (!keepOutcome) view.clear();
   // Never what an earlier action left there: the status says that this one is under way.
   if (onCard) { el("progress-label").textContent = t("action.working"); el("progress-file").textContent = ""; el<HTMLProgressElement>("progress").hidden = true; }
@@ -614,14 +617,14 @@ async function runAction(work: (signal: AbortSignal) => Promise<void>, onCard = 
       // installation that had begun to write offers Resume.
       closePhase();
       logActivity(t("action.cancelledLog", { phase: phase(error.phase) }));
-      result(t(cancelledKey(error.written, installedNow), { count: installedNow }));
+      result(t(cancelledKey(error.written, installedNow), { count: installedNow }) + leftOut());
       el<HTMLProgressElement>("progress").hidden = true;
       // Nothing written: what the page shows of the card still holds.
       view.ended("stopped", error.written ? await cardAfter() : null);
       el("progress-label").textContent = t("status.stopped");
     } else {
       closePhase();
-      result(errorText(error) + (onCard && mayBeCardFault(error) ? "\n\n" + t("error.cardCheck") : ""), true);
+      result(errorText(error) + (onCard && mayBeCardFault(error) ? "\n\n" + t("error.cardCheck") : "") + leftOut(), true);
       el<HTMLProgressElement>("progress").hidden = true;
       view.ended("failed", await cardAfter());
       el("progress-label").textContent = t("status.stopped");
@@ -675,8 +678,9 @@ function downloadZip(release: Release, signal?: AbortSignal, written = false) {
 async function installSelected(signal: AbortSignal) {
   const selected = [...choices].filter(([id, choice]) => compatible(id) && onTab(id) && choice.checked).map(([, choice]) => choice.release);
   const chosen = themes.selected().length ? await themes.prepare(signal) : null;
-  if (signal.aborted) throw new Cancelled(t("status.downloading"), false);
   if (!selected.length && !chosen?.names.length) throw new Error(chosen?.failed.join("\n\n") || t("error.selectPackage"));
+  themesBehind = chosen;
+  if (signal.aborted) throw new Cancelled(t("status.downloading"), false);
   const names = [...selected.map((release) => policyFor(release.packageId).name + " " + release.version), ...chosen?.names.map((name) => t("confirm.theme", { name })) ?? []];
   if (!window.confirm([...chosen?.warnings ?? [], withEdgetxWarning(t("confirm.installSelected", { list: names.join(", "), card: session!.label }),
     selected.map((release) => release.packageId))].join("\n\n"))) return;
@@ -697,7 +701,7 @@ async function installSelected(signal: AbortSignal) {
   }
   const said = selected.length ? [t("status.installed", { count: selected.length, list: verified.join(", ") })] : [];
   if (chosen) {
-    view.clear(); // its steps are those of a package
+    view.clear(); themesBehind = null; // the steps are those of a package, and the themes say themselves what came of them
     await chosen.install(); await cardAfter(); // what came of it is said also where the card is gone
     const { done, left, failed } = chosen;
     if (done.length) said.push(t("themes.installed", { list: done.join(", ") }));

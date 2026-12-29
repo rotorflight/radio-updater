@@ -313,13 +313,22 @@ class ThemePanel:
     def marked(self, parent, lines, theme, text, style, beside):
         """A line of text, and behind it the mark of a theme that Rotorflight maintains."""
         frame = ttk.Frame(parent, style="Panel.TFrame")
-        label = ttk.Label(frame, text=text, style=style)
+        label = lines.add(ttk.Label(frame, text=text, style=style), beside)
         label.pack(side="left")
         if theme and theme["maintained"]:
             badge = self.badge(frame)
-            badge.pack(side="left", padx=8)
-            beside += 16 + 15 + sum(part.winfo_reqwidth() for part in badge.winfo_children())  # and the space around them
-        lines.add(label, beside)
+            width = 16 + 15 + sum(part.winfo_reqwidth() for part in badge.winfo_children())  # and the space around them
+
+            def place():
+                """Behind the text, or below it where that would leave the text too little room."""
+                room = lines.width - beside - width - EDGE
+                below = room < 150
+                label.pack(side="top" if below else "left", anchor="w")
+                badge.pack(side="top" if below else "left", anchor="w", padx=0 if below else 8)
+                if not below:
+                    label.configure(wraplength=room)
+            place()
+            lines.after.append(place)
         return frame
 
     def badge(self, parent):
@@ -454,11 +463,13 @@ class ThemePanel:
 class ThemeRun:
     """The installation of the ticked themes, for the list and the suite they were chosen for: a suite installed before
     them has to be that one. One that cannot be read or installed does not stop the others. `names`: those the pilot is
-    asked about; `failed`: a sentence for each that is not installed; `left`: those a Cancel left out."""
+    asked about; `failed`: a sentence for each that is not installed; `left`: those a Cancel left out; `alone`: without a
+    package before them; `begun`: the first is being written."""
     def __init__(self, panel):
         self.panel, self.app, self.index, self.suite = panel, panel.app, panel.index, panel.suite()
         self.names, self.warnings, self.failed, self.done, self.left = [], [], [], [], []
-        self.asked, self.files = [], {}
+        self.asked, self.files, self.over = [], {}, set()
+        self.alone = self.begun = False
         for shown in panel.selected():
             try:
                 question, warning = panel.question(shown)
@@ -471,10 +482,14 @@ class ThemeRun:
 
     def fail(self, shown, error):
         changed = isinstance(error, ThemesChanged)
+        self.over.add(shown["id"])
         if changed:
             self.app.events.put(("call", lambda: self.app.themes.load()))
         self.failed.append(t("themes.notInstalled", name=shown["name"], error=t("themes.changed") if changed else self.app.error_text(error)))
-        self.app.events.put(("log", self.failed[-1]))  # at once: a Cancel among the downloads ends without a result of the themes
+
+    def remaining(self):
+        """Those that are neither installed nor have failed."""
+        return [name for (shown, _question), name in zip(self.asked, self.names) if shown["id"] not in self.over]
 
     def fetch(self, stopped):
         """In a thread, before anything is written; `stopped` raises after a Cancel."""
@@ -491,18 +506,20 @@ class ThemeRun:
         """In a thread, behind the packages; a Cancel takes effect before the next is written."""
         for at, (shown, question) in enumerate(self.asked):
             if stop.is_set():
-                self.left = [name for (shown, _question), name in zip(self.asked[at:], self.names[at:]) if shown["id"] in self.files]
+                self.left = self.remaining()
                 return
             if shown["id"] not in self.files:
                 continue
+            self.begun = True
             try:
                 ThemeInstaller(self.app.catalog.policies, self.app.store, self.app.report).install(self.index, shown["theme"], self.suite, self.files[shown["id"]], question)
                 self.done.append(self.names[at])
+                self.over.add(shown["id"])
             except Exception as error:
                 self.fail(shown, error)
 
     def finished(self):
-        """In the window's own thread, with what came of it."""
+        """In the window's own thread, behind an action that came to the themes; every other end is App.with_themes()."""
         for shown, _question in self.asked:
             if f"{shown['name']} {shown['theme']['version']}" in self.done:
                 self.app.themes.ticks.pop(shown["id"], None)
@@ -512,7 +529,7 @@ class ThemeRun:
             self.app.themes.finished(t("themes.cancelled", list=", ".join(self.left)))
         if self.failed:
             self.app.open_log(True)
-            self.app.status.set("\n\n".join(self.failed))
+            self.app.themes.finished("\n\n".join(self.failed))
             messagebox.showerror(t("app.title"), "\n\n".join(self.failed))
 
 

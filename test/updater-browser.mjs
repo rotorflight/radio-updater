@@ -1286,14 +1286,21 @@ try {
       await page.evaluate(() => { window.badFolder = ""; FileSystemDirectoryHandle.prototype.getFileHandle = window.openFile; }); await chooseCard();
 
       // With the suite, in one go, for the suite that is ticked.
-      const suite = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.language === "de"), number = suite.version.split(".");
+      await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n" }); await chooseCard(); await test.check(); await ready();
+      const meant = await page.locator('[data-package="edgetx-suite"] select[data-field="version"]').inputValue(); await test.uncheck(); // the version the page offers this card
+      const suite = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.tag === meant && release.language === "en"), number = suite.version.split(".");
       const known = { ...index, generatedAt: now(), suites: [{ tag: suite.tag, contract: 1 }, ...index.suites.filter((one) => one.tag !== suite.tag)], themes: index.themes.map((theme) => ({ ...theme, version: theme.id === "demo-tiles" ? "5.0.0" : theme.version, suites: { ...theme.suites, ...(theme.suites["snapshot/0.3.0"] ? { [suite.tag]: theme.suites["snapshot/0.3.0"] } : {}) } })) };
-      await publish(known); await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n" }); await loads(); await chooseCard();
+      await publish(known); await loads();
       check(same(await lines(), [EN["themes.oldSuite"].replace("{version}", "0.2.1")]) && await panel.locator("input:enabled").count() === 0 && !(await rows()).some((one) => one.includes("Not compatible")), "a suite that can show none of them is named once, not at each");
       await test.check(); await ready(); const box = page.locator('[data-package="edgetx-suite"] .package-head input');
       await box.check(); check(same(await lines(), []) && await tick("demo-later").isDisabled() && await tick("demo-tiles").isEnabled(), "with the newer suite ticked they are held against that one");
       await box.uncheck(); check(same(await lines(), [EN["themes.oldSuite"].replace("{version}", "0.2.1")]), "and without the tick against the one on the card"); await box.check();
+      await page.locator('[data-package="edgetx-suite"] select[data-field="language"]').selectOption("en"); // the one language each catalogue has
       check(same(await ticked(), ["demo-tiles"]), "the update is ticked for it");
+      // A package that fails or is cancelled ends the action: the themes behind it are named.
+      await page.evaluate(() => { window.zipFetch = window.fetch; window.fetch = (...args) => { const done = window.zipFetch(...args); if (String(args[0]).endsWith(".zip")) document.querySelector("#cancel-action").click(); return done; }; });
+      const cut = await go(); await page.evaluate(() => { window.fetch = window.zipFetch; });
+      check(cut === "Cancelled. Nothing was written to the card.\n\nThemes not installed: Demo Tiles 5.0.0." && same(await ticked(), ["demo-tiles"]), "a Cancel during a package names the themes behind it: " + cut);
       const both = await go();
       check(questions[0].startsWith("Install RFSuite for EdgeTX " + suite.version + ", theme Demo Tiles 5.0.0 on ") && both.startsWith("Installed 1 package(s)") && both.includes("Themes installed: Demo Tiles 5.0.0."), "suite and theme are installed in one go: " + both);
       check((await read(page, "SCRIPTS/RFSUITE/core/lib/version.lua")).includes(number[1]) && JSON.parse(await read(page, mine + "demo-tiles/installed.json")).suite === suite.tag, "the theme for the suite that came with it");

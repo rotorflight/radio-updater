@@ -426,6 +426,7 @@ class App:
         self.stop = None  # the Cancel of the running action on the card, if it has one
         self.prepared = None  # the Installer made last
         self.running = None  # the Installer of the running action, if it has one
+        self.theme_run = None  # the themes the running action installs, behind its packages
         self.closing = self.asking = False  # the pilot chose to close during an installation; is being asked
         # Kept when the window is rebuilt in another language: background lookups still report here.
         self.events = getattr(self, "events", None) or queue.Queue()
@@ -918,15 +919,15 @@ class App:
             self.log_line(t("status.phaseTook", phase=i18n.phase(self.last_phase), seconds=f"{took:.1f}"))
         self.last_phase = ""
 
-    def worker(self, action, callback=None, stop=None, on_card=False):
+    def worker(self, action, callback=None, stop=None, on_card=False, themes=None):
         """`stop`: the threading.Event of an action on the card the pilot can cancel (the Installer's).
-        `on_card`: one that cannot be cancelled."""
+        `on_card`: one that cannot be cancelled. `themes`: the ThemeRun it installs behind its packages."""
         if self.busy:
             return
         self.busy = True
         if self.view.over:  # what an earlier action left there
             self.view.clear()
-        self.stop = stop
+        self.stop, self.theme_run = stop, themes
         # Noted here: a discard gives up its Cancel (`Installer.stop`) once it removes files.
         self.running = self.prepared if stop is not None and self.prepared is not None and self.prepared.stop is stop else None
         self.installed_now = 0  # packages this action has finished installing
@@ -1027,8 +1028,8 @@ class App:
                         self.view.end("stopped" if event == "cancelled" else "failed")
                     if self.closing:
                         # The card is left as after any stop; nothing further is started or read.
-                        if event == "error":
-                            messagebox.showerror(t("app.title"), self.error_text(value))
+                        if event == "error" or self.theme_run and self.theme_run.failed:
+                            messagebox.showerror(t("app.title"), self.with_themes(*([self.error_text(value)] if event == "error" else [])))
                         self.root.destroy()
                         return
                     if event == "cancelled":
@@ -1038,13 +1039,13 @@ class App:
                         self.log_line(t("action.cancelledLog", phase=i18n.phase(phase)))
                         key = (("action.cancelledPartlyResume" if written else "action.cancelledPartly") if self.installed_now
                                else "action.cancelledResume" if written else "action.cancelledNothing")
-                        message = t(key, count=self.installed_now)
+                        message = self.with_themes(t(key, count=self.installed_now))
                         self.status.set(message)
                         self.log_line(message)
                         self.inspect_after()
                     elif event == "error":
                         self.open_log(True)  # it shows what led to the error
-                        value = self.error_text(value)
+                        value = self.with_themes(self.error_text(value))
                         self.status.set(value)
                         self.log_line(value)
                         messagebox.showerror(t("app.title"), value)
@@ -1063,6 +1064,11 @@ class App:
             pass
         self.view.tick()
         self.root.after(70, self.poll)
+
+    def with_themes(self, *said):
+        """What is said at the end of an action, with what came of its themes: each that failed, and those it did not come to."""
+        failed, left = (self.theme_run.failed, self.theme_run.remaining()) if self.theme_run else ([], [])
+        return "\n\n".join([*said, *failed, *([t("themes.left", list=", ".join(left))] if left else [])])
 
     @staticmethod
     def error_text(error):
@@ -1377,6 +1383,7 @@ class App:
         if not self.confirm("\n\n".join(themes.warnings + [t("confirm.install", list=", ".join(names))]), [package for package, *_ in chosen]):
             return
         policies, store = self.catalog.policies, self.store
+        themes.alone = not chosen
 
         stop = threading.Event()
 
@@ -1413,14 +1420,16 @@ class App:
 
         def install_all(packages):
             if stop.is_set():  # pressed after the last download, before the window heard of its end
-                self.worker(check_stop, stop=stop)
+                self.worker(check_stop, stop=stop, themes=themes)
                 return
             # Ethos sources may leave translation markers; the pilot decides, as in the dialog.
             packages = [(release, data, entry) for (release, data), entry in zip(packages, about) if confirm_translation_warnings(release, self.root)
                         or self.log_line(t("development.cancelled"))]
             if not packages:
+                themes.alone = True
                 self.view.clear()
             if not packages and not themes.asked:
+                themes.finished()  # each may have failed before the question
                 return
             installer = self.installer()
 
@@ -1440,9 +1449,9 @@ class App:
             def complete(_result):
                 self.status.set(t("status.complete"))
                 themes.finished()
-            self.worker(run, complete, stop=installer.stop)
+            self.worker(run, complete, stop=installer.stop, themes=themes)
 
-        self.worker(fetch_all, install_all, stop=stop)
+        self.worker(fetch_all, install_all, stop=stop, themes=themes)
 
     def clear_cache(self):
         try:
@@ -1657,7 +1666,8 @@ class App:
             running = self.running
             # A discard that has begun to remove files runs to its end.
             discarding = running is not None and running.discarding
-            question = (("close.questionDiscard", "close.discarding") if discarding else
+            of_themes = self.theme_run is not None and (self.theme_run.begun or self.theme_run.alone)  # nothing Resume could finish
+            question = (("close.questionDiscard", "close.discarding") if discarding else ("close.question", "close.theme") if of_themes else
                         ("close.question", "close.written" if running is not None and running.written else "close.untouched"))
             self.asking = True
             try:
@@ -1669,7 +1679,7 @@ class App:
                 self.closing = True
                 if self.stop is not None:
                     self.stop_action()
-                self.status.set(t("close.closingDiscard" if discarding else "close.closing"))
+                self.status.set(t("close.closingDiscard" if discarding else "close.closingTheme" if of_themes else "close.closing"))
                 return
         self.root.destroy()
 
