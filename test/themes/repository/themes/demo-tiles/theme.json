@@ -3,7 +3,14 @@
   "id": "demo-tiles",
   "name": "Demo Tiles",
   "description": "Four large tiles, made from the template for the updater's tests.",
+  "about": "Four values one can read from a distance: battery, voltage, headspeed and link. A text is shown as it stands, <b>tags</b> &amp; \"quotes\", 100 %s and {name} too.",
   "version": "1.1.0",
+  "changes": [
+    { "version": "1.1.0", "text": "The battery tile turns <i>red</i> at 20 %, not at {level}." },
+    { "version": "1.0.10", "text": "The tiles keep their size on a small screen." },
+    { "version": "1.0.9", "text": "A tile for the link." },
+    { "version": "1.0.0", "text": "First version." }
+  ],
   "maintainers": ["Example"],
   "contract": 1,
   "suite": { "tested": ["snapshot/0.3.0"] },

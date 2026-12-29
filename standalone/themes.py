@@ -70,8 +70,13 @@ def _found(value):
             and all(isinstance(table, dict) and all(isinstance(text, str) for text in table.values()) for table in tables.values()))
 
 
+def _change(value):
+    return isinstance(value, dict) and _text(value.get("version")) and _text(value.get("text"), 1000)
+
+
 def validate_index(value):
-    """The list as the page build writes it; anything else is refused as a whole."""
+    """The list as the page build writes it; anything else is refused as a whole. Only `about` and `changes` are words
+    nothing depends on: one that is not as expected counts as not there, so that a list of later years still opens."""
     try:
         datetime.fromisoformat(value["generatedAt"])
         good = (value["format"] == 1 and value["format"] is not True and isinstance(value["themes"], list) and isinstance(value["suites"], list) and DATE.fullmatch(value["generatedAt"]) and re.fullmatch(r"[0-9a-f]{40}", value["commit"]) and len(value["themes"]) <= 1000
@@ -87,6 +92,11 @@ def validate_index(value):
         good = False
     if not good:
         raise ValueError("Invalid list of themes.")
+    for theme in value["themes"]:
+        if not _text(theme.get("about"), 3000):
+            theme.pop("about", None)
+        if not isinstance(theme.get("changes"), list) or not all(map(_change, theme["changes"])):
+            theme.pop("changes", None)
     return value
 
 
@@ -158,6 +168,14 @@ def theme_offer(theme, suite, installed):
         offer["state"] = offer["action"] = "update"
         offer["notes"].append("language")
     return offer
+
+
+def theme_news(theme, offer, record):
+    """What is new in a theme (the web page's themeNews): (since, changes), with an update all since the version on
+    the card, else (None, the last three versions)."""
+    changes = theme.get("changes") or []
+    newer = [change for change in changes if (compare_versions(change["version"], record["version"]) or 0) > 0] if offer["action"] == "update" else []
+    return (record["version"], newer) if newer else (None, changes[:3])
 
 
 # ---- the texts

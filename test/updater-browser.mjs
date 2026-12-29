@@ -1191,7 +1191,8 @@ try {
       const said = (locator) => locator.evaluate((element) => [...element.querySelectorAll("b, .muted, .theme-by, .theme-state, .primary")].map((part) => part.textContent).join("|"));
       const rows = () => panel.evaluate((element) => [...element.querySelectorAll(".theme-row")].map((one) => one.dataset.theme + ": " + [...one.querySelectorAll(".muted, .theme-state, .primary")].map((part) => part.textContent).join(", ")));
       const closeAll = async () => { while (await dialogs.count()) await escape(); };
-      const facts = () => top.locator("dl").evaluate((list) => Object.fromEntries([...list.querySelectorAll("dt")].map((name) => [name.textContent, name.nextElementSibling.textContent])));
+      const pairs = (list) => top.locator(list).evaluate((list) => Object.fromEntries([...list.querySelectorAll("dt")].map((name) => [name.textContent, name.nextElementSibling.textContent])));
+      const facts = () => pairs(".theme-facts"), news = async () => await top.locator("h3").count() ? [await top.locator("h3").textContent(), Object.keys(await pairs(".theme-news")).join(" ")] : [];
       const press = async (id, name) => { if (!await dialogs.count()) { await pick.click(); await item(id).click(); } await top.getByRole("button", { name, exact: true }).click(); await page.waitForFunction(() => !document.querySelector("#choose-card").disabled); };
       await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)")); // the list and the card
       check(same(await rows(), []) && (await panel.textContent()).includes(EN["themes.none"]) && same(await panel.locator("button").allTextContents(), [EN["themes.choose"]]) && await dialogs.count() === 0, "with no theme of the list on the card the page has one line and one button, and does not name the pilot's own");
@@ -1203,9 +1204,14 @@ try {
       await page.waitForFunction(() => [...document.querySelectorAll("dialog .theme-pictures img")].filter((image) => image.naturalWidth).length === 3);
       check(same(await facts(), { Publisher: "Example Rotorflight", Version: "1.1.0", "Tested with": "0.3.0 (snapshot)", Screens: "800x480, 480x320, 480x272", Size: Math.ceil(index.themes.find((one) => one.id === "demo-tiles").size / 1024) + " KB" }) &&
         same(await top.locator("figcaption").allTextContents(), ["before the flight", "in flight", "after the flight"]) && same(await tags(), []) && same(await actions(), ["Install"]), "a press on it opens the details: three pictures, the facts and the button");
+      const demo = index.themes.find((one) => one.id === "demo-tiles"), words = await top.locator(".theme-body > p").allTextContents();
+      check(same(words, [demo.description, demo.about]) && same(await news(), [EN["themes.new"], "1.1.0 1.0.10 1.0.9"]) && (await pairs(".theme-news"))["1.1.0"] === demo.changes[0].text && await top.locator("dd i, p b").count() === 0,
+        "with what to expect and the last changes, as they stand and never as a part of the page");
       await top.getByRole("button", { name: "Back" }).click(); await page.waitForFunction(() => document.querySelectorAll("dialog").length === 1); await item("demo-gauge").click();
       check(same(await tags(), ["Not tested with 0.3.0 (snapshot)", "Partly English"]) && same(await actions(), ["Install"]), "one that is not tested with this RFSuite can be installed and says so in two words");
+      check(await top.locator(".theme-body > p").count() === 1 && same(await news(), [EN["themes.new"], "0.9.2"]), "each of the two stands there where the theme has it");
       await escape(); await item("demo-later").click();
+      check(same(await news(), []), "and nothing where it has none");
       check(same(await tags(), ["Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"]) && same(await actions(), []), "one that needs a newer RFSuite cannot be installed");
       await escape();
       check(await dialogs.count() === 1 && await page.evaluate(() => document.activeElement.dataset.theme) === "demo-later", "Escape closes the details first and leads back to the row in the list");
@@ -1219,7 +1225,8 @@ try {
       check(await dialogs.count() === 0, "nor does one outlive the list it shows");
 
       // A long list on a phone, in every language: nothing cut off, the way back leads to the same place.
-      const longest = { ...index.themes[0], id: "demo-longest", name: "W".repeat(24), version: "123456.123456.123456", description: "W".repeat(20) + " w".repeat(50), maintainers: ["A-Name-As-Long-As-They-Can-Be-On-GitHub1", "Another-Example"], maintained: true };
+      const longest = { ...index.themes[0], id: "demo-longest", name: "W".repeat(24), version: "123456.123456.123456", description: "W".repeat(20) + " w".repeat(50), maintainers: ["A-Name-As-Long-As-They-Can-Be-On-GitHub1", "Another-Example"], maintained: true,
+        about: "W".repeat(60) + " w".repeat(270), changes: [{ version: "123456.123456.123456", text: "W".repeat(40) + " w".repeat(80) }] };
       await cp(path.join(themed, "themes", index.commit, index.themes[0].id), path.join(themed, "themes", index.commit, longest.id), { recursive: true });
       await publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: [...index.themes, longest, ...Array.from({ length: 20 }, (_, at) => ({ ...index.themes[0], id: "demo-more-" + at, name: "More " + at }))] });
       await tick(false); await tick(true); await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)"));
@@ -1278,11 +1285,13 @@ try {
       await press("demo-gauge", "Install"); await waitOperation(page);
 
       // Updates: one has its button, two also one for all, which asks once and stops at the first that fails.
-      const raised = (...ids) => publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.map((theme) => ids.includes(theme.id) ? { ...theme, version: "3.0.0" } : theme) });
+      const raised = (...ids) => publish({ ...index, generatedAt: new Date().toISOString().replace(/\.\d+/, ""), themes: index.themes.map((theme) => ids.includes(theme.id) ? { ...theme, version: "3.0.0", changes: [{ version: "3.0.0", text: "New." }, { version: "2.0.0", text: "Also new." }, ...theme.changes] } : theme) });
       const again = async () => { await tick(false); await tick(true); await page.waitForFunction(() => document.querySelector("#themes .theme-buttons button:not(:disabled)")); };
       const all = panel.getByRole("button", { name: EN["themes.updateAll"], exact: true });
       await raised("demo-tiles"); await again();
       check(same(await rows(), ["demo-tiles: 1.1.0 → 3.0.0, Update", "demo-gauge: 0.9.2, Up to date"]) && await all.count() === 0, "a theme with an update is first, and its row has the button for it");
+      await row("demo-tiles").locator(".theme-open").click();
+      check(same(await news(), [EN["themes.newSince"].replace("{version}", "1.1.0"), "3.0.0 2.0.0"]), "its details say what is new since the version on the card, and nothing older"); await closeAll();
       await raised("demo-tiles", "demo-gauge"); await again();
       check(await all.count() === 1, "two updates have a button for all");
       await fitsTablet(page, "with updates for themes on the card", ["#themes", '.theme-row[data-theme="demo-tiles"]']);

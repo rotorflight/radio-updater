@@ -140,6 +140,25 @@ class ThemeIndex(unittest.TestCase):
                 self.assertTrue(left_out[0].startswith("demo-tiles: " + reason.strip()), left_out)
                 self.assertFalse([path for path in output if "/demo-tiles/" in path])
 
+    def test_words_that_break_a_rule_are_left_out_alone(self):
+        def words(**values):
+            def change(files):
+                files[TILES + "theme.json"] = json.dumps(dict(json.loads(files[TILES + "theme.json"]), **values)).encode()
+            index, _, left_out = built(change)
+            return (*(index["themes"][2].get(field) for field in ("about", "changes")), left_out)
+        about, changes, _ = words()
+        one = dict(version="1.1.0", text="x")
+        # 0.100.0 before 0.95.0: compared as numbers, not as text.
+        most = [dict(version=version, text="x" * 200) for version in ("1.1.0", *(f"0.{minor}.0" for minor in range(100, 5, -5)))]
+        self.assertEqual(words(about="x" * 600, changes=[dict(change, more=1) for change in most]), ("x" * 600, most, []))
+        for wrong in (None, 5, " ", "a\nb", "a\u2028b", "x" * 601):
+            with self.subTest(about=wrong):
+                self.assertEqual(words(about=wrong), (None, changes, ["demo-tiles: only about of its theme.json, which is not as it should be"]))
+        for wrong in (None, {}, [], ["x"], [one] * 21, [dict(one, version="1.1")], [dict(one, version=1)], [dict(one, text="")], [dict(one, text="a\tb")], [dict(one, text="x" * 201)], [one, {}], [dict(one, version="1.1.1"), one],
+                      [dict(one, version=version) for version in ("1.1.0", "1.0.0", "1.0.9", "1.0.10")], [one, one]):
+            with self.subTest(changes=wrong):
+                self.assertEqual(words(changes=wrong), (about, None, ["demo-tiles: only changes of its theme.json, which is not as it should be"]))
+
     def test_the_largest_theme_the_themes_repository_takes(self):
         def change(files):  # RADIO_LIMIT there
             files[TILES + "radio/big.png"] = bytes(1000 * 1024 - sum(len(data) for path, data in files.items() if path.startswith(TILES + "radio/")))
@@ -180,6 +199,14 @@ print("read")"""
         self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later"])
         self.assertEqual(left_out, ["demo-tiles: the list would become too large"])
         self.assertFalse([path for path in output if "/demo-tiles/" in path])
+
+    def test_words_take_the_room_of_no_theme(self):
+        bare = [{key: value for key, value in theme.items() if key not in ("about", "changes")} for theme in built()[0]["themes"]]
+        with patch.object(theme_index, "MAX_INDEX", 64 * 1024 + 100 + sum(len(json.dumps(theme, ensure_ascii=False).encode()) for theme in bare)):
+            index, _, left_out = built()
+        self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later", "demo-tiles"])
+        self.assertEqual([theme["id"] for theme in index["themes"] if "about" in theme or "changes" in theme], ["demo-gauge"], "the ones there is room for")
+        self.assertEqual(left_out, ["demo-tiles: only what its theme.json says of it, the list would become too large"])
 
     def test_the_last_list_is_kept_when_a_new_one_cannot_be_made(self):
         index, output, _ = built()

@@ -11,7 +11,7 @@ import i18n
 from i18n import t
 import theme as look
 from core import Cancelled, channel, version_label
-from themes import ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, prepare_theme, suite_on_card, suite_release, theme_offer, theme_question
+from themes import ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, prepare_theme, suite_on_card, suite_release, theme_news, theme_offer, theme_question
 
 OLD_AFTER = timedelta(days=7)  # the page is built every day
 PHASES = ("preflight", "inflight", "postflight")
@@ -630,6 +630,18 @@ class ThemeDialog:
             tk.Frame(body, background=look.LINE, height=1).pack(fill="x")
             opens(border, frame, lambda shown=shown: self.details(shown))
 
+    def pairs(self, body, lines, said):
+        """Names with what is said about each beside them, in one table. `said`: (name, text), or in place of the text
+        what makes the widget, from the table and the width of the names."""
+        table = ttk.Frame(body, style="Panel.TFrame")
+        table.pack(anchor="w", pady=(8, 6))
+        names = [ttk.Label(table, text=name, style="Muted.TLabel") for name, _ in said]
+        beside = max(name.winfo_reqwidth() for name in names) + 16
+        for row, (name, (_, value)) in enumerate(zip(names, said)):
+            name.grid(row=row, column=0, sticky="nw", padx=(0, 16), pady=2)
+            widget = value(table, beside) if callable(value) else lines.add(ttk.Label(table, text=value, style="Panel.TLabel"), beside)
+            widget.grid(row=row, column=1, sticky="w")
+
     def details(self, shown):
         theme, offer = shown["theme"], shown["offer"]
         body, lines = self.page(shown["name"])
@@ -642,20 +654,18 @@ class ThemeDialog:
                 one.pack(side="left", padx=(0, 8))
                 self.themes.picture(one, theme, at, 192).pack()
                 ttk.Label(one, text=t(f"themes.phase.{phase}"), style="Muted.TLabel").pack()
-        facts = ttk.Frame(body, style="Panel.TFrame")
-        facts.pack(anchor="w", pady=(8, 6))
-
+            if theme.get("about"):
+                lines.add(ttk.Label(body, text=theme["about"], style="Panel.TLabel")).pack(anchor="w", pady=(8, 0))
+            since, changes = theme_news(theme, offer, shown["record"])
+            if changes:
+                head = t("themes.newSince", version=since) if since else t("themes.new")
+                lines.add(ttk.Label(body, text=head, style="Strong.TLabel")).pack(anchor="w", pady=(10, 0))
+                self.pairs(body, lines, [(change["version"], change["text"]) for change in changes])
         said = [(t("themes.version"), self.themes.version(shown))]
         if theme:
-            said = [(t("themes.publisher"), None), *said, (t("themes.tested"), ", ".join(map(self.themes.label, theme["tested"]))),
+            said = [(t("themes.publisher"), lambda table, beside: self.publisher(table, lines, theme, "Panel.TLabel", beside)), *said, (t("themes.tested"), ", ".join(map(self.themes.label, theme["tested"]))),
                     (t("themes.screens"), ", ".join(theme["resolutions"])), (t("themes.size"), f"{-(-theme['size'] // 1024)} KB")]
-        names = [ttk.Label(facts, text=name, style="Muted.TLabel") for name, _ in said]
-        beside = max(name.winfo_reqwidth() for name in names) + 16
-        for row, (name, (_, value)) in enumerate(zip(names, said)):
-            name.grid(row=row, column=0, sticky="nw", padx=(0, 16), pady=2)
-            widget = (self.publisher(facts, lines, theme, "Panel.TLabel", beside) if value is None else
-                      lines.add(ttk.Label(facts, text=value, style="Panel.TLabel"), beside))
-            widget.grid(row=row, column=1, sticky="w")
+        self.pairs(body, lines, said)
         notes = self.themes.notes(shown)
         if notes:
             lines.add(ttk.Label(body, text="   |   ".join(notes), style="Warning.TLabel")).pack(anchor="w", pady=1)

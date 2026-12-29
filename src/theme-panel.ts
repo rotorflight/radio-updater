@@ -5,7 +5,7 @@
 import type { CardSession, UpdaterService } from "./service.js";
 import type { Progress } from "./model.js";
 import { language, t } from "./i18n.js";
-import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, themeOffer, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeRecord, type ThemeSuite, ThemesChanged } from "./themes.js";
+import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, themeNews, themeOffer, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeRecord, type ThemeSuite, ThemesChanged } from "./themes.js";
 import { versionLabel } from "./selection.js";
 import { channelForTag } from "./catalog.js";
 import { Cancelled } from "./store.js";
@@ -244,8 +244,9 @@ export class ThemePanel {
     }
   }
   private details(shown: Shown, fromList = false): void {
-    const { id, name, theme, offer } = shown, suite = this.suite(), body = this.dialog(name, fromList), facts = make("dl");
-    const fact = (key: string, ...values: (string | Node)[]) => { const value = make("dd"); value.append(...values); facts.append(make("dt", "", t(key)), value); };
+    const { id, name, theme, offer } = shown, suite = this.suite(), body = this.dialog(name, fromList), facts = make("dl", "theme-facts");
+    const pair = (list: HTMLElement, term: string, ...values: (string | Node)[]) => { const value = make("dd"); value.append(...values); list.append(make("dt", "", term), value); };
+    const fact = (key: string, ...values: (string | Node)[]) => pair(facts, t(key), ...values);
     if (theme) {
       const pictures = make("div", "theme-pictures");
       theme.pictures.forEach((_, at) => {
@@ -253,6 +254,13 @@ export class ThemePanel {
         one.append(this.picture(theme, at, name + ": " + phase), make("figcaption", "", phase)); pictures.append(one);
       });
       body.append(make("p", "", theme.description), pictures);
+      if (theme.about) body.append(make("p", "", theme.about));
+      const { since, changes } = themeNews(theme, offer, shown.record);
+      if (changes.length) {
+        const news = make("dl", "theme-news");
+        for (const change of changes) pair(news, change.version, change.text);
+        body.append(make("h3", "", since ? t("themes.newSince", { version: since }) : t("themes.new")), news);
+      }
       fact("themes.publisher", ...this.publisher(theme));
     }
     fact("themes.version", this.version(shown));
