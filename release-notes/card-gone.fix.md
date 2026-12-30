@@ -1,1 +1,1 @@
-- When the card cannot be read again behind an action that failed, for example because it was pulled out, the web page no longer goes on offering what it knew of it: the card has to be chosen again, as in the desktop app.
+- When the card cannot be read again after an action that failed, for example because it was pulled out, the web page no longer goes on offering what it had read from it: the card has to be chosen again, as in the desktop app.
