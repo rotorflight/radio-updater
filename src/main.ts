@@ -595,11 +595,17 @@ async function refreshCard() {
 }
 
 /** Reads the card again after an action that did not finish: the phase of the installation left on it,
- * null for none, undefined if it cannot be read. */
+ * null for none, undefined if it cannot be read. Then no card is chosen any more, as in the desktop app: what the page
+ * knew of it may not hold, and nothing is to be written by it. */
 async function cardAfter() {
   if (!session) return undefined;
   try { await refreshCard(); return session.pending?.phase ?? null; }
-  catch (reason) { openThemes().draw(); notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
+  catch (reason) {
+    session = null;
+    for (const themes of allThemes) themes.cardRead();
+    showCard(); renderPackages();
+    notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined;
+  }
 }
 
 /** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on.
