@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: '3.14'
       # Without a new list the last one is published again; the packages in any case.
-      - run: python tools/theme_index.py || echo "::warning title=Dashboard themes::There is no list of themes in this deployment."
+      - run: python tools/theme_index.py || echo "::warning title=Dashboard themes::A list of themes is missing in this deployment."
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v4

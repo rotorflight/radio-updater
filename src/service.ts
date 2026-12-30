@@ -7,12 +7,12 @@ import { Cancelled } from "./store.js";
 import type { RetryOptions } from "./retry.js";
 import { note, traced } from "./trace.js";
 import { ZipCache } from "./zip-cache.js";
-import { type InstalledTheme, installedThemes, installTheme, removeTheme, type Theme, type ThemeIndex, type ThemeQuestion, themeQuestion, type ThemeRecord, type ThemeSuite } from "./themes.js";
+import { type InstalledTheme, installedThemes, installTheme, removeTheme, type Theme, type ThemeIndex, type ThemeQuestion, themeQuestion, type ThemeRecord, type ThemeSuite, type ThemeSystem, themeSystems } from "./themes.js";
 import { cancelInstallation, installPackage, pendingTransaction, resumeInstallation } from "./transaction.js";
 
 export type CatalogueSource = "github" | "hosted" | "bundled" | "bundled-metadata";
 export interface LoadedCatalogue { catalogue: Catalog; source: CatalogueSource }
-/** `themes`: the dashboard themes on an EdgeTX card by the name of their folder, or why they could not be read. */
+/** `themes`: the dashboard themes on the card by the name of their folder, or why they could not be read. */
 export interface CardSession { label: string; card: CardInfo; pending: Transaction | null; themes?: Map<string, InstalledTheme> | { error: unknown } }
 export interface DesktopUpdater {
   select(): Promise<CardSession | null>;
@@ -59,7 +59,7 @@ export class UpdaterService {
       const pending = card.system === "unknown" ? null : await traced("checking for an unfinished installation", () => pendingTransaction(store));
       go();
       if (pending) note("Unfinished installation found: " + pending.phase);
-      const themes = card.system === "EdgeTX" && !pending ? await installedThemes(store).catch((error: unknown) => ({ error })) : undefined;
+      const themes = card.system !== "unknown" && !pending ? await installedThemes(themeSystems[card.system], store).catch((error: unknown) => ({ error })) : undefined;
       go();
       return { label: store.label, card, pending, themes };
     });
@@ -117,12 +117,12 @@ export class UpdaterService {
   }
 
   // The dashboard themes (themes.ts), which only the page's own access to the card has.
-  async themeQuestion(id: string, shown: ThemeRecord | null): Promise<ThemeQuestion> { return themeQuestion(this.requireStore(), id, shown); }
-  async installTheme(index: ThemeIndex, theme: Theme, suite: ThemeSuite, files: readonly PreparedFile[], agreed: ThemeQuestion, listener: ProgressListener): Promise<void> {
-    await this.locked(() => installTheme(this.requireStore(), index, theme, suite, files, agreed, listener));
+  async themeQuestion(system: ThemeSystem, id: string, shown: ThemeRecord | null): Promise<ThemeQuestion> { return themeQuestion(system, this.requireStore(), id, shown); }
+  async installTheme(system: ThemeSystem, index: ThemeIndex, theme: Theme, suite: ThemeSuite, files: readonly PreparedFile[], agreed: ThemeQuestion, listener: ProgressListener): Promise<void> {
+    await this.locked(() => installTheme(system, this.requireStore(), index, theme, suite, files, agreed, listener));
   }
-  async removeTheme(id: string, agreed: ThemeQuestion, listener: ProgressListener): Promise<void> {
-    await this.locked(() => removeTheme(this.requireStore(), id, agreed, listener));
+  async removeTheme(system: ThemeSystem, id: string, agreed: ThemeQuestion, listener: ProgressListener): Promise<void> {
+    await this.locked(() => removeTheme(system, this.requireStore(), id, agreed, listener));
   }
 
   async cancel(listener: ProgressListener = () => {}, signal?: AbortSignal): Promise<void> {

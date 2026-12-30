@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import threading
+from typing import NamedTuple
 from urllib.error import HTTPError
 from urllib.parse import quote
 
@@ -32,8 +33,22 @@ RECORD, ENTRY = "installed.json", "init.lua"
 STARTS = [ENTRY, "widget.lua"]
 LARGEST = 2 ** 53 - 1  # what a whole number may be in the web page
 MAX_INDEX, MAX_FILES, MAX_BYTES, MAX_RECORD = 8 * 1024 * 1024, 400, 1024 * 1024, 256 * 1024
-CODE = "SCRIPTS/RFSUITE/core"  # where a suite with the theme contract has its code
-NEW_USER, OLD_USER = "SCRIPTS/RFSUITE/user", "SCRIPTS/TOOLS/rfsuite.user"
+NEW_USER, OLD_USER, ETHOS_USER = "SCRIPTS/RFSUITE/user", "SCRIPTS/TOOLS/rfsuite.user", "scripts/rfsuite.user"
+
+
+class ThemeSystem(NamedTuple):
+    """What differs between the themes of the two suites (the web page's ThemeSystem); the rest is one code for both."""
+    name: str  # of the radio system
+    package: str  # the suite they belong to
+    published: str  # the list, <published>.json, and the folder of its files
+    build: str | None  # the file that names a suite built from source; None where its version does
+    english: bool  # a suite that names no language is an English one; else it is not known which one it is
+    announced: bool  # pilots know of them. Else nothing is said while there is none to be had, whatever the reason
+
+
+SYSTEMS = {system.name: system for system in (
+    ThemeSystem("EdgeTX", "edgetx-suite", "themes", "SCRIPTS/RFSUITE/core/build.txt", True, True),
+    ThemeSystem("Ethos", "ethos-suite", "themes-ethos", None, False, False))}
 
 
 # ---- the list
@@ -100,13 +115,14 @@ def validate_index(value):
     return value
 
 
-def suite_on_card(store, installed):
+def suite_on_card(system, store, info):
     """(version, language) of the suite on the card as the web page recognises it. The desktop app knows its own builds
     from source by their record; build.txt ("<16 hex digits>-<version>") names any other build (suiteBuildVersion in
     src/recognise.ts), and such a suite is no published release, whatever number lib/version.lua has."""
-    if not installed or not installed[0]:
+    installed = info["packages"].get(system.package)
+    if not installed or not installed[0] or not system.build:
         return installed
-    stamp = re.fullmatch(r"[0-9a-f]{16}-([0-9][0-9A-Za-z.-]{0,80})", (read_text(store, CODE + "/build.txt") or "").strip())
+    stamp = re.fullmatch(r"[0-9a-f]{16}-([0-9][0-9A-Za-z.-]{0,80})", (read_text(store, system.build) or "").strip())
     number = re.match(r"\d+\.\d+\.\d+", installed[0], re.ASCII)
     if stamp and (stamp[1].startswith(installed[0] + "-") or
                   number and stamp[1].startswith(number[0] + "-") and re.search(r"-[0-9a-f]{12}$", stamp[1])):
@@ -114,10 +130,16 @@ def suite_on_card(store, installed):
     return installed
 
 
+def suite_uncertain(system, info):
+    """Whether not everything about the suite on the card is known, its language for one."""
+    installed = info["packages"].get(system.package)
+    return system.package in info["uncertain"] or bool(installed and not installed[1] and not system.english)
+
+
 def suite_release(index, installed, uncertain=False):
     """The suite on the card among the published releases, None when it is none of them (built from a branch, or not
-    everything about it could be read). `installed`: (version, language) or None; `uncertain`: recognise() says so
-    of it. A number published both as a release and as a snapshot is the release."""
+    everything about it could be read). `installed`: (version, language) or None; `uncertain`: suite_uncertain() of
+    it. A number published both as a release and as a snapshot is the release."""
     if not installed or not installed[0] or uncertain:
         return None
     for tag in ("release/" + installed[0], "snapshot/" + installed[0]):
@@ -204,14 +226,15 @@ class ThemesChanged(ValueError):
         super().__init__("The published themes have changed.")
 
 
-def load_index(address=ADDRESS, stopped=lambda: None):
+def load_index(system, address=ADDRESS, stopped=lambda: None):
     stopped()
-    return validate_index(json.loads(try_again(lambda: fetch(address + "themes.json", MAX_INDEX), ("status.listRetry", {}), stopped)))
+    return validate_index(json.loads(try_again(lambda: fetch(address + system.published + ".json", MAX_INDEX), ("status.listRetry", {}), stopped,
+                                               note if system.announced else debug)))
 
 
-def download(index, theme, folder, file, address=ADDRESS, stopped=lambda: None):
+def download(system, index, theme, folder, file, address=ADDRESS, stopped=lambda: None):
     """One published file of a theme, checked. `folder`: "radio" or "screenshots"."""
-    url = address + "/".join(quote(part) for part in ("themes", index["commit"], theme["id"], folder, *file["path"].split("/")))
+    url = address + "/".join(quote(part) for part in (system.published, index["commit"], theme["id"], folder, *file["path"].split("/")))
     try:
         data = try_again(lambda: fetch(url, file["size"]), ("status.downloadRetry", {"asset": file["path"]}), stopped)
     except HTTPError as error:
@@ -223,7 +246,7 @@ def download(index, theme, folder, file, address=ADDRESS, stopped=lambda: None):
     return data
 
 
-def prepare_theme(index, theme, suite, address=ADDRESS, progress=lambda *_: None, stopped=lambda: None):
+def prepare_theme(system, index, theme, suite, address=ADDRESS, progress=lambda *_: None, stopped=lambda: None):
     """Every file of a theme, checked, with its texts put in: complete before the card is touched."""
     found = theme["suites"].get(suite["tag"]) or {}
     if "texts" not in found:
@@ -237,7 +260,7 @@ def prepare_theme(index, theme, suite, address=ADDRESS, progress=lambda *_: None
             return None
         try:
             stopped()
-            data = download(index, theme, "radio", file, address, stopped)
+            data = download(system, index, theme, "radio", file, address, stopped)
             if file["path"].lower().endswith(".lua"):
                 data = put_texts_in(data, table)
             return dict(path=file["path"], size=len(data), sha256=sha(data), data=data)
@@ -258,9 +281,11 @@ def prepare_theme(index, theme, suite, address=ADDRESS, progress=lambda *_: None
 
 # ---- the card
 
-def themes_folder(store):
-    """The folder RFSuite reads the pilot's themes from, by its own rule (its lib/require.lua): the old user folder
-    while it is there and the new one does not say that the data was moved."""
+def themes_folder(system, store):
+    """The folder RFSuite reads the pilot's themes from: on Ethos always the same, on EdgeTX by its own rule (its
+    lib/require.lua), the old user folder while it is there and the new one does not say that the data was moved."""
+    if system.name == "Ethos":
+        return ETHOS_USER + "/dashboard"
     old = store.kind(OLD_USER) == "directory" and store.kind(NEW_USER + "/moved.txt") != "file"
     return (OLD_USER if old else NEW_USER) + "/dashboard"
 
@@ -315,9 +340,9 @@ def _look_at(store, base, folder):
     return dict(folder=folder, record=record, data=data)
 
 
-def installed_themes(store):
+def installed_themes(system, store):
     """The pilot's themes by the name of their folder in small letters."""
-    base = themes_folder(store)
+    base = themes_folder(system, store)
     if store.kind(base) != "directory":
         return {}
     found = {}
@@ -383,13 +408,13 @@ def _look(store, base, theme):
 CHANGED = "The theme's folder has changed. Read the card again."
 
 
-def theme_question(store, theme, *shown):
+def theme_question(system, store, theme, *shown):
     """What the pilot has to be asked before a theme's folder is replaced or removed: ("own", state) when the updater
     did not install what is there, ("changed", state) when a file of it was changed, added or deleted since, (None,
     state) when it is as the updater left it. `state` stands for the folder and every file in it, the record too: a
     yes is for that and nothing else. None as a whole: there is no theme. `shown`: the record of the installation the
     pilot was shown, None for no such; another one by now is not what was meant."""
-    question, record, _ = _look(store, themes_folder(store), theme)
+    question, record, _ = _look(store, themes_folder(system, store), theme)
     if shown and record != shown[0]:
         raise ValueError(CHANGED)
     return question
@@ -398,26 +423,26 @@ def theme_question(store, theme, *shown):
 class ThemeInstaller:
     """One action on one theme. `progress`: as an Installer's, but nothing here can be cancelled: once it writes, it
     runs to its end."""
-    def __init__(self, policies, store, progress=lambda *_: None):
-        self.installer, self.store, self.progress = Installer(policies, store), store, progress
+    def __init__(self, system, policies, store, progress=lambda *_: None):
+        self.system, self.installer, self.store, self.progress = system, Installer(policies, store), store, progress
 
     def _begin(self, theme, agreed, index=None, suite=None):
         """`index` and `suite`: what an installation was prepared for."""
         if not ID.fullmatch(theme):
             raise ValueError("Invalid theme.")
         card = recognise(self.store) if suite else identify(self.store)
-        if card["system"] != "EdgeTX":
-            raise ValueError("Select the root of a EdgeTX radio card.")
+        if card["system"] != self.system.name:
+            raise ValueError(f"Select the root of a {self.system.name} radio card.")
         if self.installer.pending():
             raise ValueError("Finish or cancel the existing updater transaction first.")
         if suite:  # another updater may have changed it since
-            if "edgetx-suite" in card["uncertain"]:
+            if suite_uncertain(self.system, card):
                 raise ValueError("Not everything about RFSuite on the card could be read. Read the card again.")
-            now = suite_release(index, suite_on_card(self.store, card["packages"].get("edgetx-suite")))
+            now = suite_release(index, suite_on_card(self.system, self.store, card))
             # The card says the version, not whether that was a release or a snapshot.
             if not now or (now["tag"].split("/")[1], now["language"]) != (suite["tag"].split("/")[1], suite["language"]):
                 raise ValueError("RFSuite on the card has changed. Read the card again.")
-        base = themes_folder(self.store)
+        base = themes_folder(self.system, self.store)
         question, record, present = _look(self.store, base, theme)
         # The answer was for what was there when the pilot was asked.
         if question != agreed:

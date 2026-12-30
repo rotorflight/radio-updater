@@ -1177,7 +1177,7 @@ try {
       check(same(await lines(), [EN["themes.noCard"]]) && same(await rows(), ["demo-gauge: 0.9.2 | Example", "demo-later: 2.0.0 | Example", "demo-tiles: 1.1.0 | Example Rotorflight"]) && await panel.locator("input:enabled").count() === 0,
         "without a card one line says so, and none can be ticked");
       check(await page.locator("details.help").count() === 1, "and the page has no fold for them");
-      await page.locator("#tab-ethos").click(); check(await panel.count() === 0, "the Ethos tab does not have them"); await page.locator("#tab-edgetx").click();
+      await page.locator("#tab-ethos").click(); check(await panel.isHidden(), "the Ethos tab does not have them"); await page.locator("#tab-edgetx").click();
       await chooseCard();
       check(same(await lines(), []) && same(await rows(), ["demo-gauge: 0.9.2 | Example; Not tested with 0.3.0 (snapshot) | Partly English", "demo-later: 2.0.0 | Example; Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", "demo-tiles: 1.1.0 | Example Rotorflight"]),
         "each says who publishes it and what does not fit; only the maintained one has the mark, and the pilot's own is not named");
@@ -1360,6 +1360,55 @@ try {
       await publish(known); await loads(); await chooseCard(); check((await lines())[0].startsWith(EN["themes.cardUnreadable"].split("{")[0]) && await panel.locator("input:enabled").count() === 0, "themes on the card that cannot be read are said in one line too");
       check(errors.length === 0, "the themes: no uncaught errors" + errors.join("; "));
       await context.close();
+
+      // Those of RFSuite for Ethos, below that suite and from a list of its own. As long as nobody can have one, the tab says nothing of them.
+      {
+        const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block" });
+        await context.addInitScript(() => { Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: async () => navigator.storage.getDirectory() }); });
+        await context.route("https://api.github.com/**", (route) => route.fulfill({ status: 404, headers: { "Access-Control-Allow-Origin": "*" }, body: "{}" }));
+        const page = await context.newPage(), errors = [], questions = [], own = "scripts/rfsuite.user/dashboard/", now = () => new Date().toISOString().replace(/\.\d+/, "");
+        page.on("pageerror", (error) => errors.push(error.message)); page.on("dialog", async (dialog) => { questions.push(dialog.message()); await dialog.accept(); });
+        const ready = () => page.waitForFunction(() => !document.querySelector("#choose-card").disabled), panel = page.locator("#themes"), activity = () => page.locator("#activity-text").textContent();
+        const publishEthos = (value) => writeFile(path.join(themed, "themes-ethos.json"), JSON.stringify({ ...index, generatedAt: now(), ...value }));
+        // The panel is on the page also while it is hidden, and says when its list has been dealt with.
+        const answered = async (work) => { const asks = page.waitForRequest((request) => request.url().endsWith("/themes-ethos.json")); await work(); await asks; await ready(); await page.locator("#tab-ethos").click(); await page.locator('#themes[aria-busy="false"]').waitFor({ state: "attached" }); };
+        await rm(path.join(themed, "themes-ethos.json"), { force: true });
+        for (const theme of index.themes) await cp(fileURLToPath(new URL("./themes/repository/themes/" + theme.id, import.meta.url)), path.join(themed, "themes-ethos", index.commit, theme.id), { recursive: true });
+        await publish({ ...index, generatedAt: now() });
+        await answered(() => page.goto("http://127.0.0.1:" + site.address().port + "/"));
+        await seed(page, { "sdcard.cpuid": "marker", "radio.bin": "radio", "scripts/other/main.lua": "other app", "scripts/rfsuite.user/settings.ini": "pilot settings", "scripts/rfsuite/main.lua": 'local version = {major = 0, minor = 3, revision = 0, suffix = ""}',
+          "scripts/rfsuite/audio/en/beep.wav": "beep", "scripts/rfsuite/audio/de/beep.wav": "piep" });
+        const choose = async () => { await page.locator("#choose-card").click(); await waitOperation(page); };
+        // The list of the EdgeTX themes, which is there, says one line each time it is asked for; that is all there is of themes in the log.
+        let asked = 1; const quiet = async (name) => {
+          const line = EN["themes.count"].replace("{count}", index.themes.length);
+          await page.waitForFunction(([line, times]) => document.querySelector("#activity-text").textContent.split(line).length > times, [line, asked]);
+          check(await panel.isHidden() && !/theme/i.test(await page.locator("#packages").innerText()) &&
+          same((await activity()).split("\n").filter((line) => /theme/i.test(line)).map((one) => one.endsWith(line)), Array(asked).fill(true)) && !(await activity()).includes(EN["status.listRetry"].split("{")[0]), "Ethos, " + name + ": nothing is said of themes");
+        };
+        await quiet("no list and no card");
+        await page.route("**/themes-ethos.json", (route) => route.abort()); await answered(() => page.locator("#refresh-catalog").click()); asked++; await quiet("no connection"); await page.unroute("**/themes-ethos.json");
+        await page.locator("#tab-edgetx").click(); check(await panel.isVisible() && await panel.evaluate((element) => element.previousElementSibling.dataset.package === "edgetx-suite"), "while those of the other tab are there"); await page.locator("#tab-ethos").click();
+        await choose(); await quiet("no list");
+        for (const [name, value] of [["an empty list", { themes: [] }], ["no release that can show one", { suites: index.suites.map((suite) => ({ ...suite, contract: 0 })) }], ["none that a release can show", { themes: index.themes.filter((theme) => theme.contract > 1) }],
+          ["none with all its texts", { themes: index.themes.map((theme) => ({ ...theme, suites: Object.fromEntries(Object.keys(theme.suites).map((tag) => [tag, { missing: ["widgets.x"] }])) })) }]]) {
+          await publishEthos(value); await answered(() => page.locator("#refresh-catalog").click()); asked++; await quiet(name);
+        }
+        await publishEthos({}); await answered(() => page.locator("#refresh-catalog").click()); await panel.locator(".theme-row").first().waitFor();
+        check(await panel.evaluate((element) => element.previousElementSibling.dataset.package === "ethos-suite") && await page.locator("#themes").count() === 1, "with a list they stand right below RFSuite for Ethos");
+        check(await panel.locator("img").first().evaluate(async (image) => { await image.decode(); return image.src.includes("/themes-ethos/") && image.naturalWidth > 0; }), "with pictures from their own folder");
+        const suite = page.locator('[data-package="ethos-suite"] .package-head input'); if (await suite.isChecked()) await suite.uncheck();
+        await panel.locator('[data-theme="demo-tiles"] input').check(); await page.locator("#install-selected").click(); await waitOperation(page);
+        const said = await page.locator("#result").textContent(), record = JSON.parse(await read(page, own + "demo-tiles/installed.json"));
+        check(questions.at(-1).startsWith("Install theme Demo Tiles 1.1.0 (demo-tiles) on ") && said.startsWith("Themes installed: Demo Tiles 1.1.0 (demo-tiles). Choose one on the radio in RFSuite: System > Settings > Dashboard > Themes."), "a theme alone is installed, and named with its folder: " + said);
+        check(record.language === "de" && record.state === "installed" && (await read(page, own + "demo-tiles/preflight.lua")).includes("SPANNUNG") && await read(page, "scripts/rfsuite.user/settings.ini") === "pilot settings", "in the language of the suite, beside the pilot's settings");
+        await page.locator("#tab-edgetx").click(); check(await page.locator("#themes").count() === 0, "none on the other tab, whose packages are not for this card");
+        await page.locator("#tab-ethos").click();
+        await panel.locator('[data-theme="demo-tiles"]').getByRole("button", { name: EN["themes.remove"] }).click(); await waitOperation(page);
+        check(await read(page, own + "demo-tiles/init.lua") === null && await read(page, "scripts/rfsuite.user/settings.ini") === "pilot settings", "and is removed again");
+        check(errors.length === 0, "the themes on Ethos: no uncaught errors" + errors.join("; "));
+        await context.close();
+      }
     } finally { await new Promise((resolve) => site.close(resolve)); }
   } finally { await rm(themed, { recursive: true, force: true }); }
   console.log(channel + ": " + checks + " UI checks passed (OPFS only).");

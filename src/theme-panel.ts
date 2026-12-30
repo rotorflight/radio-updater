@@ -1,13 +1,15 @@
-// The dashboard themes, right below RFSuite for EdgeTX: each with a tick like a package, and in a dialog what there is
+// The dashboard themes, right below their suite, one panel for each of the two: each with a tick like a package, and in a dialog what there is
 // to know about one. The button that installs the packages installs the ticked themes behind them (main.ts). The list
 // comes beside the catalogue and nothing waits for it. The desktop app's is standalone/theme_panel.py.
 import type { CardSession, UpdaterService } from "./service.js";
 import type { Progress } from "./model.js";
 import { language, t } from "./i18n.js";
-import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, themeNews, themeOffer, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, ThemesChanged } from "./themes.js";
+import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged } from "./themes.js";
 import { versionLabel } from "./selection.js";
 import { channelForTag } from "./catalog.js";
 import { Cancelled } from "./store.js";
+import { policyFor } from "./policies.js";
+import { debug } from "./trace.js";
 
 /** A list older than this says that newer themes may be missing: the page is built every day. */
 const OLD_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -54,8 +56,9 @@ export class ThemePanel {
   /** The suite the panel was drawn for. */
   private drawnFor = "";
 
-  constructor(private readonly page: Page) {
-    this.panel.id = "themes"; this.panel.setAttribute("aria-labelledby", "themes-title");
+  constructor(readonly system: ThemeSystem, private readonly page: Page) {
+    this.panel.id = "themes"; // one of them is on the page, below the suite of the open tab
+    this.panel.setAttribute("aria-labelledby", "themes-title");
   }
 
   enable(): void {
@@ -67,25 +70,31 @@ export class ThemePanel {
     if (chosen) this.ticks.clear();
     this.close();
     const themes = this.page.session()?.themes;
-    if (themes && !(themes instanceof Map)) this.page.log(this.unreadable);
+    if (this.cardReady() && themes && !(themes instanceof Map)) this.say(this.unreadable);
     for (const { folder, record } of this.installed.values()) if (record && record.state !== "installed") this.page.log(t("themes.incomplete", { name: record.name || folder }));
   }
 
-  private get installed(): Map<string, InstalledTheme> { const themes = this.page.session()?.themes; return themes instanceof Map ? themes : new Map(); }
+  private get installed(): Map<string, InstalledTheme> { const themes = this.cardReady() && this.page.session()!.themes; return themes instanceof Map ? themes : new Map(); }
   /** Why the themes on the card could not be read. */
-  private get unreadable(): string { const themes = this.page.session()?.themes; return !themes || themes instanceof Map ? "" : t("themes.cardUnreadable", { error: this.page.errorText(themes.error) }); }
-  private edgetx(): boolean { const session = this.page.session(); return session?.card.system === "EdgeTX" && !session.pending; }
+  private get unreadable(): string { const themes = this.cardReady() && this.page.session()!.themes; return !themes || themes instanceof Map ? "" : t("themes.cardUnreadable", { error: this.page.errorText(themes.error) }); }
+  private cardReady(): boolean { const session = this.page.session(); return session?.card.system === this.system.name && !session.pending; }
+  /** Pilots do not know of these themes yet, there is none that a published suite can show, and none on the card. */
+  private get silent(): boolean {
+    return !this.system.announced && ![...this.installed.values()].some(({ record }) => record) && !this.index?.themes.some((theme) => this.index!.suites.some(({ tag, contract }) => contract >= theme.contract && theme.suites[tag]?.texts));
+  }
+  /** In the activity log, or in the debug log alone. */
+  private say(line: string): void { if (this.silent) debug(line); else this.page.log(line); }
   /** Asked for with the catalogue; nothing waits for it, and without it a line stands in its place. */
   async load(): Promise<void> {
     if (this.loading) return;
     this.loading = true; this.failure = ""; this.index = null;
     this.close(); this.draw(); // a dialog shows what the old list says
     try {
-      this.index = await loadThemeIndex(this.page.base, { retrying: (error, attempt, tries) => this.page.log(t("status.listRetry", { error: this.page.errorText(error), attempt, tries })) });
-      this.page.log(t("themes.count", { count: this.index.themes.length }));
+      this.index = await loadThemeIndex(this.system, this.page.base, { retrying: (error, attempt, tries) => this.say(t("status.listRetry", { error: this.page.errorText(error), attempt, tries })) });
+      this.say(t("themes.count", { count: this.index.themes.length }));
     } catch (error) {
       this.failure = this.page.errorText(error);
-      this.page.log(t("themes.failed", { error: this.failure }));
+      this.say(t("themes.failed", { error: this.failure }));
     }
     this.loading = false;
     this.draw(); this.page.chosen(); // an update is ticked
@@ -93,19 +102,19 @@ export class ThemePanel {
 
   /** The suite the themes are for: the one that is ticked, else the one on the card. */
   private suite(): ThemeSuite | null {
-    if (!this.index || !this.edgetx() || this.unreadable) return null;
+    if (!this.index || !this.cardReady() || this.unreadable) return null;
     const planned = this.page.planned(), found = planned && this.index.suites.find((suite) => suite.tag === planned.tag);
-    return planned ? found ? { ...found, language: planned.language } : null : suiteRelease(this.index, this.page.session()!.card.packages.find((entry) => entry.id === "edgetx-suite"));
+    return planned ? found ? { ...found, language: planned.language } : null : suiteRelease(this.index, suiteOnCard(this.system, this.page.session()!.card));
   }
   /** Why no theme can be installed on this card, "" when one can. */
   private reason(): string {
     const session = this.page.session();
     if (!session) return t("themes.noCard");
     if (session.pending) return t("reason.pending");
-    if (session.card.system !== "EdgeTX") return t("reason.unknownCard");
+    if (session.card.system !== this.system.name) return t("reason.unknownCard");
     if (this.unreadable) return this.unreadable;
-    const suite = session.card.packages.find((entry) => entry.id === "edgetx-suite"), planned = this.page.planned();
-    if (!planned && !suite) return t("themes.noSuite");
+    const suite = suiteOnCard(this.system, session.card), planned = this.page.planned();
+    if (!planned && !suite) return t("themes.noSuite", { suite: policyFor(this.system.suite).name });
     if (!planned && suite!.uncertain) return t("themes.uncertainSuite");
     const found = this.suite(), version = (planned ?? suite!).version ?? t("packages.unknown");
     return !found ? t("themes.otherSuite", { version }) : found.contract ? "" : t("themes.oldSuite", { version });
@@ -129,6 +138,8 @@ export class ThemePanel {
     this.drawnFor = JSON.stringify(suite);
     const title = make("h3", "", t("themes.title")), shown = this.themes(), list = make("div", "theme-list");
     title.id = "themes-title"; panel.replaceChildren(title);
+    panel.ariaBusy = String(this.loading);
+    if (panel.hidden = this.silent) return;
     const line = (text: string, look = "muted") => { if (text) panel.append(make("p", look, text)); };
     if (!this.index) line(this.failure ? t("themes.failed", { error: this.failure }) : t("themes.loading"));
     else {
@@ -239,7 +250,7 @@ export class ThemePanel {
   private picture(theme: Theme, at: number, alt = ""): HTMLImageElement {
     const image = make("img", "theme-picture"), file = theme.pictures[at]!;
     image.loading = "lazy"; image.alt = alt;
-    image.src = new URL(["themes", this.index!.commit, theme.id, "screenshots", file.path].join("/"), this.page.base).href;
+    image.src = new URL([this.system.published, this.index!.commit, theme.id, "screenshots", file.path].join("/"), this.page.base).href;
     return image;
   }
   private button(text: string, work: () => void, look = "secondary"): HTMLButtonElement {
@@ -260,9 +271,13 @@ export class ThemePanel {
   selected(): Shown[] { return !this.panel.isConnected ? [] : this.themes().filter((shown) => this.isTicked(shown)); }
   /** What is on the card for a theme as the pilot is asked, and what has to be said before a yes. */
   private async ask({ id, name, record }: Shown): Promise<{ question: ThemeQuestion; warning: string[] }> {
-    const question = await this.page.service.themeQuestion(id, record);
+    const question = await this.page.service.themeQuestion(this.system, id, record);
     return { question, warning: question?.kind ? [t(question.kind === "own" ? "themes.confirmOwn" : "themes.confirmChanged", { id, name })] : [] };
   }
+  /** As the pilot finds it again: RFSuite for Ethos lists a theme by its folder. */
+  private named({ id, name, theme }: Shown): string { return name + " " + theme!.version + (this.system.name === "Ethos" ? " (" + id + ")" : ""); }
+  /** What is said of those that were installed. */
+  installedText(list: string): string { return this.system.name === "Ethos" ? t("themes.installedEthos", { list }) : t("themes.installed", { list }); }
   private notInstalled(name: string, error: unknown): string {
     return t("themes.notInstalled", { name, error: error instanceof ThemesChanged ? t("themes.changed") : this.page.errorText(error) });
   }
@@ -274,7 +289,7 @@ export class ThemePanel {
     for (const shown of this.selected()) {
       try {
         const { question, warning } = await this.ask(shown);
-        asked.push({ shown, question }); run.warnings.push(...warning); run.names.push(shown.name + " " + shown.theme!.version);
+        asked.push({ shown, question }); run.warnings.push(...warning); run.names.push(this.named(shown));
       } catch (error) { run.failed.push(this.notInstalled(shown.name, error)); }
     }
     run.install = async () => {
@@ -282,9 +297,9 @@ export class ThemePanel {
       for (const [at, { shown: { id, name, theme }, question }] of asked.entries()) {
         try {
           stopped();
-          const files = await prepareTheme(this.page.base, index, theme!, suite, (event) => { this.page.progress(event); stopped(); }, { resuming: stopped });
+          const files = await prepareTheme(this.system, this.page.base, index, theme!, suite, (event) => { this.page.progress(event); stopped(); }, { resuming: stopped });
           stopped();
-          await this.page.service.installTheme(index, theme!, suite, files, question, (event) => this.page.progress(event));
+          await this.page.service.installTheme(this.system, index, theme!, suite, files, question, (event) => this.page.progress(event));
           run.done.push(run.names[at]!); this.ticks.delete(id);
         } catch (error) {
           if (error instanceof Cancelled) { run.left = run.names.slice(at); return; }
@@ -302,7 +317,7 @@ export class ThemePanel {
       if (signal.aborted) throw new Cancelled("Removing theme", false);
       if (!window.confirm([...warning, t("themes.confirmRemove", { name, card: this.page.session()!.label })].join("\n\n"))) return;
       this.close(); this.page.committed();
-      await this.page.service.removeTheme(id, question, (event) => this.page.progress(event));
+      await this.page.service.removeTheme(this.system, id, question, (event) => this.page.progress(event));
       this.ticks.delete(id);
       await this.page.finished(t("themes.removed", { name }), t("themes.done"));
     }).then(() => { if (document.activeElement === document.body) (this.panel.querySelector<HTMLElement>(`[data-focus="open-${id}"]`) ?? this.panel.querySelector<HTMLElement>(".theme-open"))?.focus({ preventScroll: true }); }); // the button was off meanwhile

@@ -18,6 +18,7 @@ import { PageUpdate } from "./page-update.js";
 import { examineLocalZip, type LocalZip, LocalZipError } from "./local.js";
 import { UNKNOWN_VERSION } from "./catalog.js";
 import { ThemePanel, type ThemeRun } from "./theme-panel.js";
+import { type ThemeSystem, themeSystems } from "./themes.js";
 import { changelogPage, notesFor, releasePage } from "./release-notes.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -270,16 +271,19 @@ document.addEventListener("visibilitychange", () => {
 });
 const fileSize = (size: number) => (size / (1024 * 1024)).toFixed(1) + " MiB";
 
-/** The dashboard themes, below their suite. */
-const SUITE: PackageId = "edgetx-suite";
-const themes = new ThemePanel({
+/** The dashboard themes of a system, below their suite. */
+const themePanel = (system: ThemeSystem) => new ThemePanel(system, {
   service, base, session: () => session, busy: () => busy, progress, log: logActivity, errorText,
-  planned: () => { const choice = choices.get(SUITE); return choice?.checked && compatible(SUITE) ? choice.release : null; },
+  planned: () => { const choice = choices.get(system.suite); return choice?.checked && compatible(system.suite) ? choice.release : null; },
   chosen: () => updateAvailability(),
   run: (work) => runAction(work, true),
   committed: () => { committed = true; showActionBar(); },
   finished: async (message, state) => { await refreshCard(); finishProgress(state); result(message); }
 });
+const themePanels: Record<SystemTab, ThemePanel> = { EdgeTX: themePanel(themeSystems.EdgeTX), Ethos: themePanel(themeSystems.Ethos) };
+const allThemes = Object.values(themePanels);
+/** Those of the open tab. */
+const openThemes = () => themePanels[systemTab];
 
 function packageReleases(id: PackageId): Release[] {
   return (catalogue?.releases ?? []).filter((release) => release.packageId === id);
@@ -352,7 +356,7 @@ function showCard() {
 }
 
 function updateAvailability() {
-  showActionBar(); showAdvice(); themes.enable();
+  showActionBar(); showAdvice(); for (const themes of allThemes) themes.enable();
   button("choose-card").disabled = busy || !service.supported;
   button("refresh-catalog").disabled = busy;
   const clear = document.getElementById("clear-cache") as HTMLButtonElement | null; // not in an older cached page
@@ -362,7 +366,7 @@ function updateAvailability() {
   button("switch-ethos").disabled = busy;
   // A card chosen during an action still opens its own tab (selectTab is not a click).
   for (const tab of [...tabButtons(), ...rowButtons("source-tabs")]) tab.disabled = busy;
-  const ticked = [...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id)) || themes.selected().length > 0;
+  const ticked = [...choices].some(([id, choice]) => choice.checked && compatible(id) && onTab(id)) || openThemes().selected().length > 0;
   const reason = !service.supported ? "reason.unsupported" : installReason({ card: session?.card.system ?? null, tab: systemTab, pending: !!session?.pending,
     offline: catalogueSource === "bundled-metadata", ticked, ready: ticked });
   button("install-selected").disabled = busy || !!reason;
@@ -424,7 +428,7 @@ function showStanding(status: HTMLElement, installed: InstalledPackage, found: S
 
 function renderPackages() {
   const list = el("packages"); list.replaceChildren();
-  const place = (row: HTMLElement) => { list.append(row); if (row.dataset.package === SUITE && !service.desktop) list.append(themes.panel); };
+  const place = (row: HTMLElement) => { list.append(row); if (!service.desktop && row.dataset.package === openThemes().system.suite) list.append(openThemes().panel); };
   const ids = Object.keys(policies) as PackageId[];
   if (session && session.card.system !== "unknown" && session.card.system !== systemTab) {
     const other = document.createElement("p"); other.className = "muted"; other.id = "other-card";
@@ -530,7 +534,7 @@ function renderPackages() {
     if (includeTest) row.append(developmentNote());
     place(row);
   }
-  themes.draw();
+  for (const themes of allThemes) themes.draw();
   updateAvailability();
 }
 
@@ -585,7 +589,7 @@ async function refreshCard() {
   if (session) {
     el("progress-label").textContent = t("card.reading"); el("progress-file").textContent = "";
     session = await service.inspect();
-    themes.cardRead();
+    for (const themes of allThemes) themes.cardRead();
   }
   showCard(); renderPackages();
 }
@@ -595,7 +599,7 @@ async function refreshCard() {
 async function cardAfter() {
   if (!session) return undefined;
   try { await refreshCard(); return session.pending?.phase ?? null; }
-  catch (reason) { themes.draw(); notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
+  catch (reason) { openThemes().draw(); notice(t("status.cardUnreadable", { error: errorText(reason) }), true); return undefined; }
 }
 
 /** `onCard`: an action on the card, which the pilot can cancel and which keeps the screen on.
@@ -677,7 +681,7 @@ function downloadZip(release: Release, signal?: AbortSignal, written = false) {
 
 async function installSelected(signal: AbortSignal) {
   const selected = [...choices].filter(([id, choice]) => compatible(id) && onTab(id) && choice.checked).map(([, choice]) => choice.release);
-  const chosen = themes.selected().length ? await themes.prepare(signal) : null;
+  const themes = openThemes(), chosen = themes.selected().length ? await themes.prepare(signal) : null;
   if (!selected.length && !chosen?.names.length) throw new Error(chosen?.failed.join("\n\n") || t("error.selectPackage"));
   themesBehind = chosen;
   if (signal.aborted) throw new Cancelled(t("status.downloading"), false);
@@ -704,7 +708,7 @@ async function installSelected(signal: AbortSignal) {
     view.clear(); themesBehind = null; // the steps are those of a package, and the themes say themselves what came of them
     await chosen.install(); await cardAfter(); // what came of it is said also where the card is gone
     const { done, left, failed } = chosen;
-    if (done.length) said.push(t("themes.installed", { list: done.join(", ") }));
+    if (done.length) said.push(themes.installedText(done.join(", ")));
     if (left.length) said.unshift(t("themes.cancelled", { list: left.join(", ") }));
     if (left.length || failed.length) { finishProgress(t("status.stopped")); result([...failed, ...said].join("\n\n"), failed.length > 0); return; }
   }
@@ -805,14 +809,14 @@ button("choose-card").addEventListener("click", () => void runAction(async (sign
   try { chosen = await service.select(signal); }
   finally { el("progress-label").textContent = t("status.ready"); }
   if (chosen) {
-    session = chosen; choices.clear(); takenAway.clear(); themes.cardRead(true);
+    session = chosen; choices.clear(); takenAway.clear(); for (const themes of allThemes) themes.cardRead(true);
     ethosSwitched = false;
     showEthosState(null);
     if (chosen.card.system === "EdgeTX" || chosen.card.system === "Ethos") selectTab(chosen.card.system, true);
     showCard(); renderPackages(); checkDrive();
   }
 }, true));
-button("refresh-catalog").addEventListener("click", () => { void themes.load(); void runAction(loadCatalogue); });
+button("refresh-catalog").addEventListener("click", () => { for (const themes of allThemes) void themes.load(); void runAction(loadCatalogue); });
 document.getElementById("clear-cache")?.addEventListener("click", () => void runAction(async () => { await service.clearZips(); result(t("status.cacheCleared")); }));
 input("include-test").addEventListener("change", () => {
   try { localStorage.setItem(INCLUDE_TEST_KEY, input("include-test").checked ? "1" : "0"); } catch { /* not remembered */ }
@@ -980,7 +984,7 @@ try {
   }
 } catch (error) { console.error(error); }
 void runAction(loadCatalogue);
-if (!service.desktop) void themes.load();
+if (!service.desktop) for (const themes of allThemes) void themes.load();
 void loadDesktopRelease();
 // Installable as an app; the worker keeps its own copy of the catalogue for offline use.
 if ("serviceWorker" in navigator && window.isSecureContext) {

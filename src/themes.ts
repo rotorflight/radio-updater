@@ -6,7 +6,7 @@
 // so the record (installed.json) says "installing" first, init.lua is removed before anything else changes and
 // comes back last (and widget.lua beside it, see STARTS). An installation cut short leaves a folder the updater knows as its own and unfinished;
 // installing the theme again finishes it. Nothing outside the theme's own folder is written or removed.
-import type { CardStore, Entry, FileRecord, InstalledPackage, PreparedFile, ProgressListener } from "./model.js";
+import type { CardInfo, CardStore, Entry, FileRecord, InstalledPackage, PackageId, PreparedFile, ProgressListener, RadioSystem } from "./model.js";
 import { limited, type RetryOptions, tryAgain } from "./retry.js";
 import { readResponse, tagPattern } from "./catalog.js";
 import { encoder, isHash, sha256 } from "./hash.js";
@@ -40,6 +40,22 @@ export interface ThemeIndex { format: 1; generatedAt: string; commit: string; th
 export interface ThemeRecord { format: 1; state: "installing" | "installed"; id: string; name: string; version: string; commit: string; suite: string; language: string; files: FileRecord[];
   /** While it is installing: the files that were there before and are not of this version. */
   before?: FileRecord[] }
+/** What differs between the themes of the two suites (the desktop app's ThemeSystem); the rest is one code for both. */
+export interface ThemeSystem {
+  name: RadioSystem;
+  /** The suite they belong to. */
+  suite: PackageId;
+  /** The list, <published>.json, and the folder of its files. */
+  published: string;
+  /** A suite that names no language is an English one; else it is not known which one it is. */
+  english: boolean;
+  /** Pilots know of them. Else nothing is said while there is none to be had, whatever the reason. */
+  announced: boolean;
+}
+export const themeSystems: Record<RadioSystem, ThemeSystem> = {
+  EdgeTX: { name: "EdgeTX", suite: "edgetx-suite", published: "themes", english: true, announced: true },
+  Ethos: { name: "Ethos", suite: "ethos-suite", published: "themes-ethos", english: false, announced: false }
+};
 /** RFSuite on the card, as a published release. */
 export interface ThemeSuite { tag: string; contract: number; language: string }
 /** A folder among the pilot's themes; without a record it is the pilot's own. */
@@ -56,7 +72,7 @@ const STARTS = [ENTRY, "widget.lua"];
 // A byte order mark stays what it is, as in the desktop app.
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const maxIndexBytes = 8 * 1024 * 1024, maxFiles = 400, maxBytes = 1024 * 1024, maxRecordBytes = 256 * 1024;
-const NEW_USER = "SCRIPTS/RFSUITE/user", OLD_USER = "SCRIPTS/TOOLS/rfsuite.user";
+const NEW_USER = "SCRIPTS/RFSUITE/user", OLD_USER = "SCRIPTS/TOOLS/rfsuite.user", ETHOS_USER = "scripts/rfsuite.user";
 
 // ---- the list
 
@@ -102,6 +118,11 @@ export function validateThemeIndex(value: unknown): ThemeIndex {
   return value as unknown as ThemeIndex;
 }
 
+/** The suite on the card as it was recognised; without its language not everything about it is known. */
+export function suiteOnCard(system: ThemeSystem, card: Pick<CardInfo, "packages">): InstalledPackage | undefined {
+  const found = card.packages.find((entry) => entry.id === system.suite);
+  return found && !found.language && !system.english ? { ...found, uncertain: true } : found;
+}
 /** The suite on the card among the published releases, null when it is none of them (built from a branch, or not
  * everything about it could be read). A number published both as a release and as a snapshot is the release. */
 export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage, "version" | "language" | "uncertain"> | undefined): ThemeSuite | null {
@@ -170,14 +191,14 @@ const silentAfterMs = 20_000, DOWNLOADS = 6;
 /** What was published when the list was loaded is no longer there: the list has to be loaded again. */
 export class ThemesChanged extends Error { constructor() { super("The published themes have changed."); this.name = "ThemesChanged"; } }
 
-export async function loadThemeIndex(base: URL, options: RetryOptions = {}): Promise<ThemeIndex> {
+export async function loadThemeIndex(system: ThemeSystem, base: URL, options: RetryOptions = {}): Promise<ThemeIndex> {
   return tryAgain(() => limited(silentAfterMs, async (signal, alive) => {
-    const response = await fetch(new URL("themes.json", base), { cache: "no-store", signal });
+    const response = await fetch(new URL(system.published + ".json", base), { cache: "no-store", signal });
     return validateThemeIndex(JSON.parse(decoder.decode(await readResponse(response, maxIndexBytes, alive))));
   }), options);
 }
-async function published(base: URL, index: ThemeIndex, theme: Theme, file: FileRecord, options: RetryOptions): Promise<Uint8Array> {
-  const url = new URL(["themes", index.commit, theme.id, "radio", ...file.path.split("/")].map(encodeURIComponent).join("/"), base);
+async function published(system: ThemeSystem, base: URL, index: ThemeIndex, theme: Theme, file: FileRecord, options: RetryOptions): Promise<Uint8Array> {
+  const url = new URL([system.published, index.commit, theme.id, "radio", ...file.path.split("/")].map(encodeURIComponent).join("/"), base);
   return tryAgain(() => limited(silentAfterMs, async (signal, alive) => {
     const response = await fetch(url, { signal });
     if (response.status === 404) throw new ThemesChanged();
@@ -188,7 +209,7 @@ async function published(base: URL, index: ThemeIndex, theme: Theme, file: FileR
 }
 
 /** Every file of a theme, checked, with its texts put in: complete before the card is touched. */
-export async function prepareTheme(base: URL, index: ThemeIndex, theme: Theme, suite: ThemeSuite, listener: ProgressListener = () => {}, options: RetryOptions = {}): Promise<PreparedFile[]> {
+export async function prepareTheme(system: ThemeSystem, base: URL, index: ThemeIndex, theme: Theme, suite: ThemeSuite, listener: ProgressListener = () => {}, options: RetryOptions = {}): Promise<PreparedFile[]> {
   const found = theme.suites[suite.tag];
   if (!found?.texts) throw new Error("A text of the theme is missing.");
   const table = found.texts[themeLanguage(found, suite.language)]!, files = new Array<PreparedFile>(theme.files.length);
@@ -198,7 +219,7 @@ export async function prepareTheme(base: URL, index: ThemeIndex, theme: Theme, s
     while (!first && next < files.length) {
       const at = next++, file = theme.files[at]!;
       try {
-        const original = await published(base, index, theme, file, options), bytes = file.path.toLowerCase().endsWith(".lua") ? putTextsIn(original, table) : original;
+        const original = await published(system, base, index, theme, file, options), bytes = file.path.toLowerCase().endsWith(".lua") ? putTextsIn(original, table) : original;
         files[at] = { path: file.path, size: bytes.length, sha256: await sha256(bytes), bytes };
         if (!first) listener({ phase: "Downloading theme", done: ++done, total: files.length, detail: file.path });
       } catch (error) { first ??= { error }; }
@@ -213,9 +234,10 @@ export async function prepareTheme(base: URL, index: ThemeIndex, theme: Theme, s
 
 // ---- the card
 
-/** The folder RFSuite reads the pilot's themes from, by its own rule (its lib/require.lua): the old user folder
- * while it is there and the new one does not say that the data was moved. */
-export async function themesFolder(store: CardStore): Promise<string> {
+/** The folder RFSuite reads the pilot's themes from: on Ethos always the same, on EdgeTX by its own rule (its
+ * lib/require.lua), the old user folder while it is there and the new one does not say that the data was moved. */
+export async function themesFolder(system: ThemeSystem, store: CardStore): Promise<string> {
+  if (system.name === "Ethos") return ETHOS_USER + "/dashboard";
   const old = await store.kind(OLD_USER, "directory") === "directory" && await store.kind(NEW_USER + "/moved.txt") !== "file";
   return (old ? OLD_USER : NEW_USER) + "/dashboard";
 }
@@ -244,9 +266,9 @@ async function lookAt(store: CardStore, base: string, folder: string): Promise<F
   return { folder, record, bytes };
 }
 /** The pilot's themes by the name of their folder in small letters. */
-export async function installedThemes(store: CardStore): Promise<Map<string, InstalledTheme>> {
+export async function installedThemes(system: ThemeSystem, store: CardStore): Promise<Map<string, InstalledTheme>> {
   return inOperation(store, async () => {
-    const base = await themesFolder(store), found = new Map<string, InstalledTheme>();
+    const base = await themesFolder(system, store), found = new Map<string, InstalledTheme>();
     if (await store.kind(base, "directory") !== "directory") return found;
     for (const entry of await store.list(base)) {
       if (entry.kind !== "directory" || entry.name.startsWith(".")) continue;
@@ -285,9 +307,9 @@ function leftByTheSystem(path: string, known: ReadonlySet<string>, there: Readon
 export type ThemeQuestion = { kind: "own" | "changed" | null; state: string } | null;
 const CHANGED = "The theme's folder has changed. Read the card again.";
 /** `shown`: the record of the installation the pilot was shown; another one by now is not what was meant. */
-export async function themeQuestion(store: CardStore, id: string, shown?: ThemeRecord | null): Promise<ThemeQuestion> {
+export async function themeQuestion(system: ThemeSystem, store: CardStore, id: string, shown?: ThemeRecord | null): Promise<ThemeQuestion> {
   return inOperation(store, async () => {
-    const { question, record } = await look(store, await themesFolder(store), id);
+    const { question, record } = await look(store, await themesFolder(system, store), id);
     if (shown !== undefined && JSON.stringify(record) !== JSON.stringify(shown)) throw new Error(CHANGED);
     return question;
   });
@@ -326,19 +348,19 @@ async function look(store: CardStore, base: string, id: string): Promise<Look> {
 }
 
 /** `made`: the list and the suite an installation was prepared for. */
-async function begin(store: CardStore, id: string, agreed: ThemeQuestion, made?: { index: ThemeIndex; suite: ThemeSuite }): Promise<{ root: string; record: ThemeRecord | null; present: FileRecord[] }> {
+async function begin(system: ThemeSystem, store: CardStore, id: string, agreed: ThemeQuestion, made?: { index: ThemeIndex; suite: ThemeSuite }): Promise<{ root: string; record: ThemeRecord | null; present: FileRecord[] }> {
   if (!ID.test(id)) throw new Error("Invalid theme.");
   const card = await (made ? recognise(store) : identify(store));
-  if (card.system !== "EdgeTX") throw new Error("Select the root of a EdgeTX radio card.");
+  if (card.system !== system.name) throw new Error("Select the root of a " + system.name + " radio card.");
   if (await pendingTransaction(store)) throw new Error("Finish or cancel the existing updater transaction first.");
   if (made) { // another updater may have changed it since
-    const installed = card.packages.find((entry) => entry.id === "edgetx-suite"), suite = suiteRelease(made.index, installed);
+    const installed = suiteOnCard(system, card), suite = suiteRelease(made.index, installed);
     if (installed?.uncertain) throw new Error("Not everything about RFSuite on the card could be read. Read the card again.");
     // The card says the version, not whether that was a release or a snapshot.
     const version = (one: ThemeSuite | null) => one?.tag.slice(one.tag.indexOf("/") + 1);
     if (version(suite) !== version(made.suite) || suite!.language !== made.suite.language) throw new Error("RFSuite on the card has changed. Read the card again.");
   }
-  const base = await themesFolder(store), { question, record, present } = await look(store, base, id);
+  const base = await themesFolder(system, store), { question, record, present } = await look(store, base, id);
   // The answer was for what was there when the pilot was asked.
   if (question?.state !== agreed?.state) throw new Error(CHANGED);
   return { root: base + "/" + id, record, present };
@@ -368,10 +390,10 @@ async function writeRecord(store: CardStore, root: string, record: ThemeRecord) 
 }
 
 /** `agreed`: what themeQuestion() gave before the pilot said yes. Once it writes it runs to its end. */
-export async function installTheme(store: CardStore, index: ThemeIndex, theme: Theme, suite: ThemeSuite, files: readonly PreparedFile[], agreed: ThemeQuestion,
+export async function installTheme(system: ThemeSystem, store: CardStore, index: ThemeIndex, theme: Theme, suite: ThemeSuite, files: readonly PreparedFile[], agreed: ThemeQuestion,
     listener: ProgressListener = () => {}): Promise<void> {
   return inOperation(store, () => traced("installing theme " + theme.id, async () => {
-    const { root, present } = await begin(store, theme.id, agreed, { index, suite });
+    const { root, present } = await begin(system, store, theme.id, agreed, { index, suite });
     checkUniquePaths(files.map((file) => file.path));
     for (const file of files) validPath(root + "/" + file.path);
     const record: ThemeRecord = { format: 1, state: "installing", id: theme.id, name: theme.name, version: theme.version, commit: index.commit, suite: suite.tag,
@@ -396,10 +418,10 @@ export async function installTheme(store: CardStore, index: ThemeIndex, theme: T
 
 /** Removes a theme the updater installed; its record goes last, so a removal cut short is known as unfinished and
  * can be done again. */
-export async function removeTheme(store: CardStore, id: string, agreed: ThemeQuestion, listener: ProgressListener = () => {}): Promise<void> {
+export async function removeTheme(system: ThemeSystem, store: CardStore, id: string, agreed: ThemeQuestion, listener: ProgressListener = () => {}): Promise<void> {
   return inOperation(store, () => traced("removing theme " + id, async () => {
     if (agreed?.kind === "own") throw new Error("Refusing to remove a theme the updater did not install.");
-    const { root, record, present } = await begin(store, id, agreed);
+    const { root, record, present } = await begin(system, store, id, agreed);
     listener({ phase: "Removing theme", done: 0, total: 1 });
     if (!record) return;
     await writeRecord(store, root, unfinished(record, present));

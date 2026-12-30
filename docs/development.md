@@ -15,7 +15,7 @@ Open http://localhost:8125/ in a Chromium-based browser. The browser treats `htt
 
 `npm run catalog:sync -- --locale=en` limits the catalogue to English and language-independent files.
 
-`python tools/theme_index.py` adds the list of dashboard themes to `dist/`. In a new `dist/` without it, the page says that the list could not be loaded.
+`python tools/theme_index.py` adds the lists of dashboard themes to `dist/`. In a new `dist/` without them, the page says on the EdgeTX tab that the list could not be loaded.
 
 ## Desktop app
 
