@@ -999,7 +999,8 @@ class Panel(Themes):
         self.settle(lambda: self.app.themes.index is not None)
         further = self.window()
         self.click(further.body, "Demo Gauge")
-        self.click(further.body, "Demo Tiles")
+        # Not by a click: the window below cannot be reached while the details have the grab.
+        self.app.themes.details(next(shown for shown in self.app.themes.themes() if shown["id"] == "demo-tiles"))
         self.assertEqual((self.app.themes.further, self.words(self.page())[1]), (further, "Demo Tiles"), "one at a time")
         self.app.themes.dialog.close()
         self.assertEqual((self.app.themes.further, self.app.themes.dialog, bool(further.window.winfo_exists()), further.window.grab_status()), (further, None, True, "local"), "and they lead back")
@@ -1015,6 +1016,20 @@ class Panel(Themes):
         further.close()
         self.assertEqual((self.app.themes.dialog, bool(details.winfo_exists())), (None, False), "closed, it takes the details with it")
         self.assertEqual((self.ticked(), self.app.themes.further), (["Demo Tiles"], None), "a closed window keeps what was ticked")
+
+    def test_a_window_that_fails_while_it_is_filled_locks_nothing(self):
+        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        further = self.window()
+        shown = self.app.themes.themes()[0]
+        with patch("theme_panel.ThemeDialog.details", side_effect=RuntimeError("anything")), self.assertRaises(RuntimeError):
+            self.app.themes.details(shown)
+        self.assertEqual((self.app.themes.dialog, further.window.grab_status()), (None, "local"), "the window below goes on working")
+        further.close()
+        with patch.object(self.app.themes, "row", side_effect=RuntimeError("anything")), self.assertRaises(RuntimeError):
+            self.app.themes.add_themes()
+        self.assertEqual((self.app.themes.further, self.root.grab_current()), (None, None), "and so does the main one")
 
     def test_when_all_of_the_list_are_on_the_card(self):
         path = self.card(dict(CARD, **SUITE_ON_CARD))

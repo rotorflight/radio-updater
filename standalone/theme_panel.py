@@ -614,6 +614,7 @@ class Dialog:
         self.themes, self.app, self.over = themes, themes.app, over
         self.buttons = []  # what is off while an action runs
         self.window = tk.Toplevel(over)
+        self.window.withdraw()  # until it is filled and has its height
         self.window.configure(background=look.SURFACE)
         self.window.transient(over)
         self.window.minsize(self.WIDTH, 200)
@@ -621,7 +622,6 @@ class Dialog:
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.bind("<Escape>", lambda _event: self.close())
         self.window.title(title)
-        self.window.grab_set()
         self.page = page = ttk.Frame(self.window, style="Panel.TFrame", padding=(16, 10))
         page.pack(fill="both", expand=True)
         head = ttk.Frame(page, style="Panel.TFrame")
@@ -644,11 +644,14 @@ class Dialog:
     def highest(self):
         return min(self.HEIGHT, self.window.winfo_screenheight() - 120)
 
-    def fit(self):
-        """No higher than what is in it, once it is filled."""
+    def show(self):
+        """Once it is filled: no higher than what is in it."""
         self.window.update_idletasks()
         needed = self.page.winfo_reqheight() - self.area.winfo_reqheight() + self.body.winfo_reqheight()
         self.window.geometry(f"{self.WIDTH}x{min(self.highest(), needed)}")
+        if self.over.winfo_viewable():
+            self.window.deiconify()
+        self.window.grab_set()  # not before: one that fails while it is filled would lock the app, unseen
 
     def close(self):
         self.window.destroy()
@@ -663,7 +666,7 @@ class FurtherThemes(Dialog):
         self.lines.add(ttk.Label(self.body, text=said, style="Muted.TLabel")).pack(anchor="w", pady=(4, 6))
         for one in shown:
             themes.row(one, self)
-        self.fit()
+        self.show()
 
     def close(self):
         if self.themes.dialog:  # it would go with this window, unnoticed
@@ -679,7 +682,7 @@ class ThemeDialog(Dialog):
     def __init__(self, themes, shown):
         super().__init__(themes, shown["name"], themes.further.window if themes.further else themes.app.root)
         self.details(self.body, self.lines, shown)
-        self.fit()
+        self.show()
 
     def close(self):
         self.themes.dialog = None

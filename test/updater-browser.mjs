@@ -1215,6 +1215,7 @@ try {
       await add(); check(await tick("demo-tiles").isChecked(), "and is still ticked among the further ones"); await escape();
       await press("demo-tiles", "Do not select"); check(same(await ticked(), []) && await install.isDisabled(), "and the other way round");
       await add(); await tick("demo-tiles").focus(); await page.keyboard.press("Space"); check(await focused() === "tick-demo-tiles" && await tick("demo-tiles").isChecked(), "a tick among the further ones keeps the focus"); await escape();
+      check(await focused() === "add", "and behind a tick the dialog leads back to its button too, which was drawn anew");
       await tick("demo-tiles").click(); // not uncheck(), which looks for the row again
       check(same(await rows(), []) && await focused() === "add" && await install.isDisabled(), "its tick below the suite takes it away again, and the focus goes to the button");
       // What was chosen stays in sight when it cannot be had any more, and is not installed then.
