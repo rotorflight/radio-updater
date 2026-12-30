@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { BrowserCardStore } from "../dist/app/browser-store.js";
 import { sha256 } from "../dist/app/hash.js";
 import * as writer from "../dist/app/themes.js";
-import { loadThemeIndex, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themeSystems, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
+import { loadThemeIndex, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themePlace, themeSystems, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
 import { recognise } from "../dist/app/recognise.js";
 import { cancelInstallation, installPackage, resumeInstallation } from "../dist/app/transaction.js";
 import { countingRoot, edgetxCard, ethosCard, ethosFiles, localRelease, MemoryCard, suiteFiles, zipFiles } from "./fixtures.mjs";
@@ -51,6 +51,10 @@ for (const c of cases.offers) test("themes, a row: " + c.name, () => {
   const theme = c.theme && { ...byId(c.theme), ...c.change };
   const installed = c.installed && { folder: "x", record: c.installed === "own" ? null : c.installed };
   assert.deepEqual(themeOffer(theme, c.suite && suiteOf(...c.suite), installed), c.offer);
+});
+for (const c of cases.places) test("themes, where one stands: " + c.name, () => assert.deepEqual(themePlace({ action: c.action, remove: c.remove }, c.tick ?? undefined), c.place));
+test("themes, what is ticked stands below the suite", () => {
+  for (const { offer } of cases.offers) for (const tick of [undefined, true, false]) { const place = themePlace(offer, tick); assert.ok(place.below || !place.ticked && place.further, JSON.stringify([offer, tick])); }
 });
 for (const c of cases.news) test("themes, what is new: " + c.name, () => {
   const theme = { ...tiles, ...c.change }, offer = themeOffer(theme, DE, c.installed && { folder: "x", record: c.installed });

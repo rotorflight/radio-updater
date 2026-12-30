@@ -1,5 +1,6 @@
-"""The dashboard themes, right below their suite, one panel for each of the two: each with a tick like a package, and in a window what there is
-to know about one (the web page's src/theme-panel.ts). The button that installs the packages installs the ticked themes
+"""The dashboard themes, right below their suite, one panel for each of the two: those the updater installed and those that
+are chosen, each with a tick like a package. The others of the list are in a window, and in another what there is to know
+about one (the web page's src/theme-panel.ts). The button that installs the packages installs the ticked themes
 behind them (app.py). The list comes beside the catalogue and nothing waits for it."""
 from datetime import datetime, timedelta, timezone
 import threading
@@ -12,7 +13,7 @@ import theme as look
 from core import Cancelled, channel, version_label
 from diagnostics import debug
 from themes import (ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, prepare_theme, suite_on_card, suite_release,
-                    suite_uncertain, theme_news, theme_offer, theme_question)
+                    suite_uncertain, theme_news, theme_offer, theme_place, theme_question)
 
 OLD_AFTER = timedelta(days=7)  # the page is built every day
 PHASES = ("preflight", "inflight", "postflight")
@@ -98,9 +99,11 @@ class ThemePanel:
         self.found = None  # the suite on the card, read with them: (version, language)
         self.unreadable = ""  # why they could not be read
         self.failure, self.loading = (before.failure, before.loading) if before else ("", False)
-        self.controls, self.dialog = [], None  # what is off while an action runs
+        self.controls, self.add = [], None  # what is off while an action runs; the button for further themes
+        self.stops, self.wanted = {}, None  # what the keyboard can stand on, by what it is and its theme; where it goes next
+        self.further = self.dialog = None  # the open windows: the further themes, and above them the details of a theme
         self.ticks = before.ticks if before else {}  # those the pilot set or took away, until another card is chosen
-        self.drawn_for = None  # the suite the panel was drawn for
+        self.drawn_for = None  # the suite the panel was drawn for, and why it can take no theme
         self.images = before.images if before else {}  # as they are shown, by picture and width; they stay: one that is freed in a thread is more than Tk bears
         self.waiting = before.waiting if before else {}  # by picture: what shows it once it is there
         self.loads = before.loads if before else threading.BoundedSemaphore(DOWNLOADS)
@@ -137,10 +140,10 @@ class ThemePanel:
         self.draw()
 
     def enable(self, enabled):
-        if self.on() and self.installed is not None and self.drawn_for != self.suite():  # another suite is ticked
+        if self.on() and self.installed is not None and self.drawn_for != self.standing():  # another suite is ticked
             self.draw()
             return
-        for control in self.controls + (self.dialog.buttons if self.dialog else []):
+        for control in self.controls + [button for dialog in (self.further, self.dialog) if dialog for button in dialog.buttons]:
             if control.winfo_exists():
                 control.configure(state="normal" if enabled else "disabled")
 
@@ -223,6 +226,9 @@ class ThemePanel:
         found, version = self.suite(), (planned or self.found)[0] or t("packages.unknown")
         return t("themes.otherSuite", version=version) if not found else "" if found["contract"] else t("themes.oldSuite", version=version)
 
+    def standing(self):
+        return self.suite(), self.reason() if self.index else ""  # which is not said without the list
+
     def themes(self):
         """What is shown of each theme: those of the list, then those on the card that the list no longer has."""
         listed, suite = self.index["themes"] if self.index else [], self.suite()
@@ -246,9 +252,14 @@ class ThemePanel:
         return button
 
     def draw(self):
+        if self.drawn_for != self.standing():
+            self.close()  # what is open was offered for another suite
+        focus = self.app.root.focus_lastfor()  # a widget that is not on the screen yet gets it only then
+        at = next((stop for stop, widget in self.stops.items() if widget is focus or stop == self.wanted and not widget.winfo_ismapped()), None)
+        self.stops, self.wanted = {}, None
         for widget in self.panel.winfo_children():
             widget.destroy()
-        self.controls, self.drawn_for = [], self.suite()
+        self.controls, self.add, self.drawn_for = [], None, self.standing()
         self.lines.clear()
         if self.silent():
             self.panel.grid_remove()
@@ -257,32 +268,56 @@ class ThemePanel:
         ttk.Label(self.panel, text=t("themes.title"), style="Strong.TLabel").pack(anchor="w")
         if self.index is None:
             self.text(t("themes.failed", error=self.failure) if self.failure else t("themes.loading"))
-        else:
+        # Without the list what is on the card can still be removed.
+        below = [shown for shown in self.themes() if self.place_of(shown)["below"] and (self.index or shown["record"])]
+        if self.index is not None:
             made = datetime.fromisoformat(self.index["generatedAt"].replace("Z", "+00:00"))
             if datetime.now(timezone.utc) - made > OLD_AFTER:
                 date = made.astimezone().strftime("%d.%m.%Y" if i18n.current() == "de" else "%Y-%m-%d")
                 self.text(t("themes.old", date=date), "Warning.TLabel")
-            line = self.reason() if self.index["themes"] else t("themes.empty")
+            line = (self.reason() or ("" if below else t("themes.none"))) if self.index["themes"] else t("themes.empty")
             if line:
                 self.text(line)
-        for shown in self.themes():
-            if self.index or shown["record"]:  # without the list what is on the card can still be removed
-                self.row(shown)
+        for shown in sorted(below, key=lambda shown: shown["record"] is None):  # those on the card first
+            self.row(shown)
+        if self.index and self.index["themes"]:
+            self.add = self.button(self.panel, "themes.add", self.add_themes)
+            self.add.pack(anchor="w", pady=(6, 2))
+            self.stops["add"] = self.add
         self.enable(not self.app.busy)
+        # The keyboard goes on from where it was, or from the button where that is gone; an open window keeps it.
+        if at and not (self.further or self.dialog):
+            self.wanted = next((stop for stop in (at, "add") if stop in self.stops), None)
+            if self.wanted:
+                self.stops[self.wanted].focus_set()
 
-    def row(self, shown):
-        """The tick, what opens the details, and the button that removes the theme."""
+    def add_themes(self):
+        """The themes of the list that are not on the card, to choose from. What is ticked there stands below the suite."""
+        if not self.app.busy:
+            self.close()
+            self.further = FurtherThemes(self)
+
+    def place_of(self, shown):
+        return theme_place(shown["offer"], self.ticks.get(shown["id"]))
+
+    def variable(self, theme):
+        """The tick of a theme, by its name in Tk alone: an object for it would go with the row and could be freed in a
+        thread. The same in both places it can stand in, so that they never differ."""
+        return f"theme-tick-{self.system.name}-{theme}"
+
+    def row(self, shown, further=None):
+        """The tick, what opens the details, and the button that removes the theme. `further`: the window of the further
+        ones, when it stands there."""
         theme, offer = shown["theme"], shown["offer"]
-        row = ttk.Frame(self.panel, style="Panel.TFrame")
+        lines, controls = (further.lines, further.buttons) if further else (self.lines, self.controls)
+        row = ttk.Frame(further.body if further else self.panel, style="Panel.TFrame")
         row.pack(fill="x")
         row.columnconfigure(1, weight=1)
-        # A variable by its name in Tk alone: an object for it would go with the row and could be freed in a thread.
-        name = f"theme-tick-{self.system.name}-{shown['id']}"
-        row.setvar(name, "1" if self.is_ticked(shown) else "0")
-        tick = ttk.Checkbutton(row, variable=name, command=lambda: self.choose(shown["id"], tick.instate(["selected"])))
+        row.setvar(self.variable(shown["id"]), "1" if self.is_ticked(shown) else "0")
+        tick = ttk.Checkbutton(row, variable=self.variable(shown["id"]), command=lambda: self.choose(shown, tick.instate(["selected"])))
         tick.grid(row=0, column=0, padx=(0, 4))
         if offer["action"]:
-            self.controls.append(tick)
+            controls.append(tick)
         else:
             tick.configure(state="disabled")
             if offer["state"] in ("current", "gone"):
@@ -295,38 +330,45 @@ class ThemePanel:
         frame.pack(fill="x", padx=1, pady=1)
         side = ttk.Frame(row, style="Panel.TFrame")
         side.grid(row=0, column=2, sticky="e", padx=(10, 0))
-        text, style = self.state(shown)
+        text, style = self.state(shown) if not further else ("", "")
         if text:
             ttk.Label(side, text=text, style=style).pack(side="left", padx=(0, 8))
         if offer["remove"]:
-            self.button(side, "themes.remove", lambda: self.remove(shown)).pack(side="left")
+            remove = self.button(side, "themes.remove", lambda: self.remove(shown))
+            remove.pack(side="left")
+            self.stops["remove", shown["id"]] = remove
         beside = tick.winfo_reqwidth() + 28 + sum(part.winfo_reqwidth() + 8 for part in side.winfo_children())  # and the space around them
         if theme:
             self.picture(frame, theme, 0, 70).pack(side="left", padx=(0, 10))
             beside += 80
         words = ttk.Frame(frame, style="Panel.TFrame")
         words.pack(side="left", fill="x")
-        self.lines.add(ttk.Label(words, text=shown["name"], style="Strong.TLabel"), beside).pack(anchor="w")
+        lines.add(ttk.Label(words, text=shown["name"], style="Strong.TLabel"), beside).pack(anchor="w")
         said = " | ".join([self.version(shown), *([", ".join(theme["maintainers"])] if theme else [])])
-        self.marked(words, self.lines, theme, said, "Muted.TLabel", beside).pack(anchor="w")
+        self.marked(words, lines, theme, said, "Muted.TLabel", beside).pack(anchor="w")
         notes = self.notes(shown)
         if notes:
-            self.lines.add(ttk.Label(words, text=" | ".join(notes), style="Warning.TLabel"), beside).pack(anchor="w")
+            lines.add(ttk.Label(words, text=" | ".join(notes), style="Warning.TLabel"), beside).pack(anchor="w")
         opens(border, frame, lambda: self.details(shown))
+        if not further:
+            self.stops["tick", shown["id"]], self.stops["open", shown["id"]] = tick, border
 
     def is_ticked(self, shown):
-        """An update is ticked until the pilot takes that away, as with a package."""
-        action = shown["offer"]["action"]
-        return action is not None and self.ticks.get(shown["id"], action == "update")
+        return self.place_of(shown)["ticked"]
 
-    def choose(self, theme, on):
-        self.ticks[theme] = on
+    def choose(self, shown, on):
+        self.ticks[shown["id"]] = on
+        self.panel.setvar(self.variable(shown["id"]), "1" if on else "0")
+        if not shown["record"]:  # its row below the suite comes or goes
+            self.draw()
         self.app.availability()
 
     def state(self, shown):
-        """What is said about a theme on the card on the right of its row, and its style."""
+        """What is said about a theme on the right of its row below the suite, and its style."""
         if shown["offer"]["state"] == "update":
             return t("themes.state.update"), "Update.TLabel"
+        if not shown["record"] and self.is_ticked(shown):
+            return t("themes.state.chosen"), "Update.TLabel"
         if not shown["record"] or shown["offer"]["state"] != "current" and (shown["offer"]["state"] != "gone" or self.index):
             return "", "Muted.TLabel"
         # Without a published RFSuite on the card nobody has looked for an update.
@@ -375,12 +417,14 @@ class ThemePanel:
 
     def details(self, shown):
         if not self.app.busy:
-            self.close()
+            if self.dialog:
+                self.dialog.close()
             self.dialog = ThemeDialog(self, shown)
 
     def close(self):
-        if self.dialog:
-            self.dialog.close()
+        for dialog in (self.dialog, self.further):
+            if dialog:
+                dialog.close()
 
     def picture(self, parent, theme, at, width):
         """Loaded when it is shown; one that cannot be loaded leaves its place empty."""
@@ -561,44 +605,87 @@ class ThemeRun:
             messagebox.showerror(t("app.title"), "\n\n".join(self.failed))
 
 
-class ThemeDialog:
-    """The details of a theme."""
-    WIDTH = 640
+class Dialog:
+    """A window of the panel, with its title and `body` below it, which scrolls where it is higher than the window may be."""
+    WIDTH, HEIGHT = 640, 620
 
-    def __init__(self, themes, shown):
-        self.themes, self.app = themes, themes.app
-        self.buttons = []  # the actions on the card, off while one runs
-        self.window = tk.Toplevel(self.app.root)
+    def __init__(self, themes, title, over):
+        """`over`: the window it opens above."""
+        self.themes, self.app, self.over = themes, themes.app, over
+        self.buttons = []  # what is off while an action runs
+        self.window = tk.Toplevel(over)
         self.window.configure(background=look.SURFACE)
-        self.window.transient(self.app.root)
-        self.window.minsize(self.WIDTH, 420)
-        self.window.geometry(f"{self.WIDTH}x{min(620, self.window.winfo_screenheight() - 120)}+{self.app.root.winfo_rootx() + 60}+{self.app.root.winfo_rooty() + 40}")
+        self.window.transient(over)
+        self.window.minsize(self.WIDTH, 200)
+        self.window.geometry(f"{self.WIDTH}x{self.highest()}+{over.winfo_rootx() + 60}+{over.winfo_rooty() + 40}")
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.bind("<Escape>", lambda _event: self.close())
-        self.window.title(shown["name"])
+        self.window.title(title)
         self.window.grab_set()
-        page = ttk.Frame(self.window, style="Panel.TFrame", padding=(16, 10))
+        self.page = page = ttk.Frame(self.window, style="Panel.TFrame", padding=(16, 10))
         page.pack(fill="both", expand=True)
         head = ttk.Frame(page, style="Panel.TFrame")
         head.pack(fill="x")
         close = ttk.Button(head, text=t("themes.close"), command=self.close)
         close.pack(side="right", padx=(10, 0))
         close.focus_set()
-        name = ttk.Label(head, text=shown["name"], style="Title.TLabel")
+        name = ttk.Label(head, text=title, style="Title.TLabel")
         name.pack(side="left")
         look.divider(page)
         area, inner = look.scrollable(page)
+        self.area = area
         inner.master.configure(background=look.SURFACE)
         area.pack(fill="both", expand=True)
-        body = ttk.Frame(inner, style="Panel.TFrame")
-        body.pack(fill="both", expand=True)
-        lines = Lines(body, self.WIDTH - 32)
-        lines.add(name, close.winfo_reqwidth() + 10)  # a long name in a wide font takes a second line
-        self.details(body, lines, shown)
+        self.body = ttk.Frame(inner, style="Panel.TFrame")
+        self.body.pack(fill="both", expand=True)
+        self.lines = Lines(self.body, self.WIDTH - 32)
+        self.lines.add(name, close.winfo_reqwidth() + 10)  # a long name in a wide font takes a second line
+
+    def highest(self):
+        return min(self.HEIGHT, self.window.winfo_screenheight() - 120)
+
+    def fit(self):
+        """No higher than what is in it, once it is filled."""
+        self.window.update_idletasks()
+        needed = self.page.winfo_reqheight() - self.area.winfo_reqheight() + self.body.winfo_reqheight()
+        self.window.geometry(f"{self.WIDTH}x{min(self.highest(), needed)}")
+
+    def close(self):
+        self.window.destroy()
+
+
+class FurtherThemes(Dialog):
+    """The themes of the list that the updater has not installed on the card. A tick holds at once."""
+    def __init__(self, themes):
+        super().__init__(themes, t("themes.addTitle"), themes.app.root)
+        shown = [one for one in themes.themes() if themes.place_of(one)["further"]]
+        said = themes.reason() or t("themes.addHelp", button=t("packages.install")) if shown else t("themes.allOnCard")
+        self.lines.add(ttk.Label(self.body, text=said, style="Muted.TLabel")).pack(anchor="w", pady=(4, 6))
+        for one in shown:
+            themes.row(one, self)
+        self.fit()
+
+    def close(self):
+        if self.themes.dialog:  # it would go with this window, unnoticed
+            self.themes.dialog.close()
+        self.themes.further = None
+        super().close()
+        if self.themes.add:
+            self.themes.add.focus_set()
+
+
+class ThemeDialog(Dialog):
+    """The details of a theme."""
+    def __init__(self, themes, shown):
+        super().__init__(themes, shown["name"], themes.further.window if themes.further else themes.app.root)
+        self.details(self.body, self.lines, shown)
+        self.fit()
 
     def close(self):
         self.themes.dialog = None
-        self.window.destroy()
+        super().close()
+        if self.themes.further:
+            self.themes.further.window.grab_set()  # which this window had taken
 
     def pairs(self, body, lines, said):
         """Names with what is said about each beside them, in one table. `said`: (name, text), or in place of the text
@@ -648,8 +735,7 @@ class ThemeDialog:
 
             def choose():
                 self.close()
-                self.themes.choose(shown["id"], not on)
-                self.themes.draw()
+                self.themes.choose(shown, not on)
             self.buttons.append(ttk.Button(actions, text=t("themes.unselect" if on else "themes.select"), command=choose,
                                            style="TButton" if on else "Primary.TButton"))
         if offer["remove"]:

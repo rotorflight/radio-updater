@@ -1,0 +1,1 @@
+- Below a suite the updater now shows only the dashboard themes that it has installed on the card, to update or remove them. "Add themes…" opens the others of the list; one that is ticked there stands below the suite too, marked as "Will be installed", and "Install selection" installs it.

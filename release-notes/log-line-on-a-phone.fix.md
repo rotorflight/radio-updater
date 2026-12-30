@@ -1,0 +1,1 @@
+- On a phone the web page no longer shows an empty line above the activity log.

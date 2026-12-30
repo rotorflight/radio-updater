@@ -167,6 +167,14 @@ export function themeOffer(theme: Theme | null, suite: ThemeSuite | null, instal
   return offer;
 }
 
+/** Whether a theme is ticked, and where it stands: below its suite what the updater installed and what was chosen, among
+ * the further ones what it did not install, chosen or not. `tick`: as the pilot set it, undefined where nothing was
+ * chosen. An update is ticked until the pilot takes that away, as with a package. Whatever is ticked stands below the
+ * suite, so nothing is installed that is not in sight there. */
+export function themePlace(offer: ThemeOffer, tick: boolean | undefined): { ticked: boolean; below: boolean; further: boolean } {
+  return { ticked: !!offer.action && (tick ?? offer.action === "update"), below: offer.remove || !!tick, further: !offer.remove };
+}
+
 /** What is new in a theme: with an update all since the version on the card (`since`), else the last three versions. */
 export function themeNews(theme: Theme, offer: ThemeOffer, record: ThemeRecord | null): { since: string | null; changes: ThemeChange[] } {
   const all = theme.changes ?? [], newer = offer.action === "update" ? all.filter((change) => (compareVersions(change.version, record!.version) ?? 0) > 0) : [];
