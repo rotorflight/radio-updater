@@ -1283,6 +1283,8 @@ try {
       });
       const gone = await go();
       check(gone.startsWith("The theme Demo Gauge was not installed: no room for it\n\nThe theme Demo Tiles was not installed: ") && await page.locator("#notice").isVisible(), "a card that is gone does not hide what came of the themes: " + gone);
+      check(await page.locator("#card-name").textContent() === EN["card.none"] && await install.isDisabled() && await page.locator("#install-reason").textContent() === EN["reason.noCard"] && await page.locator("#resume").isDisabled() &&
+        same(await lines(), [EN["themes.noCard"]]) && await panel.locator("input:enabled, .theme-row > button.secondary:enabled").count() === 0, "and nothing is offered for it until it is chosen again");
       await page.evaluate(() => { window.badFolder = ""; FileSystemDirectoryHandle.prototype.getFileHandle = window.openFile; }); await chooseCard();
 
       // With the suite, in one go, for the suite that is ticked.
