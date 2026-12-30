@@ -69,7 +69,30 @@ class ThemeIndex(unittest.TestCase):
         self.assertEqual(gauge["partly"], ["de"])
         self.assertEqual(gauge["texts"]["de"], {"@i18n(theme.headspeed)@": "Headspeed", "@i18n( widgets.dashboard.rpm )@": "U/min"},
                          "a text missing in German is the English one, the others stay German")
-        self.assertEqual(theme["demo-later"]["suites"], {}, "no release has the contract it needs")
+        self.assertEqual(set(theme["demo-later"]["suites"]), {"release/1.0.0", "snapshot/1.0.0", "snapshot/0.3.0"}, "a release with an older contract has texts for it, one without a contract has none")
+
+    def test_a_theme_for_a_newer_contract_gets_the_texts_of_the_first_release_that_has_it(self):
+        def change(files):
+            files["themes/demo-later/radio/preflight.lua"] += b'-- "@i18n(widgets.dashboard.new_key)@"\n'
+
+        def later(releases):
+            index, _, left_out = built(change, releases)
+            return next(theme for theme in index["themes"] if theme["id"] == "demo-later")["suites"], left_out
+        old = suites()
+        found, left_out = later(old)
+        self.assertEqual(found["snapshot/0.3.0"], {"missing": ["widgets.dashboard.new_key"]}, "none is published yet, and the older ones have not all its texts")
+        self.assertIn("demo-later for snapshot/0.3.0: texts the release has not: widgets.dashboard.new_key", left_out)
+
+        def tables(text):
+            return {name: {**table, "widgets": {**table["widgets"], "dashboard": {**table["widgets"]["dashboard"], "new_key": text}}} for name, table in old[0]["tables"].items()}
+        found, left_out = later([dict(tag="release/2.0.0", contract=3, tables=tables("later")), dict(tag="snapshot/1.1.0", contract=2, tables=tables("first")), *old])
+        self.assertEqual({tag: entry["texts"]["en"]["@i18n(widgets.dashboard.new_key)@"] for tag, entry in found.items()},
+                         {"release/2.0.0": "later", "snapshot/1.1.0": "first", "release/1.0.0": "first", "snapshot/1.0.0": "first", "snapshot/0.3.0": "first"})
+        self.assertFalse([line for line in left_out if line.startswith("demo-later")])
+        later_only = [dict(tag="release/4.0.0", contract=4, contractFrom=3, tables=tables("no longer")), dict(tag="release/2.0.0", contract=3, contractFrom=1, tables=tables("serves it")), *old]
+        self.assertEqual(later(later_only)[0]["snapshot/0.3.0"]["texts"]["en"]["@i18n(widgets.dashboard.new_key)@"], "serves it")
+        self.assertEqual(later([later_only[0], *old])[0]["snapshot/0.3.0"], {"missing": ["widgets.dashboard.new_key"]}, "none that serves it is published")
+        self.assertEqual(built(change, later_only)[0]["suites"][:3], [dict(tag="release/4.0.0", contract=4, contractFrom=3), dict(tag="release/2.0.0", contract=3, contractFrom=1), dict(tag="release/1.0.0", contract=1)])
 
     def test_a_text_is_escaped_after_its_capitals(self):
         self.assertEqual(theme_index.lua_text('a\\b "c"\nstraße', True, None, True, EDGETX.turned), 'A\\\\B \\"C\\"\\nSTRASSE')

@@ -35,7 +35,9 @@ export interface Theme {
   /** Per suite release: what stands for the theme's translation markers. */
   suites: Record<string, ThemeTexts>;
 }
-export interface ThemeIndex { format: 1; generatedAt: string; commit: string; themes: Theme[]; suites: { tag: string; contract: number }[] }
+/** `contract`: the version of the theme contract it has, 0 for none. `contractFrom`: the oldest one it still serves, 1 where it does not say so. */
+export interface SuiteRelease { tag: string; contract: number; contractFrom?: number }
+export interface ThemeIndex { format: 1; generatedAt: string; commit: string; themes: Theme[]; suites: SuiteRelease[] }
 /** installed.json in the folder of a theme the updater installed; the radio never reads it. */
 export interface ThemeRecord { format: 1; state: "installing" | "installed"; id: string; name: string; version: string; commit: string; suite: string; language: string; files: FileRecord[];
   /** While it is installing: the files that were there before and are not of this version. */
@@ -57,7 +59,7 @@ export const themeSystems: Record<RadioSystem, ThemeSystem> = {
   Ethos: { name: "Ethos", suite: "ethos-suite", published: "themes-ethos", english: false, announced: false }
 };
 /** RFSuite on the card, as a published release. */
-export interface ThemeSuite { tag: string; contract: number; language: string }
+export interface ThemeSuite extends SuiteRelease { language: string }
 /** A folder among the pilot's themes; without a record it is the pilot's own. */
 export interface InstalledTheme { folder: string; record: ThemeRecord | null }
 
@@ -100,7 +102,7 @@ export function validateThemeIndex(value: unknown): ThemeIndex {
   const refuse = (): never => { throw new Error("Invalid list of themes."); };
   if (!plainObject(value) || value.format !== 1 || typeof value.generatedAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value.generatedAt) || !Number.isFinite(Date.parse(value.generatedAt)) ||
       !/^[0-9a-f]{40}$/.test(value.commit) || !Array.isArray(value.themes) || value.themes.length > 1000 || !Array.isArray(value.suites)) return refuse();
-  for (const suite of value.suites) if (!plainObject(suite) || typeof suite.tag !== "string" || !tagPattern.test(suite.tag) || !count(suite.contract)) refuse();
+  for (const suite of value.suites) if (!plainObject(suite) || typeof suite.tag !== "string" || !tagPattern.test(suite.tag) || !count(suite.contract) || (suite.contractFrom !== undefined && !count(suite.contractFrom))) refuse();
   const ids = new Set<string>();
   for (const theme of value.themes) {
     if (!plainObject(theme) || typeof theme.id !== "string" || !ID.test(theme.id) || ids.has(theme.id) || !isText(theme.name) || !isText(theme.description) ||
@@ -134,14 +136,22 @@ export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage
   return null;
 }
 
+/** The oldest release a theme of that contract is made for, null while none is published. The list has the newest first. */
+export function neededRelease(index: ThemeIndex, contract: number): string | null {
+  return index.suites.findLast((suite) => suite.contract >= contract && (suite.contractFrom ?? 1) <= contract)?.tag ?? null;
+}
+
 // ---- what a row offers
 
 export type ThemeState = "new" | "current" | "update" | "unfinished" | "own" | "gone";
 export interface ThemeOffer {
   state: ThemeState; action: "install" | "update" | null; remove: boolean;
   /** What is to be said about it, as the last part of a translation key (themes.note.*). */
-  notes: ("contract" | "texts" | "untested" | "partly" | "unmaintained" | "language")[];
+  notes: ("contract" | "texts" | "newer" | "older" | "untested" | "partly" | "unmaintained" | "language")[];
 }
+/** What the pilot is told once more before the theme is installed: it is made for a newer suite, or for an older one. */
+export const themeWarnings = (offer: ThemeOffer) => offer.notes.filter((note) => note === "newer" || note === "older");
+const versionOf = (tag: string) => tag.slice(tag.indexOf("/") + 1);
 /** The language a theme's texts are put in: the suite's, else English. */
 export const themeLanguage = (found: ThemeTexts | undefined, language: string) => found?.texts && Object.hasOwn(found.texts, language) ? language : "en";
 
@@ -154,25 +164,27 @@ export function themeOffer(theme: Theme | null, suite: ThemeSuite | null, instal
   if (!theme) return offer;
   if (theme.status === "unmaintained") offer.notes.push("unmaintained");
   if (!suite) return offer;
-  if (theme.contract > suite.contract) { offer.notes.unshift("contract"); return offer; }
-  const found = theme.suites[suite.tag];
-  if (!found?.texts) { offer.notes.unshift("texts"); return offer; }
-  if (!theme.tested.includes(suite.tag)) offer.notes.push("untested");
+  const found = theme.suites[suite.tag], newer = theme.contract > suite.contract;
+  if (!suite.contract || !found?.texts) { offer.notes.unshift(newer ? "contract" : "texts"); return offer; }
+  if (newer) offer.notes.unshift("newer");
+  else if (theme.contract < (suite.contractFrom ?? 1)) offer.notes.unshift("older");
+  // A newer suite goes on serving the theme: the contract says so.
+  else if (theme.tested.every((tag) => (compareVersions(versionOf(tag), versionOf(suite.tag)) ?? 0) > 0)) offer.notes.push("untested");
   const language = themeLanguage(found, suite.language);
   if (language !== suite.language || found.partly?.includes(language)) offer.notes.push("partly");
   if (state !== "current") { offer.action = "install"; return offer; }
-  const newer = compareVersions(theme.version, record!.version) ?? 0;
-  if (newer > 0) { offer.state = "update"; offer.action = "update"; }
-  else if (newer === 0 && record!.language !== language) { offer.state = "update"; offer.action = "update"; offer.notes.push("language"); }
+  const later = compareVersions(theme.version, record!.version) ?? 0;
+  if (later > 0) { offer.state = "update"; offer.action = "update"; }
+  else if (later === 0 && record!.language !== language) { offer.state = "update"; offer.action = "update"; offer.notes.push("language"); }
   return offer;
 }
 
 /** Whether a theme is ticked, and where it stands: below its suite what the updater installed and what was chosen, among
  * the further ones what it did not install, chosen or not. `tick`: as the pilot set it, undefined where nothing was
- * chosen. An update is ticked until the pilot takes that away, as with a package. Whatever is ticked stands below the
+ * chosen. An update is ticked until the pilot takes that away, as with a package, but for one that is not made for this suite. Whatever is ticked stands below the
  * suite, so nothing is installed that is not in sight there. */
 export function themePlace(offer: ThemeOffer, tick: boolean | undefined): { ticked: boolean; below: boolean; further: boolean } {
-  return { ticked: !!offer.action && (tick ?? offer.action === "update"), below: offer.remove || !!tick, further: !offer.remove };
+  return { ticked: !!offer.action && (tick ?? (offer.action === "update" && !themeWarnings(offer).length)), below: offer.remove || !!tick, further: !offer.remove };
 }
 
 /** What is new in a theme: with an update all since the version on the card (`since`), else the last three versions. */

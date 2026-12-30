@@ -83,12 +83,18 @@ class Shared(unittest.TestCase):
             with self.subTest(case["name"]):
                 theme = case["theme"] and dict(THEMES[case["theme"]], **case.get("change", {}))
                 installed = case["installed"] and dict(folder="x", record=None if case["installed"] == "own" else case["installed"])
-                self.assertEqual(themes.theme_offer(theme, case["suite"] and suite(*case["suite"]), installed), case["offer"])
+                self.assertEqual(themes.theme_offer(theme, case["suite"] and dict(suite(*case["suite"]), **case.get("suiteChange", {})), installed), case["offer"])
+
+    def test_the_release_one_is_made_for(self):
+        for case in CASES["needed"]:
+            with self.subTest(case["name"]):
+                releases = [dict(zip(("tag", "contract", "contractFrom"), entry)) for entry in case["suites"]]
+                self.assertEqual(themes.needed_release(dict(suites=releases), case["contract"]), case["tag"])
 
     def test_where_one_stands(self):
         for case in CASES["places"]:
             with self.subTest(case["name"]):
-                self.assertEqual(themes.theme_place(case, case["tick"]), case["place"])
+                self.assertEqual(themes.theme_place(dict(case, notes=case.get("notes", [])), case["tick"]), case["place"])
         for case in CASES["offers"]:
             for tick in (None, True, False):
                 place = themes.theme_place(case["offer"], tick)
@@ -903,8 +909,8 @@ class Panel(Themes):
         self.settle(lambda: self.app.themes.index is not None)
         self.assertEqual(self.words(), ["Dashboard themes (preview)", "There is no theme from the updater on this card.", "Add themes…"], "nothing else, and not the pilot's own")
         self.assertFalse([url for url in self.asked if url.endswith(".png")], "no picture of what is not shown")
-        self.assertEqual(self.further(), [["Demo Gauge", "0.9.2 | Example", "Not tested with 0.3.0 (snapshot) | Partly English"],
-                                          ["Demo Later", "2.0.0 | Example", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"], ["Demo Tiles", "1.1.0 | Example"]])
+        self.assertEqual(self.further(), [["Demo Gauge", "0.9.2 | Example", "Partly English"],
+                                          ["Demo Later", "2.0.0 | Example", "Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work"], ["Demo Tiles", "1.1.0 | Example"]])
         self.assertIn('Tick the themes you want. "Install selection" then installs them.', self.words(self.window().body))
         marks = [self.words(row)[0] for row in self.window().body.winfo_children() if any(str(label["text"]) == "Rotorflight" for label in self.widgets(row, tk.Label))]
         self.assertEqual(marks, ["Demo Tiles"], "only the maintained one has the mark")
@@ -922,7 +928,7 @@ class Panel(Themes):
         self.assertEqual(self.buttons(), ["Select"])
         self.settle(lambda: not self.app.themes.waiting)
         self.assertEqual(sum(1 for label in self.widgets(self.page(), tk.Label) if str(label["image"]) and str(label["background"]) == "#000000"), 3)
-        for name, notes, buttons in (("Demo Gauge", "Not tested with 0.3.0 (snapshot)   |   Partly English", ["Select"]), ("Demo Later", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", [])):
+        for name, notes, buttons in (("Demo Gauge", "Partly English", ["Select"]), ("Demo Later", "Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work", ["Select"])):
             self.app.themes.close()
             self.details(name)
             self.assertIn(notes, self.words(self.page()))
@@ -939,8 +945,6 @@ class Panel(Themes):
         self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
         self.assertEqual(self.ticked(), ["Demo Gauge"], "an update is ticked, as with a package")
-        self.assertTrue(self.tick("Demo Later").instate(["disabled"]), "one that does not fit cannot be ticked")
-        self.app.themes.close()
         self.tick("Demo Gauge").invoke()
         self.assertEqual((self.ticked(), str(self.app.install_button["state"]), self.app.install_reason["text"]), ([], "disabled", "Tick something to install first."))
         self.pick("Demo Tiles")
@@ -992,6 +996,46 @@ class Panel(Themes):
         self.pick("Demo Tiles")
         self.app.select_card(path)
         self.assertEqual((self.ticked(), len(self.lines())), (["Demo Gauge"], 1), "a card chosen anew does not keep it")
+
+    def test_a_theme_for_a_newer_suite_is_installed_behind_a_warning(self):
+        """And none is given where the suite that comes with it is new enough. The list has a release that is."""
+        later = dict(THEMES["demo-later"], suites={tag: THEMES["demo-later"]["suites"]["snapshot/0.3.0"] for tag in ("snapshot/0.3.0", "snapshot/2.0.0")})
+        tiles = dict(TILES, suites={**TILES["suites"], "snapshot/2.0.0": TILES["suites"]["snapshot/0.3.0"]})
+        self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[later, tiles], suites=[dict(tag="snapshot/3.0.0", contract=3), dict(tag="snapshot/2.0.0", contract=2), *INDEX["suites"]])).encode() \
+            if url.endswith("themes.json") else published(url, limit)
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        note = "Made for RFSuite 2.0.0 (snapshot) or newer: with 0.3.0 (snapshot) some of it may not work"
+        self.assertEqual(self.further(), [["Demo Later", "2.0.0 | Example", note], ["Demo Tiles", "1.1.0 | Example"]], "the oldest one that is new enough")
+        self.pick("Demo Tiles", "Demo Later")
+        self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", note, "Will be installed"])
+        with patch("tkinter.messagebox.askyesno", return_value=True) as question:
+            with patch.object(self.app, "planned_suite", return_value=("2.0.0", "de", "snapshot/2.0.0")):
+                self.app.themes.draw()
+                self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", "Will be installed"], "not with a suite that is new enough")
+                run = self.app.themes.prepare()
+                self.assertEqual((run.names, run.warnings), (["Demo Later 2.0.0", "Demo Tiles 1.1.0"], []), "nor in the question")
+            self.app.themes.draw()
+            self.install()
+        self.assertTrue(question.call_args.args[1].startswith(f"Theme Demo Later: {note}.\n\nInstall theme Demo Later 2.0.0, theme Demo Tiles 1.1.0?"), question.call_args.args[1])
+        self.assertEqual(self.rows()[0], ["Demo Later", "2.0.0 | Example", note, "Up to date"], "it is installed, and the row goes on saying it")
+        self.installed(path, "demo-later", version="1.0.0")
+        self.app.inspect()
+        self.assertEqual((self.rows()[0], self.ticked()), (["Demo Later", "1.0.0 → 2.0.0 | Example", "Update not ticked by itself: " + note, "Update"], []), "an update that is made for a newer suite is not ticked by itself")
+
+    def test_a_suite_that_no_longer_serves_a_theme(self):
+        self.answer = lambda url, limit: json.dumps(dict(INDEX, suites=[dict(entry, contract=3, contractFrom=2) if entry["tag"] == "snapshot/0.3.0" else entry for entry in INDEX["suites"]])).encode() \
+            if url.endswith("themes.json") else published(url, limit)
+        self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual(self.further()[1:], [["Demo Later", "2.0.0 | Example"], ["Demo Tiles", "1.1.0 | Example", "Made for an older RFSuite: does not work with 0.3.0 (snapshot)"]])
+        self.pick("Demo Tiles")
+        with patch("tkinter.messagebox.askyesno", return_value=False) as question:
+            self.install()
+        self.assertTrue(question.call_args.args[1].startswith("Theme Demo Tiles: Made for an older RFSuite: does not work with 0.3.0 (snapshot).\n\nInstall theme Demo Tiles 1.1.0?"))
 
     def test_the_details_open_above_the_further_ones(self):
         self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
@@ -1053,7 +1097,7 @@ class Panel(Themes):
             self.install()
             self.assertIn("Install theme Demo Gauge 0.9.2, theme Demo Tiles 1.1.0?", question.call_args.args[1])
             self.assertEqual(question.call_count, 1, "both are asked about once")
-            self.assertEqual(self.rows(), [["Demo Gauge", "0.9.2 | Example", "Not tested with 0.3.0 (snapshot) | Partly English", "Up to date"], ["Demo Tiles", "1.1.0 | Example", "Up to date"]])
+            self.assertEqual(self.rows(), [["Demo Gauge", "0.9.2 | Example", "Partly English", "Up to date"], ["Demo Tiles", "1.1.0 | Example", "Up to date"]])
             self.assertIn("Themes installed: Demo Gauge 0.9.2, Demo Tiles 1.1.0. Choose one on the radio", self.log())
             self.assertEqual(self.ticked(), [], "there is nothing left to install")
             held = []
@@ -1091,7 +1135,7 @@ class Panel(Themes):
         self.assertTrue(question.call_args.args[1].startswith("Files of the theme Demo Tiles on the card were changed, added or deleted by hand. These changes will be lost.\n\nInstall theme Demo Gauge"))
         self.assertEqual(said.call_args.args[1], "The theme Demo Gauge was not installed: no room for it")
         self.assertIn("Themes installed: Demo Tiles 1.1.0.", self.log())
-        self.assertEqual([(row[0], row[2]) for row in self.rows()], [("Demo Gauge", "Not finished: install it again | Not tested with 0.3.0 (snapshot) | Partly English"), ("Demo Tiles", "Up to date")])
+        self.assertEqual([(row[0], row[2]) for row in self.rows()], [("Demo Gauge", "Not finished: install it again | Partly English"), ("Demo Tiles", "Up to date")])
 
         def refuse(url, limit):
             if "demo-tiles/radio" in url:
@@ -1174,7 +1218,7 @@ class Panel(Themes):
         self.settle(lambda: self.app.themes.index is not None)
         self.assertEqual(self.rows(), [], "the updater did not install it")
         own = "Your own theme in the folder demo-gauge: the updater removes only themes it has installed"
-        self.assertIn(own + " | Not tested with 0.3.0 (snapshot) | Partly English", self.words(self.window().body), "it is a further one, and says so")
+        self.assertIn(own + " | Partly English", self.words(self.window().body), "it is a further one, and says so")
         self.details("Demo Gauge")
         self.assertEqual(self.buttons(), ["Select"], "it is not offered for removal")
         self.app.themes.close()

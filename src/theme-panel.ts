@@ -5,7 +5,7 @@
 import type { CardSession, UpdaterService } from "./service.js";
 import type { Progress } from "./model.js";
 import { language, t } from "./i18n.js";
-import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, themePlace, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged } from "./themes.js";
+import { type InstalledTheme, loadThemeIndex, neededRelease, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, themePlace, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged, themeWarnings } from "./themes.js";
 import { versionLabel } from "./selection.js";
 import { channelForTag } from "./catalog.js";
 import { Cancelled } from "./store.js";
@@ -300,12 +300,16 @@ export class ThemePanel {
     const button = make("button", look, t(text)); button.type = "button"; button.addEventListener("click", work); return button;
   }
   private notes({ id, theme, offer }: Shown): string[] {
-    const suite = this.suite(), values = { id, suite: suite ? label(suite.tag) : "" }, first = [];
+    const suite = this.suite(), needed = theme && neededRelease(this.index!, theme.contract), first = [];
+    const values = { id, suite: suite ? label(suite.tag) : "", needed: needed ? label(needed) : "" };
     if (offer.state === "unfinished") first.push(offer.action ? t("themes.note.unfinished") : t("themes.state.unfinished"));
     if (offer.state === "own") first.push(t("themes.note.own", values));
     if (!theme && this.index) first.push(t("themes.note.gone"));
     // That the suite can show no theme at all is said once, above them.
-    return [...first, ...offer.notes.filter((key) => key !== "contract" || suite!.contract).map((key) => t(`themes.note.${key}`, values))];
+    return [...first, ...offer.notes.filter((key) => key !== "contract" || suite!.contract).map((key) => {
+      const note = t(`themes.note.${key === "newer" && !needed ? "newerUnpublished" : key}`, values);
+      return offer.state === "update" && (key === "newer" || key === "older") ? t("themes.note.update", { note }) : note; // of the update, not of the version on the card
+    })];
   }
 
   // ---- the actions on the card
@@ -332,7 +336,9 @@ export class ThemePanel {
     for (const shown of this.selected()) {
       try {
         const { question, warning } = await this.ask(shown);
-        asked.push({ shown, question }); run.warnings.push(...warning); run.names.push(this.named(shown));
+        // Its note stands first among those of a theme that can be installed, behind what is on the card.
+        const warns = themeWarnings(shown.offer).length ? [t("themes.confirmNote", { name: shown.name, note: this.notes({ ...shown, offer: { ...shown.offer, state: "new", notes: themeWarnings(shown.offer) } })[0]! })] : [];
+        asked.push({ shown, question }); run.warnings.push(...warns, ...warning); run.names.push(this.named(shown));
       } catch (error) { run.failed.push(this.notInstalled(shown.name, error)); }
     }
     run.install = async () => {

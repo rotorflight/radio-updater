@@ -12,8 +12,8 @@ from i18n import t
 import theme as look
 from core import Cancelled, channel, version_label
 from diagnostics import debug
-from themes import (ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, prepare_theme, suite_on_card, suite_release,
-                    suite_uncertain, theme_news, theme_offer, theme_place, theme_question)
+from themes import (ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, needed_release, prepare_theme, suite_on_card, suite_release,
+                    suite_uncertain, theme_news, theme_offer, theme_place, theme_question, theme_warnings)
 
 OLD_AFTER = timedelta(days=7)  # the page is built every day
 PHASES = ("preflight", "inflight", "postflight")
@@ -479,7 +479,8 @@ class ThemePanel:
 
     def notes(self, shown):
         offer, suite, first = shown["offer"], self.suite(), []
-        values = dict(id=shown["id"], suite=self.label(suite["tag"]) if suite else "")
+        needed = needed_release(self.index, shown["theme"]["contract"]) if shown["theme"] else None
+        values = dict(id=shown["id"], suite=self.label(suite["tag"]) if suite else "", needed=self.label(needed) if needed else "")
         if offer["state"] == "unfinished":
             first.append(t("themes.note.unfinished") if offer["action"] else t("themes.state.unfinished"))
         if offer["state"] == "own":
@@ -487,7 +488,12 @@ class ThemePanel:
         if not shown["theme"] and self.index:
             first.append(t("themes.note.gone"))
         # That the suite can show no theme at all is said once, above them.
-        return first + [t(f"themes.note.{key}", **values) for key in offer["notes"] if key != "contract" or suite["contract"]]
+        for key in offer["notes"]:
+            if key != "contract" or suite["contract"]:
+                note = t(f"themes.note.{'newerUnpublished' if key == 'newer' and not needed else key}", **values)
+                # Of the update, not of the version on the card.
+                first.append(t("themes.note.update", note=note) if offer["state"] == "update" and key in ("newer", "older") else note)
+        return first
 
     # ---- the actions on the card
 
@@ -543,6 +549,9 @@ class ThemeRun:
                 self.fail(shown, error)
                 continue
             self.asked.append((shown, question))
+            if theme_warnings(shown["offer"]):
+                note = panel.notes(dict(shown, offer=dict(shown["offer"], state="new", notes=theme_warnings(shown["offer"]))))[0]
+                self.warnings.append(t("themes.confirmNote", name=shown["name"], note=note))
             self.warnings += warning
             self.names.append(self.name(shown))
 

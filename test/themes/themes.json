@@ -171,7 +171,41 @@
      "sha256": "05ef1a6951de57ea005e57919c6b1e4efc34868831528b7ae4273aca62b9539b"
     }
    ],
-   "suites": {},
+   "suites": {
+    "release/1.0.0": {
+     "texts": {
+      "en": {
+       "@i18n(widgets.dashboard.rpm)@": "rpm"
+      },
+      "de": {
+       "@i18n(widgets.dashboard.rpm)@": "U/min"
+      }
+     },
+     "partly": []
+    },
+    "snapshot/1.0.0": {
+     "texts": {
+      "en": {
+       "@i18n(widgets.dashboard.rpm)@": "rpm"
+      },
+      "de": {
+       "@i18n(widgets.dashboard.rpm)@": "U/min"
+      }
+     },
+     "partly": []
+    },
+    "snapshot/0.3.0": {
+     "texts": {
+      "en": {
+       "@i18n(widgets.dashboard.rpm)@": "rpm"
+      },
+      "de": {
+       "@i18n(widgets.dashboard.rpm)@": "U/min"
+      }
+     },
+     "partly": []
+    }
+   },
    "maintained": false
   },
   {
