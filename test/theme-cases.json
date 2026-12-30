@@ -72,6 +72,19 @@
   { "name": "cut short and no longer in the list", "theme": null, "suite": ["snapshot/0.3.0", "de"], "installed": { "state": "installing", "version": "1.0.0", "language": "de" },
     "offer": { "state": "unfinished", "action": null, "remove": true, "notes": [] } }
  ],
+ "places": [
+  {"name": "in the list alone", "action": "install", "remove": false, "tick": null, "place": {"ticked": false, "below": false, "further": true}},
+  {"name": "chosen from the list", "action": "install", "remove": false, "tick": true, "place": {"ticked": true, "below": true, "further": true}},
+  {"name": "chosen and taken away again", "action": "install", "remove": false, "tick": false, "place": {"ticked": false, "below": false, "further": true}},
+  {"name": "chosen, but not to be had for the suite that is ticked now", "action": null, "remove": false, "tick": true, "place": {"ticked": false, "below": true, "further": true}},
+  {"name": "nothing to be had, nothing chosen", "action": null, "remove": false, "tick": null, "place": {"ticked": false, "below": false, "further": true}},
+  {"name": "on the card, up to date", "action": null, "remove": true, "tick": null, "place": {"ticked": false, "below": true, "further": false}},
+  {"name": "an update is ticked by itself", "action": "update", "remove": true, "tick": null, "place": {"ticked": true, "below": true, "further": false}},
+  {"name": "an update the pilot took away stays on the card and is no further one", "action": "update", "remove": true, "tick": false, "place": {"ticked": false, "below": true, "further": false}},
+  {"name": "an update ticked again", "action": "update", "remove": true, "tick": true, "place": {"ticked": true, "below": true, "further": false}},
+  {"name": "not finished: on the card, not ticked by itself", "action": "install", "remove": true, "tick": null, "place": {"ticked": false, "below": true, "further": false}},
+  {"name": "not finished, chosen", "action": "install", "remove": true, "tick": true, "place": {"ticked": true, "below": true, "further": false}}
+ ],
  "news": [
   {"name": "not on the card: the last three", "installed": null, "since": null, "versions": ["1.1.0", "1.0.10", "1.0.9"]},
   {"name": "an update over two versions", "installed": {"state": "installed", "version": "1.0.9", "language": "de"}, "since": "1.0.9", "versions": ["1.1.0", "1.0.10"]},

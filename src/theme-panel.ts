@@ -1,10 +1,11 @@
-// The dashboard themes, right below their suite, one panel for each of the two: each with a tick like a package, and in a dialog what there is
-// to know about one. The button that installs the packages installs the ticked themes behind them (main.ts). The list
+// The dashboard themes, right below their suite, one panel for each of the two: those the updater installed and those that
+// are chosen, each with a tick like a package. The others of the list are in a dialog, and in another what there is to know
+// about one. The button that installs the packages installs the ticked themes behind them (main.ts). The list
 // comes beside the catalogue and nothing waits for it. The desktop app's is standalone/theme_panel.py.
 import type { CardSession, UpdaterService } from "./service.js";
 import type { Progress } from "./model.js";
 import { language, t } from "./i18n.js";
-import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged } from "./themes.js";
+import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, themePlace, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged } from "./themes.js";
 import { versionLabel } from "./selection.js";
 import { channelForTag } from "./catalog.js";
 import { Cancelled } from "./store.js";
@@ -50,10 +51,13 @@ export class ThemePanel {
   private index: ThemeIndex | null = null;
   private failure = "";
   private loading = false;
-  private open: HTMLDialogElement | null = null;
+  /** The open dialogs, one above the other: the further themes, the details of a theme. */
+  private readonly dialogs: HTMLDialogElement[] = [];
+  /** Where the further themes are shown while their dialog is open. */
+  private further: HTMLElement | null = null;
   /** The ticks the pilot set or took away, until another card is chosen or the theme is removed. */
   private readonly ticks = new Map<string, boolean>();
-  /** The suite the panel was drawn for. */
+  /** The suite the panel was drawn for, and why it can take no theme. */
   private drawnFor = "";
 
   constructor(readonly system: ThemeSystem, private readonly page: Page) {
@@ -62,8 +66,8 @@ export class ThemePanel {
   }
 
   enable(): void {
-    if (this.drawnFor !== JSON.stringify(this.suite())) { this.draw(); return; } // another suite is ticked
-    for (const control of [...this.panel.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"), ...this.open?.querySelectorAll<HTMLButtonElement>(".theme-buttons button") ?? []]) control.disabled = this.page.busy() || !!control.dataset.locked;
+    if (this.drawnFor !== this.standing()) { this.draw(); return; } // another suite is ticked
+    for (const control of [...this.panel.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"), ...this.dialogs.flatMap((dialog) => [...dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement>(".theme-buttons button, .theme-row input")])]) control.disabled = this.page.busy() || !!control.dataset.locked;
   }
   /** The card was read again, `chosen`: another one. */
   cardRead(chosen = false): void {
@@ -120,6 +124,8 @@ export class ThemePanel {
     return !found ? t("themes.otherSuite", { version }) : found.contract ? "" : t("themes.oldSuite", { version });
   }
 
+  private standing(): string { return JSON.stringify([this.suite(), this.index ? this.reason() : ""]); } // which is not said without the list
+
   /** The themes of the list, then those on the card that the list no longer has. */
   private themes(): Shown[] {
     const listed = this.index?.themes ?? [], installed = this.installed, suite = this.suite();
@@ -134,9 +140,22 @@ export class ThemePanel {
   // ---- on the page
 
   draw(): void {
-    const panel = this.panel, suite = this.suite(), focus = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("#themes [data-focus]")?.dataset.focus;
-    this.drawnFor = JSON.stringify(suite);
-    const title = make("h3", "", t("themes.title")), shown = this.themes(), list = make("div", "theme-list");
+    const now = this.standing();
+    if (this.drawnFor !== now) this.close(); // what is open was offered for another suite
+    this.drawnFor = now;
+    this.redrawn(this.panel, () => this.drawPanel());
+    if (this.further) this.redrawn(this.further, () => this.drawFurther());
+  }
+  /** Draws a part anew, and the focus goes back to where it was; where that is gone, to the button for further themes. */
+  private redrawn(part: HTMLElement, work: () => void): void {
+    const at = document.activeElement, focus = part.contains(at) ? at!.closest<HTMLElement>("[data-focus]")?.dataset.focus : undefined;
+    work(); this.enable();
+    if (focus) (part.querySelector<HTMLElement>(`[data-focus="${focus}"]`) ?? part.querySelector<HTMLElement>('[data-focus="add"]'))?.focus({ preventScroll: true });
+  }
+  private place({ id, offer }: Shown): ReturnType<typeof themePlace> { return themePlace(offer, this.ticks.get(id)); }
+  private drawPanel(): void {
+    const panel = this.panel, title = make("h3", "", t("themes.title")), list = make("div", "theme-list");
+    const below = this.themes().filter((shown) => this.place(shown).below), shown = [...below.filter(({ record }) => record), ...below.filter(({ record }) => !record)];
     title.id = "themes-title"; panel.replaceChildren(title);
     panel.ariaBusy = String(this.loading);
     if (panel.hidden = this.silent) return;
@@ -145,16 +164,28 @@ export class ThemePanel {
     else {
       const made = new Date(this.index.generatedAt);
       if (Date.now() - made.getTime() > OLD_AFTER_MS) line(t("themes.old", { date: made.toLocaleDateString(language()) }), "theme-note");
-      line(this.index.themes.length ? this.reason() : t("themes.empty"));
+      line(!this.index.themes.length ? t("themes.empty") : this.reason() || (shown.length ? "" : t("themes.none")));
     }
     // Without the list what is on the card can still be removed.
     list.append(...shown.filter(({ record }) => this.index || record).map((one) => this.row(one)));
     if (list.childNodes.length) panel.append(list);
-    this.enable();
-    if (focus) panel.querySelector<HTMLElement>(`[data-focus="${focus}"]`)?.focus({ preventScroll: true });
+    if (this.index?.themes.length) {
+      const add = this.button("themes.add", () => this.addThemes(), "secondary theme-add");
+      add.dataset.focus = "add"; add.ariaHasPopup = "dialog"; panel.append(add);
+    }
   }
-  /** The tick, what opens the details, and the button that removes the theme. */
-  private row(shown: Shown): HTMLElement {
+  /** The themes of the list that are not on the card, to choose from. What is ticked there stands below the suite. */
+  private addThemes(): void {
+    this.further = this.dialog(t("themes.addTitle"));
+    this.redrawn(this.further, () => this.drawFurther());
+  }
+  private drawFurther(): void {
+    const body = this.further!, shown = this.themes().filter((one) => this.place(one).further), list = make("div", "theme-list");
+    list.append(...shown.map((one) => this.row(one, true)));
+    body.replaceChildren(make("p", "muted", !shown.length ? t("themes.allOnCard") : this.reason() || t("themes.addHelp", { button: t("packages.install") })), list);
+  }
+  /** The tick, what opens the details, and the button that removes the theme. `further`: in the dialog of the further ones. */
+  private row(shown: Shown, further = false): HTMLElement {
     const { id, name, theme, offer } = shown, row = make("div", "theme-row"), tick = make("input"), open = make("button", "theme-open"), about = make("span", "theme-by");
     row.dataset.theme = id; tick.type = "checkbox"; tick.checked = this.isTicked(shown); tick.setAttribute("aria-label", name + " " + this.version(shown)); tick.setAttribute("aria-description", this.notes(shown).join(" | "));
     tick.dataset.focus = "tick-" + id; open.dataset.focus = "open-" + id;
@@ -167,17 +198,19 @@ export class ThemePanel {
     const notes = this.notes(shown);
     if (notes.length) open.append(make("span", "theme-says", notes.join(" | ")));
     row.append(tick, open);
-    const [text, look] = this.state(shown);
+    const [text, look] = further ? ["", ""] : this.state(shown);
     if (text) row.append(make("span", ("theme-state " + look).trim(), text));
     if (offer.remove) { const remove = this.button("themes.remove", () => this.remove(shown)); remove.dataset.focus = "remove-" + id; remove.setAttribute("aria-label", t("themes.remove") + ": " + name); row.append(remove); }
     return row;
   }
   /** An update is ticked until the pilot takes that away, as with a package. */
-  private isTicked({ id, offer }: Shown): boolean { return !!offer.action && (this.ticks.get(id) ?? offer.action === "update"); }
+  private isTicked(shown: Shown): boolean { return this.place(shown).ticked; }
   private choose(id: string, on: boolean): void { this.ticks.set(id, on); this.draw(); this.page.chosen(); }
-  /** What is said about a theme on the card on the right of its row, and how it looks. */
-  private state({ record, offer }: Shown): [string, string] {
+  /** What is said about a theme on the right of its row below the suite, and how it looks. */
+  private state(shown: Shown): [string, string] {
+    const { record, offer } = shown;
     if (offer.state === "update") return [t("themes.state.update"), "update"];
+    if (!record && this.isTicked(shown)) return [t("themes.state.chosen"), "update"];
     if (!record || offer.state !== "current" && (offer.state !== "gone" || this.index)) return ["", ""];
     // Without a published RFSuite on the card nobody has looked for an update.
     return [t(this.suite() ? "themes.state.current" : "themes.state.installed"), ""];
@@ -187,22 +220,32 @@ export class ThemePanel {
     return offer.state === "update" && record.version !== theme.version ? record.version + " → " + theme.version : record.version;
   }
 
-  // ---- the dialog: the details of a theme
+  // ---- the dialogs: the further themes, and the details of a theme, which open above them
 
   /** On a phone over the whole window. */
   private dialog(title: string): HTMLElement {
-    this.close();
     const dialog = make("dialog", "theme-dialog"), head = make("div", "theme-head"), heading = make("h2", "", title), body = make("div", "theme-body");
-    const close = this.button("themes.close", () => dialog.close(), "secondary theme-close");
+    const close = this.button("themes.close", () => this.shut(dialog), "secondary theme-close");
     close.setAttribute("aria-label", close.textContent!); close.textContent = "✕";
-    heading.id = "theme-dialog"; dialog.setAttribute("aria-labelledby", heading.id);
+    heading.id = "theme-dialog-" + this.dialogs.length; dialog.setAttribute("aria-labelledby", heading.id);
     head.append(heading, close); dialog.append(head, body); document.body.append(dialog);
-    this.open = dialog;
-    dialog.addEventListener("close", () => { dialog.remove(); if (this.open === dialog) this.open = null; });
+    this.dialogs.push(dialog);
+    dialog.addEventListener("close", () => this.shut(dialog)); // Escape
     dialog.showModal();
     return body;
   }
-  private close(): void { this.open?.close(); }
+  /** Closes a dialog, and the focus goes back to what opened it. */
+  private shut(dialog: HTMLDialogElement): void {
+    const at = this.dialogs.indexOf(dialog);
+    if (at < 0) return;
+    const further = dialog.contains(this.further);
+    this.dialogs.splice(at, 1);
+    if (further) this.further = null;
+    dialog.close(); dialog.remove();
+    // The button that opened it was drawn anew with each tick.
+    if (further && document.activeElement === document.body) this.panel.querySelector<HTMLElement>('[data-focus="add"]')?.focus({ preventScroll: true });
+  }
+  private close(): void { while (this.dialogs.length) this.shut(this.dialogs.at(-1)!); }
   private details(shown: Shown): void {
     const { id, name, theme, offer } = shown, body = this.dialog(name), facts = make("dl", "theme-facts");
     const pair = (list: HTMLElement, term: string, ...values: (string | Node)[]) => { const value = make("dd"); value.append(...values); list.append(make("dt", "", term), value); };
@@ -233,7 +276,7 @@ export class ThemePanel {
     if (notes.length) { tags.append(...notes.map((note) => make("span", "theme-tag", note))); body.append(tags); }
     const reason = offer.action || !this.index ? "" : this.reason();
     if (reason) body.append(make("p", "muted", reason));
-    if (offer.action) buttons.append(this.button(on ? "themes.unselect" : "themes.select", () => { this.close(); this.choose(id, !on); }, on ? "secondary" : "primary"));
+    if (offer.action) buttons.append(this.button(on ? "themes.unselect" : "themes.select", () => { this.shut(this.dialogs.at(-1)!); this.choose(id, !on); }, on ? "secondary" : "primary"));
     if (offer.remove) buttons.append(this.button("themes.remove", () => this.remove(shown)));
     if (buttons.childNodes.length) body.append(buttons);
     this.enable();
@@ -320,6 +363,6 @@ export class ThemePanel {
       await this.page.service.removeTheme(this.system, id, question, (event) => this.page.progress(event));
       this.ticks.delete(id);
       await this.page.finished(t("themes.removed", { name }), t("themes.done"));
-    }).then(() => { if (document.activeElement === document.body) (this.panel.querySelector<HTMLElement>(`[data-focus="open-${id}"]`) ?? this.panel.querySelector<HTMLElement>(".theme-open"))?.focus({ preventScroll: true }); }); // the button was off meanwhile
+    }).then(() => { if (document.activeElement === document.body) (this.panel.querySelector<HTMLElement>(`[data-focus="open-${id}"]`) ?? this.panel.querySelector<HTMLElement>('.theme-open, [data-focus="add"]'))?.focus({ preventScroll: true }); }); // the button was off meanwhile
   }
 }

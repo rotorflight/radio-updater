@@ -192,6 +192,15 @@ def theme_offer(theme, suite, installed):
     return offer
 
 
+def theme_place(offer, tick):
+    """Whether a theme is ticked, and where it stands (the web page's themePlace): below its suite what the updater
+    installed and what was chosen, among the further ones what it did not install, chosen or not. `tick`: as the pilot
+    set it, None where nothing was chosen. An update is ticked until the pilot takes that away, as with a package.
+    Whatever is ticked stands below the suite, so nothing is installed that is not in sight there."""
+    return dict(ticked=offer["action"] is not None and (offer["action"] == "update" if tick is None else tick),
+                below=offer["remove"] or bool(tick), further=not offer["remove"])
+
+
 def theme_news(theme, offer, record):
     """What is new in a theme (the web page's themeNews): (since, changes), with an update all since the version on
     the card, else (None, the last three versions)."""
