@@ -95,7 +95,7 @@ def validate_index(value):
     try:
         datetime.fromisoformat(value["generatedAt"])
         good = (value["format"] == 1 and value["format"] is not True and isinstance(value["themes"], list) and isinstance(value["suites"], list) and DATE.fullmatch(value["generatedAt"]) and re.fullmatch(r"[0-9a-f]{40}", value["commit"]) and len(value["themes"]) <= 1000
-                and all(TAG.fullmatch(suite["tag"]) and integer(suite["contract"], 0, LARGEST) for suite in value["suites"])
+                and all(TAG.fullmatch(suite["tag"]) and integer(suite["contract"], 0, LARGEST) and integer(suite.get("contractFrom", 1), 0, LARGEST) for suite in value["suites"])
                 and all(ID.fullmatch(theme["id"]) and _text(theme["name"]) and _text(theme["description"]) and _text(theme["version"])
                         and _texts(theme["maintainers"]) and integer(theme["contract"], 1, LARGEST) and _texts(theme["tested"])
                         and _texts(theme["resolutions"]) and isinstance(theme["maintained"], bool) and theme["status"] in ("active", "unmaintained") and integer(theme["size"], 0, LARGEST)
@@ -149,11 +149,21 @@ def suite_release(index, installed, uncertain=False):
     return None
 
 
+def needed_release(index, contract):
+    """The oldest release a theme of that contract is made for, None while none is published. The list has the newest first."""
+    return next((suite["tag"] for suite in reversed(index["suites"]) if suite.get("contractFrom", 1) <= contract <= suite["contract"]), None)
+
+
 # ---- what a row offers
 
 def theme_language(found, language):
     """The language a theme's texts are put in: the suite's, else English."""
     return language if language in ((found or {}).get("texts") or {}) else "en"
+
+
+def theme_warnings(offer):
+    """What the pilot is told once more before the theme is installed: it is made for a newer suite, or for an older one."""
+    return [note for note in offer["notes"] if note in ("newer", "older")]
 
 
 def theme_offer(theme, suite, installed):
@@ -170,23 +180,25 @@ def theme_offer(theme, suite, installed):
         offer["notes"].append("unmaintained")
     if not suite:
         return offer
-    if theme["contract"] > suite["contract"]:
-        offer["notes"].insert(0, "contract")
+    found, newer = theme["suites"].get(suite["tag"]) or {}, theme["contract"] > suite["contract"]
+    if not suite["contract"] or "texts" not in found:
+        offer["notes"].insert(0, "contract" if newer else "texts")
         return offer
-    found = theme["suites"].get(suite["tag"]) or {}
-    if "texts" not in found:
-        offer["notes"].insert(0, "texts")
-        return offer
-    if suite["tag"] not in theme["tested"]:
+    if newer:
+        offer["notes"].insert(0, "newer")
+    elif theme["contract"] < suite.get("contractFrom", 1):
+        offer["notes"].insert(0, "older")
+    # A newer suite goes on serving the theme: the contract says so.
+    elif all((compare_versions(tag.split("/")[-1], suite["tag"].split("/")[-1]) or 0) > 0 for tag in theme["tested"]):
         offer["notes"].append("untested")
     language = theme_language(found, suite["language"])
     if language != suite["language"] or language in found["partly"]:
         offer["notes"].append("partly")
     if state != "current":
         offer["action"] = "install"
-    elif (newer := compare_versions(theme["version"], record["version"]) or 0) > 0:
+    elif (later := compare_versions(theme["version"], record["version"]) or 0) > 0:
         offer["state"] = offer["action"] = "update"
-    elif newer == 0 and record["language"] != language:
+    elif later == 0 and record["language"] != language:
         offer["state"] = offer["action"] = "update"
         offer["notes"].append("language")
     return offer
@@ -195,9 +207,9 @@ def theme_offer(theme, suite, installed):
 def theme_place(offer, tick):
     """Whether a theme is ticked, and where it stands (the web page's themePlace): below its suite what the updater
     installed and what was chosen, among the further ones what it did not install, chosen or not. `tick`: as the pilot
-    set it, None where nothing was chosen. An update is ticked until the pilot takes that away, as with a package.
-    Whatever is ticked stands below the suite, so nothing is installed that is not in sight there."""
-    return dict(ticked=offer["action"] is not None and (offer["action"] == "update" if tick is None else tick),
+    set it, None where nothing was chosen. An update is ticked until the pilot takes that away, as with a package,
+    but for one that is not made for this suite. Whatever is ticked stands below the suite, so nothing is installed that is not in sight there."""
+    return dict(ticked=offer["action"] is not None and (offer["action"] == "update" and not theme_warnings(offer) if tick is None else tick),
                 below=offer["remove"] or bool(tick), further=not offer["remove"])
 
 

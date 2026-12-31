@@ -1,0 +1,1 @@
+- A dashboard theme that is made for a newer RFSuite than the one on the card can be installed. The updater says beforehand that some of it may not work, and from which RFSuite on it does, if that one is published. "Not tested with" is shown only where RFSuite is older than every version the theme was tested with.

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { BrowserCardStore } from "../dist/app/browser-store.js";
 import { sha256 } from "../dist/app/hash.js";
 import * as writer from "../dist/app/themes.js";
-import { loadThemeIndex, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themePlace, themeSystems, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
+import { loadThemeIndex, neededRelease, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themePlace, themeSystems, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
 import { recognise } from "../dist/app/recognise.js";
 import { cancelInstallation, installPackage, resumeInstallation } from "../dist/app/transaction.js";
 import { countingRoot, edgetxCard, ethosCard, ethosFiles, localRelease, MemoryCard, suiteFiles, zipFiles } from "./fixtures.mjs";
@@ -50,9 +50,10 @@ for (const [system, given] of [[EDGETX, cases], [ETHOS, cases.ethos]]) for (cons
 for (const c of cases.offers) test("themes, a row: " + c.name, () => {
   const theme = c.theme && { ...byId(c.theme), ...c.change };
   const installed = c.installed && { folder: "x", record: c.installed === "own" ? null : c.installed };
-  assert.deepEqual(themeOffer(theme, c.suite && suiteOf(...c.suite), installed), c.offer);
+  assert.deepEqual(themeOffer(theme, c.suite && { ...suiteOf(...c.suite), ...c.suiteChange }, installed), c.offer);
 });
-for (const c of cases.places) test("themes, where one stands: " + c.name, () => assert.deepEqual(themePlace({ action: c.action, remove: c.remove }, c.tick ?? undefined), c.place));
+for (const c of cases.needed) test("themes, the release one is made for: " + c.name, () => assert.equal(neededRelease({ suites: c.suites.map(([tag, contract, contractFrom]) => ({ tag, contract, ...contractFrom && { contractFrom } })) }, c.contract), c.tag));
+for (const c of cases.places) test("themes, where one stands: " + c.name, () => assert.deepEqual(themePlace({ action: c.action, remove: c.remove, notes: c.notes ?? [] }, c.tick ?? undefined), c.place));
 test("themes, what is ticked stands below the suite", () => {
   for (const { offer } of cases.offers) for (const tick of [undefined, true, false]) { const place = themePlace(offer, tick); assert.ok(place.below || !place.ticked && place.further, JSON.stringify([offer, tick])); }
 });
@@ -70,7 +71,7 @@ test("themes: a list that is not what the page build writes is refused", () => {
   const broken = (change) => { const value = JSON.parse(raw); change(value, value.themes[2]); return value; };
   for (const [name, change] of Object.entries({
     format: (value) => { value.format = 2; }, date: (value) => { value.generatedAt = "yesterday"; }, commit: (value) => { value.commit = "../x"; },
-    tag: (value) => { value.suites[0].tag = "master"; }, "the same id twice": (value) => { value.themes.push(value.themes[0]); },
+    tag: (value) => { value.suites[0].tag = "master"; }, "the oldest contract in words": (value) => { value.suites[0].contractFrom = "1"; }, "the same id twice": (value) => { value.themes.push(value.themes[0]); },
     id: (_, theme) => { theme.id = "../../RFUPDATE"; }, path: (_, theme) => { theme.files[0].path = "../init.lua"; }, digest: (_, theme) => { theme.files[0].sha256 = "x"; },
     "no init.lua": (_, theme) => { theme.files = theme.files.filter((file) => file.path !== "init.lua"); }, "a record of its own": (_, theme) => { theme.files[0].path = "Installed.json"; },
     "two names in other casing": (_, theme) => { theme.files.push({ ...theme.files[0], path: theme.files[0].path.toUpperCase() }); },

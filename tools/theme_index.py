@@ -37,7 +37,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "standalone"))
 import development_i18n as i18n  # noqa: E402
 from core import TAG, connection_lost, fetch, unique_paths, valid_path  # noqa: E402
-from themes import ADDRESS, MAX_BYTES, MAX_FILES, MAX_INDEX, SYSTEMS, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
+from themes import ADDRESS, MAX_BYTES, MAX_FILES, MAX_INDEX, SYSTEMS, download, load_index, needed_release, put_texts_in, reserved, validate_index  # noqa: E402
 
 
 def _reverse_around_tokens(text):
@@ -331,9 +331,14 @@ def read_theme(folder, files, suites, source):
     markers, own = read_markers(radio), read_own_texts(files)
     theme.update(size=sum(map(len, radio.values())), files=[record(path, radio[path]) for path in sorted(radio)],
                  pictures=[record(name, pictures[name]) for name in PICTURES], suites={})
+    # The oldest release the theme is made for: on an older one it can be installed all the same, with the texts it will
+    # need, since these are put in for good.
+    needed = needed_release(dict(suites=suites), theme["contract"])
+    first = next((suite for suite in suites if suite["tag"] == needed), None)
     for suite in suites:
-        if suite["contract"] >= theme["contract"]:
-            found = theme["suites"][suite["tag"]] = work_out(markers, own, suite["tables"], source.turned)
+        if suite["contract"]:
+            of = suite if suite["contract"] >= theme["contract"] else first or suite
+            found = theme["suites"][suite["tag"]] = work_out(markers, own, of["tables"], source.turned)
             for language, table in found.get("texts", {}).items():
                 # As the apps do it, which refuse what this refuses, and a theme larger than this with its texts.
                 if sum(len(put_texts_in(data, table) if path.lower().endswith(".lua") else data) for path, data in radio.items()) > MAX_BYTES:
@@ -367,7 +372,7 @@ def build(source, files, commit, suites, now=None):
             folders.setdefault(parts[1], {})["/".join(parts[2:])] = data
     generated = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     listed = dict(format=1, generatedAt=generated, commit=commit, themes=[],
-                  suites=[dict(tag=suite["tag"], contract=suite["contract"]) for suite in suites])
+                  suites=[{name: suite[name] for name in ("tag", "contract", "contractFrom") if name in suite} for suite in suites])
     themes, output, left_out, room = [], {}, [], MAX_INDEX - 64 * 1024
     try:
         maintained = read_maintained(files.get(MAINTAINED_FILE))
