@@ -338,6 +338,7 @@
  "close.discarding": "Leave the card connected until the window is closed. If the card still shows an interrupted installation later, press Resume installation or Cancel preparation.",
  "close.closingDiscard": "The updater closes as soon as the prepared files are removed…",
  "themes.title": "Dashboard themes (preview)",
+ "themes.experimental": "Experimental: the themes for Ethos are new. Try one on the ground before you fly with it.",
  "themes.close": "Close",
  "themes.state.update": "Update",
  "themes.state.current": "Up to date",

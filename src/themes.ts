@@ -53,10 +53,12 @@ export interface ThemeSystem {
   english: boolean;
   /** Pilots know of them. Else nothing is said while there is none to be had, whatever the reason. */
   announced: boolean;
+  /** A line above them says that they are to be tried out first. */
+  experimental: boolean;
 }
 export const themeSystems: Record<RadioSystem, ThemeSystem> = {
-  EdgeTX: { name: "EdgeTX", suite: "edgetx-suite", published: "themes", english: true, announced: true },
-  Ethos: { name: "Ethos", suite: "ethos-suite", published: "themes-ethos", english: false, announced: false }
+  EdgeTX: { name: "EdgeTX", suite: "edgetx-suite", published: "themes", english: true, announced: true, experimental: false },
+  Ethos: { name: "Ethos", suite: "ethos-suite", published: "themes-ethos", english: false, announced: false, experimental: true }
 };
 /** RFSuite on the card, as a published release. */
 export interface ThemeSuite extends SuiteRelease { language: string }

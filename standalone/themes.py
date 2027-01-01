@@ -44,11 +44,12 @@ class ThemeSystem(NamedTuple):
     build: str | None  # the file that names a suite built from source; None where its version does
     english: bool  # a suite that names no language is an English one; else it is not known which one it is
     announced: bool  # pilots know of them. Else nothing is said while there is none to be had, whatever the reason
+    experimental: bool  # a line above them says that they are to be tried out first
 
 
 SYSTEMS = {system.name: system for system in (
-    ThemeSystem("EdgeTX", "edgetx-suite", "themes", "SCRIPTS/RFSUITE/core/build.txt", True, True),
-    ThemeSystem("Ethos", "ethos-suite", "themes-ethos", None, False, False))}
+    ThemeSystem("EdgeTX", "edgetx-suite", "themes", "SCRIPTS/RFSUITE/core/build.txt", True, True, False),
+    ThemeSystem("Ethos", "ethos-suite", "themes-ethos", None, False, False, True))}
 
 
 # ---- the list

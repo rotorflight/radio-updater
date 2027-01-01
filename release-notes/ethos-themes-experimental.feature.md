@@ -1,0 +1,1 @@
+- The dashboard themes for RFSuite for Ethos are marked as experimental: a line above them, on the web page and in the desktop app, says to try one on the ground before flying with it.

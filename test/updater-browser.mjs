@@ -1429,7 +1429,7 @@ try {
         };
         await quiet("no list and no card");
         await page.route("**/themes-ethos.json", (route) => route.abort()); await answered(() => page.locator("#refresh-catalog").click()); asked++; await quiet("no connection"); await page.unroute("**/themes-ethos.json");
-        await page.locator("#tab-edgetx").click(); check(await panel.isVisible() && await panel.evaluate((element) => element.previousElementSibling.dataset.package === "edgetx-suite"), "while those of the other tab are there"); await page.locator("#tab-ethos").click();
+        await page.locator("#tab-edgetx").click(); check(!(await panel.textContent()).includes(EN["themes.experimental"]), "which is not said of those for EdgeTX"); check(await panel.isVisible() && await panel.evaluate((element) => element.previousElementSibling.dataset.package === "edgetx-suite"), "while those of the other tab are there"); await page.locator("#tab-ethos").click();
         await choose(); await quiet("no list");
         for (const [name, value] of [["an empty list", { themes: [] }], ["no release that can show one", { suites: index.suites.map((suite) => ({ ...suite, contract: 0 })) }], ["none that a release can show", { themes: index.themes.filter((theme) => theme.contract > 1) }],
           ["none with all its texts", { themes: index.themes.map((theme) => ({ ...theme, suites: Object.fromEntries(Object.keys(theme.suites).map((tag) => [tag, { missing: ["widgets.x"] }])) })) }]]) {
@@ -1437,6 +1437,7 @@ try {
         }
         await publishEthos({}); await answered(() => page.locator("#refresh-catalog").click()); await panel.locator(".theme-add").waitFor();
         check(await panel.evaluate((element) => element.previousElementSibling.dataset.package === "ethos-suite") && await page.locator("#themes").count() === 1, "with a list they stand right below RFSuite for Ethos");
+        check(await panel.locator(".theme-note").textContent() === EN["themes.experimental"], "a line above them says that they are experimental");
         const add = () => panel.locator(".theme-add").click(), dialog = page.locator("dialog"), escape = async () => { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "detached" }); };
         await add(); check(await dialog.locator("img").first().evaluate(async (image) => { await image.decode(); return image.src.includes("/themes-ethos/") && image.naturalWidth > 0; }), "with pictures from their own folder"); await escape();
         const suite = page.locator('[data-package="ethos-suite"] .package-head input'); if (await suite.isChecked()) await suite.uncheck();

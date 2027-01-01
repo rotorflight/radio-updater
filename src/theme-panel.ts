@@ -160,6 +160,7 @@ export class ThemePanel {
     panel.ariaBusy = String(this.loading);
     if (panel.hidden = this.silent) return;
     const line = (text: string, look = "muted") => { if (text) panel.append(make("p", look, text)); };
+    if (this.system.experimental) line(t("themes.experimental"), "theme-note");
     if (!this.index) line(this.failure ? t("themes.failed", { error: this.failure }) : t("themes.loading"));
     else {
       const made = new Date(this.index.generatedAt);

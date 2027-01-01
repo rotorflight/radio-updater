@@ -1701,6 +1701,7 @@ class Panel(Themes):
 
 
 ETHOS_FILES = dict(WritingEthos.suite_files, **WritingEthos.files)
+EXPERIMENTAL = "Experimental: the themes for Ethos are new. Try one on the ground before you fly with it."
 
 
 class EthosPanel(Themes):
@@ -1760,7 +1761,7 @@ class EthosPanel(Themes):
         self.choose(path)
         self.loaded()
         self.assertEqual([url for url in self.asked if url.endswith(".json")], [themes.ADDRESS + "themes-ethos.json"])
-        self.assertEqual(self.words(), ["Dashboard themes (preview)", "There is no theme from the updater on this card.", "Add themes…"])
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", EXPERIMENTAL, "There is no theme from the updater on this card.", "Add themes…"])
         self.assertEqual(self.app.themes.panel.grid_info()["row"], self.app.themes.suite_row.border.grid_info()["row"] + 1)
         self.pick("Demo Tiles")
         with patch("tkinter.messagebox.askyesno", return_value=True) as question:
@@ -1785,6 +1786,7 @@ class EthosPanel(Themes):
         self.app.choose_tab("EdgeTX")
         self.assertEqual([shown["name"] for shown in self.app.themes.themes()], ["Demo Gauge", "Demo Tiles"])
         self.assertFalse(self.app.panels["Ethos"].panel.winfo_manager())
+        self.assertNotIn(EXPERIMENTAL, self.words(), "those for EdgeTX are not called that")
         self.choose(self.card(ETHOS_FILES))  # which opens its tab
         self.assertTrue(self.shown())
         self.assertFalse(self.app.panels["EdgeTX"].panel.winfo_manager())
@@ -1798,10 +1800,10 @@ class EthosPanel(Themes):
     def test_a_suite_whose_language_nobody_knows_gets_no_theme(self):
         self.choose(self.card(dict(ETHOS_FILES, **{"scripts/rfsuite/audio/fr/beep.wav": "bip"})))
         self.loaded()
-        self.assertIn("Not everything about RFSuite on the card could be read, for example its language.", self.words()[1])
+        self.assertIn("Not everything about RFSuite on the card could be read, for example its language.", self.words()[2])
         self.assertTrue(self.tick("Demo Tiles").instate(["disabled"]))
         self.app.select_card(self.card(WritingEthos.files))
-        self.assertEqual(self.words()[1], "RFSuite for Ethos is not on the card. Tick it first, then a theme.")
+        self.assertEqual(self.words()[1:3], [EXPERIMENTAL, "RFSuite for Ethos is not on the card. Tick it first, then a theme."])
 
     def test_what_is_installed_is_shown_without_a_list(self):
         def absent(url, limit):

@@ -266,6 +266,8 @@ class ThemePanel:
             return
         self.panel.grid(row=self.place, column=0, sticky="ew", padx=(18, 0), pady=(0, 6))
         ttk.Label(self.panel, text=t("themes.title"), style="Strong.TLabel").pack(anchor="w")
+        if self.system.experimental:
+            self.text(t("themes.experimental"), "Warning.TLabel")
         if self.index is None:
             self.text(t("themes.failed", error=self.failure) if self.failure else t("themes.loading"))
         # Without the list what is on the card can still be removed.
