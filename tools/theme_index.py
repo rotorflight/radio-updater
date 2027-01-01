@@ -341,7 +341,7 @@ def read_theme(folder, files, suites, source, main=None):
     here = not theme["tested"]  # on_main()
     if here and main["contract"] < theme["contract"]:
         raise Rejected(f"the suite's main branch has version {main['contract']} of the theme contract, the theme needs {theme['contract']}")
-    for suite in [main] if here else suites:  # no release can be told that the theme was tried on it
+    for suite in [*suites, *([main] if here else [])]:
         if suite["contract"] >= theme["contract"]:  # on any other it is not to be had: no app offers what has no texts here
             found = theme["suites"][suite["tag"]] = work_out(markers, own, suite["tables"], source.turned)
             for language, table in found.get("texts", {}).items():

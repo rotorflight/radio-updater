@@ -1189,7 +1189,7 @@ try {
       check(same(await lines(), [EN["themes.none"]]) && same(await rows(), []) && await panel.locator("button").count() === 1, "with a card that has none of the updater's one line says so, above the one button");
       await add(); check(await dialogs.locator("p.muted").textContent() === 'Tick the themes you want. "Install selection" then installs them.' && same(await rowsIn(dialogs), ["demo-gauge: 0.9.2 | Example; Partly English", "demo-later: 2.0.0 | Example; Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", "demo-tiles: 1.1.0 | Example Rotorflight"]),
         "each says who publishes it and what does not fit; only the maintained one has the mark, and the pilot's own is not named");
-      check(same(await ticked(), []) && await dialogs.locator("input:enabled").count() === 3 && await install.isDisabled(), "nothing is ticked by itself, and each can be");
+      check(same(await ticked(), []) && await dialogs.locator("input:enabled").count() === 2 && await tick("demo-later").isDisabled() && await install.isDisabled(), "nothing is ticked by itself, and each can be but the one that does not fit");
       check(await row("demo-tiles").locator("img").first().evaluate(async (image) => { await image.decode(); return image.naturalWidth === 480; }) && asked().filter((entry) => entry.includes("inflight")).length === 0, "each has one picture there; the others are not loaded yet");
       check(await dialogs.evaluate((dialog) => { const body = dialog.querySelector(".theme-body"); return dialog.offsetHeight < 450 && body.scrollHeight === body.clientHeight; }), "the dialog is no higher than what is in it");
       await escape(); check(await focused() === "add", "Escape closes the dialog and leads back to its button");
@@ -1206,7 +1206,7 @@ try {
       check(await focused() === "open-demo-tiles" && await page.locator("dialog").count() === 1, "Escape closes them and leads back to the row among the further ones"); await escape();
       await details("demo-gauge");
       check(await dialogs.locator(".theme-body > p").count() === 1 && same(await news(), [EN["themes.new"], "0.9.2"]) && same(await tags(), ["Partly English"]), "each of the two stands there where the theme has it"); await escape();
-      await details("demo-later"); check(same(await news(), []) && same(await tags(), ["Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"]) && same(await actions(), []), "and nothing where it has none; one for a newer suite says so and can be chosen");
+      await details("demo-later"); check(same(await news(), []) && same(await tags(), ["Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"]) && same(await actions(), []), "and nothing where it has none; one for a newer suite says so and has no button to choose it");
       await dialogs.getByRole("button", { name: "Close" }).click(); await page.waitForFunction(() => !document.querySelector("dialog .theme-facts")); await dialogs.getByRole("button", { name: "Close" }).click(); await page.waitForFunction(() => !document.querySelector("dialog"));
       await details("demo-tiles"); await dialogs.getByRole("button", { name: "Select", exact: true }).click(); await page.waitForFunction(() => !document.querySelector("dialog .theme-facts"));
       check(await page.locator("dialog").count() === 1 && await tick("demo-tiles").isChecked() && await focused() === "open-demo-tiles", "chosen in the details it leads back to the further ones, where it is ticked"); await escape();
@@ -1227,7 +1227,7 @@ try {
       // Made for a newer suite: in sight, and not to be had, whatever is published. Made for an older one: installed behind a warning in the same question.
       await publish({ ...index, generatedAt: now(), suites: [{ tag: "snapshot/2.0.0", contract: 2 }, ...index.suites] }); await loads();
       check((await further()).includes("demo-later: 2.0.0 | Example; Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"), "one that needs more than the suite has says so: " + await further());
-      await add(); check(await tick("demo-later").isDisabled() && await tick("demo-tiles").isEnabled(), "and cannot be ticked"); await escape(); answer = false;
+      await add(); check(await tick("demo-later").isDisabled() && await tick("demo-tiles").isEnabled(), "and its tick is off"); await escape(); answer = false;
       await publish({ ...index, generatedAt: now(), suites: index.suites.map((one) => one.tag === "snapshot/0.3.0" ? { ...one, contract: 3, contractFrom: 2 } : one) }); await loads();
       await pick("demo-tiles"); await go(); check(questions[0].startsWith("Theme Demo Tiles: Made for an older RFSuite: does not work with 0.3.0 (snapshot).\n\nInstall theme Demo Tiles 1.1.0 on "), "so does one the suite no longer serves: " + questions[0]);
       answer = true; await tick("demo-tiles").click(); await publish({ ...index, generatedAt: now() }); await loads();

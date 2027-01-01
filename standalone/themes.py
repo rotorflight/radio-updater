@@ -168,7 +168,7 @@ def _serves(suite, contract):
 def theme_texts(index, theme, tag):
     """What is put into a theme's files on a suite of that tag. For a development build, which has none, the newest release
     that serves the theme and has all its texts, else the main branch: the texts need not be those of the build, they only
-    have to be there. One too old for the theme has texts for it as well, which are not taken."""
+    have to be there. A list made by 0.4.1 has texts for a release too old for the theme as well, which are not taken."""
     tags = [tag] if tag is not None else [*(suite["tag"] for suite in index["suites"] if _serves(suite, theme["contract"])), MAIN]
     found = [theme["suites"].get(name) or {} for name in tags]
     return next((entry for entry in found if "texts" in entry), found[-1])

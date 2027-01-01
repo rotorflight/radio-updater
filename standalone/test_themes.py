@@ -896,6 +896,15 @@ class Panel(Themes):
         self.assertIn("The themes on the card could not be read: anything", self.words())
         self.assertEqual(str(next(row for row in self.app.rows if row.policy["id"] == "lua-scripts").check["state"]), "normal")
 
+    def test_an_installed_theme_can_be_removed_whatever_cannot_be_read_of_the_suite(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.installed(path, "demo-tiles")
+        with patch("theme_panel.suite_on_card", side_effect=OSError("anything")):
+            self.app.select_card(path)
+            self.app.themes.load()
+            self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual([row[0] for row in self.rows()], ["Demo Tiles"])
+
     def test_a_suite_that_can_show_none(self):
         self.app.select_card(self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"}))
         self.app.themes.load()

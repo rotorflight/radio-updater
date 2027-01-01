@@ -162,8 +162,8 @@ class ThemePanel:
         """Whatever is in the folder ends nothing but this list: the packages do not depend on it."""
         self.found = self.app.info["packages"].get(self.system.package)
         try:
+            self.installed = installed_themes(self.system, self.app.store)  # first: they can be removed whatever the suite is
             self.found = suite_on_card(self.system, self.app.store, self.app.info)
-            self.installed = installed_themes(self.system, self.app.store)
         except Exception as error:
             self.unreadable = t("themes.cardUnreadable", error=error)
             self.say(self.unreadable)

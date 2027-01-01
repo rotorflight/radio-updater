@@ -82,7 +82,7 @@ class ThemeIndex(unittest.TestCase):
         self.assertEqual((index["suites"][0], left_out), (dict(tag="release/4.0.0", contract=4, contractFrom=3), []))
 
     def test_a_theme_tested_on_the_suites_main_branch(self):
-        """It has the texts of that branch alone, under that name, and no release is named as tested."""
+        """It has the texts of that branch too, under that name, and no release is named as tested."""
         def change(files, contract=3):
             files[TILES + "theme.json"] = json.dumps(dict(json.loads(files[TILES + "theme.json"]), contract=contract, suite={"tested": ["master"]})).encode()
             files[TILES + "radio/preflight.lua"] += b'-- "@i18n(widgets.dashboard.new_key)@"\n'
@@ -103,11 +103,17 @@ class ThemeIndex(unittest.TestCase):
         tiles = next(theme for theme in index["themes"] if theme["id"] == "demo-tiles")
         self.assertEqual((tiles["tested"], tiles["contract"]), ([], 3))
         self.assertEqual(tiles["suites"]["master"]["texts"]["de"]["@i18n(widgets.dashboard.new_key)@"], "new")
-        self.assertEqual(set(tiles["suites"]), {"master"}, "on a published release it is not offered, also not behind a warning")
+        self.assertEqual(set(tiles["suites"]), {"master"}, "no release has the contract, so it is offered on none")
         self.assertEqual(index["suites"], built()[0]["suites"], "it is no release")
         self.assertIn(f"themes/{COMMIT}/demo-tiles/radio/init.lua", output)
         self.assertEqual([theme for theme in index["themes"] if theme["id"] != "demo-tiles"], [theme for theme in built()[0]["themes"] if theme["id"] != "demo-tiles"], "the others are as they were")
         self.assertEqual(asked, [3], "read once")
+        # The first release with the contract is out and the theme does not name it yet: it is offered there at once.
+        files = repository()
+        change(files)
+        released = [dict(suites()[0], tag="release/9.0.0", contract=3, tables=tables), *suites()]
+        later = next(theme for theme in theme_index.build(EDGETX, files, COMMIT, released, NOW, branch())[0]["themes"] if theme["id"] == "demo-tiles")
+        self.assertEqual((set(later["suites"]), later["tested"]), ({"release/9.0.0", "master"}, []))
         # The branch has not what it needs: that theme alone is left out.
         index, _, left_out = build(change, branch(2))
         self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later"])

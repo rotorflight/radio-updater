@@ -146,8 +146,8 @@ export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage
 
 const serves = (suite: SuiteRelease, contract: number) => suite.contract >= contract && (suite.contractFrom ?? 1) <= contract;
 /** What is put into a theme's files on that suite. For a development build the newest release that serves the theme and has all its
- * texts, else the main branch: the texts need not be those of the build, they only have to be there. One too old for the theme has
- * texts for it as well, which are not taken. */
+ * texts, else the main branch: the texts need not be those of the build, they only have to be there. A list made by 0.4.1
+ * has texts for a release too old for the theme as well, which are not taken. */
 export function themeTexts(index: ThemeIndex, theme: Theme, suite: Pick<ThemeSuite, "tag">): ThemeTexts | undefined {
   if (suite.tag !== null) return theme.suites[suite.tag];
   return [...index.suites.filter((release) => serves(release, theme.contract)).map(({ tag }) => tag), MAIN].map((tag) => theme.suites[tag]).find((found) => found?.texts);
