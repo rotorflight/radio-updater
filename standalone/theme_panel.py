@@ -207,7 +207,7 @@ class ThemePanel:
 
     def suite(self):
         """The suite the themes are for: the one that is ticked, else the one on the card."""
-        if not self.index or not self.card_ready() or self.installed is None:
+        if not self.index or not self.card_ready() or self.installed is None or self.unreadable:
             return None
         planned = self.app.planned_suite(self.suite_row)
         if planned:

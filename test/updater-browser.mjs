@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import { serveSite } from "../tools/serve-site.mjs";
 import { sha256 } from "../dist/app/hash.js";
 import { compareVersions } from "../dist/app/selection.js";
+import { preparePackage } from "../dist/app/prepare.js";
 import { ethosFiles, luaFiles, localRelease, suiteFiles, zipFiles } from "./fixtures.mjs";
 
 const channel = process.argv[2] ?? "chrome";
@@ -1325,7 +1326,10 @@ try {
       await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n" }); await chooseCard(); await test.check(); await ready();
       const meant = await page.locator('[data-package="edgetx-suite"] select[data-field="version"]').inputValue(); await test.uncheck(); // the version the page offers this card
       const suite = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.tag === meant && release.language === "en"), number = suite.version.split(".");
-      const known = { ...index, generatedAt: now(), suites: [{ tag: suite.tag, contract: 1 }, ...index.suites.filter((one) => one.tag !== suite.tag)], themes: index.themes.map((theme) => ({ ...theme, version: theme.id === "demo-tiles" ? "5.0.0" : theme.version, suites: { ...theme.suites, ...(theme.suites["snapshot/0.3.0"] ? { [suite.tag]: theme.suites["snapshot/0.3.0"] } : {}) } })) };
+      // The contract is the package's own, as in the published list: the suite it is installed with names it on the card. One without is taken as 1.
+      const named = (await preparePackage(suite, await readFile(new URL("../dist/" + suite.file, import.meta.url)))).files.find(({ path }) => path.endsWith("/widgets/dashboard/theme_api.lua"));
+      const contract = named ? Number(/^local CONTRACT = (\d+)/m.exec(new TextDecoder().decode(named.bytes))[1]) : 1;
+      const known = { ...index, generatedAt: now(), suites: [{ tag: suite.tag, contract }, ...index.suites.filter((one) => one.tag !== suite.tag)], themes: index.themes.map((theme) => ({ ...theme, version: theme.id === "demo-tiles" ? "5.0.0" : theme.version, contract: theme.id === "demo-later" ? contract + 1 : theme.contract, suites: { ...theme.suites, ...(theme.suites["snapshot/0.3.0"] ? { [suite.tag]: theme.suites["snapshot/0.3.0"] } : {}) } })) };
       await publish(known); await loads();
       check(same(await lines(), [EN["themes.oldSuite"].replace("{version}", "0.2.1")]) && ![...await rows(), ...await further()].some((one) => one.includes("Not compatible")), "a suite that can show none of them is named once, not at each");
       await add(); check(await dialogs.locator("input").count() === 1 && await dialogs.locator("input:enabled").count() === 0 && await dialogs.locator("p.muted").textContent() === EN["themes.oldSuite"].replace("{version}", "0.2.1"), "and among the further ones none can be ticked, with the reason above them"); await escape();
@@ -1343,12 +1347,12 @@ try {
       check((await read(page, "SCRIPTS/RFSUITE/core/lib/version.lua")).includes(number[1]) && JSON.parse(await read(page, mine + "demo-tiles/installed.json")).suite === suite.tag, "the theme for the suite that came with it");
       await test.uncheck();
 
-      // An RFSuite that is no published one, or cannot be read whole: what is there can be removed, and nothing is offered.
-      const build = "SCRIPTS/RFSUITE/core/build.txt", stamp = await read(page, build);
+      // An RFSuite that is no published one and names no contract, or cannot be read whole: what is there can be removed, and nothing is offered.
+      const build = "SCRIPTS/RFSUITE/core/build.txt", stamp = await read(page, build), api = "SCRIPTS/RFSUITE/core/widgets/dashboard/theme_api.lua", names = named ? await read(page, api) : "return {}";
       await publish({ ...known, themes: known.themes.map((theme) => ({ ...theme, version: "6.0.0" })) }); await loads();
-      await seed(page, { [build]: "0123456789abcdef-" + suite.version + "-master-0123456789ab" }); await chooseCard();
+      await seed(page, { [build]: "0123456789abcdef-" + suite.version + "-master-0123456789ab", [api]: "return {}" }); await chooseCard();
       check((await lines())[0].startsWith("There are no themes for RFSuite " + suite.version + "-master-0123456789ab") && same(await ticked(), []) && (await rows())[1].endsWith("; Installed; Remove"), "beside an RFSuite built from source a theme is installed, not up to date");
-      await seed(page, { [build]: stamp });
+      await seed(page, { [build]: stamp, [api]: names });
       await page.evaluate(() => {
         window.readFile = FileSystemFileHandle.prototype.getFile;
         FileSystemFileHandle.prototype.getFile = function () { return this.name === "system_locale.lua" ? Promise.reject(new DOMException("bad sector", "NotReadableError")) : window.readFile.call(this); };
@@ -1392,7 +1396,7 @@ try {
       const scripts = page.locator('[data-package="lua-scripts"] .package-head input'); await page.locator('[data-package="edgetx-suite"] .package-head input').uncheck(); await scripts.check();
       check((await go()).startsWith("Installed 1 package(s)") && await panel.locator("p").first().textContent() === EN["themes.loading"], "a package is installed meanwhile"); release();
       await quiet("an address that cannot be reached"); await page.unroute("**/themes.json");
-      await page.evaluate(() => { window.badFolder = "dashboard"; }); await publish({ ...index, themes: [], generatedAt: "2026-01-02T12:00:00Z" }); await loads();
+      await page.evaluate(() => { window.badFolder = "dashboard"; }); await publish({ ...known, themes: [], generatedAt: "2026-01-02T12:00:00Z" }); await loads();
       check((await lines()).some((line) => line === EN["themes.empty"]) && (await lines())[0].includes("Newer themes may be missing"), "an empty list says so, and an old one its date");
       await publish(known); await loads(); await chooseCard(); check((await lines())[0].startsWith(EN["themes.cardUnreadable"].split("{")[0]) && await panel.locator("input:enabled").count() === 0, "themes on the card that cannot be read are said in one line too");
       await add(); check(await dialogs.locator("input:enabled").count() === 0, "and none can be ticked then"); await escape();

@@ -904,6 +904,8 @@ class Panel(Themes):
             self.app.themes.load()
             self.settle(lambda: self.app.themes.index is not None)
         self.assertEqual([row[0] for row in self.rows()], ["Demo Tiles"])
+        self.assertIn("The themes on the card could not be read: anything", self.words())
+        self.assertTrue(all(self.tick(name).instate(["disabled"]) for name in ("Demo Gauge", "Demo Later")), "none is offered: what the suite is was not read")
 
     def test_a_suite_that_can_show_none(self):
         self.app.select_card(self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"}))
