@@ -85,12 +85,6 @@ class Shared(unittest.TestCase):
                 installed = case["installed"] and dict(folder="x", record=None if case["installed"] == "own" else case["installed"])
                 self.assertEqual(themes.theme_offer(INDEX, theme, case["suite"] and dict(suite(*case["suite"]), **case.get("suiteChange", {})), installed), case["offer"])
 
-    def test_the_release_one_is_made_for(self):
-        for case in CASES["needed"]:
-            with self.subTest(case["name"]):
-                releases = [dict(zip(("tag", "contract", "contractFrom"), entry)) for entry in case["suites"]]
-                self.assertEqual(themes.needed_release(dict(suites=releases), case["contract"]), case["tag"])
-
     def test_where_the_texts_come_from(self):
         for case in CASES["serving"]:
             with self.subTest(case["name"]):
@@ -918,7 +912,7 @@ class Panel(Themes):
         self.assertEqual(self.words(), ["Dashboard themes (preview)", "There is no theme from the updater on this card.", "Add themes…"], "nothing else, and not the pilot's own")
         self.assertFalse([url for url in self.asked if url.endswith(".png")], "no picture of what is not shown")
         self.assertEqual(self.further(), [["Demo Gauge", "0.9.2 | Example", "Partly English"],
-                                          ["Demo Later", "2.0.0 | Example", "Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work"], ["Demo Tiles", "1.1.0 | Example"]])
+                                          ["Demo Later", "2.0.0 | Example", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"], ["Demo Tiles", "1.1.0 | Example"]])
         self.assertIn('Tick the themes you want. "Install selection" then installs them.', self.words(self.window().body))
         marks = [self.words(row)[0] for row in self.window().body.winfo_children() if any(str(label["text"]) == "Rotorflight" for label in self.widgets(row, tk.Label))]
         self.assertEqual(marks, ["Demo Tiles"], "only the maintained one has the mark")
@@ -936,7 +930,7 @@ class Panel(Themes):
         self.assertEqual(self.buttons(), ["Select"])
         self.settle(lambda: not self.app.themes.waiting)
         self.assertEqual(sum(1 for label in self.widgets(self.page(), tk.Label) if str(label["image"]) and str(label["background"]) == "#000000"), 3)
-        for name, notes, buttons in (("Demo Gauge", "Partly English", ["Select"]), ("Demo Later", "Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work", ["Select"])):
+        for name, notes, buttons in (("Demo Gauge", "Partly English", ["Select"]), ("Demo Later", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", [])):
             self.app.themes.close()
             self.details(name)
             self.assertIn(notes, self.words(self.page()))
@@ -1005,9 +999,9 @@ class Panel(Themes):
         self.app.select_card(path)
         self.assertEqual((self.ticked(), len(self.lines())), (["Demo Gauge"], 1), "a card chosen anew does not keep it")
 
-    def test_a_theme_for_a_newer_suite_is_installed_behind_a_warning(self):
-        """And none is given where the suite that comes with it is new enough. The list has a release that is."""
-        later = dict(THEMES["demo-later"], suites={tag: THEMES["demo-later"]["suites"]["snapshot/0.3.0"] for tag in ("snapshot/0.3.0", "snapshot/2.0.0")})
+    def test_a_theme_for_a_newer_suite_is_to_be_had_with_that_one(self):
+        """The contract decides, no version: the list has releases that serve it, and one of them may come in the same go."""
+        later = dict(THEMES["demo-later"], suites={"snapshot/2.0.0": TILES["suites"]["snapshot/0.3.0"]})
         tiles = dict(TILES, suites={**TILES["suites"], "snapshot/2.0.0": TILES["suites"]["snapshot/0.3.0"]})
         self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[later, tiles], suites=[dict(tag="snapshot/3.0.0", contract=3), dict(tag="snapshot/2.0.0", contract=2), *INDEX["suites"]])).encode() \
             if url.endswith("themes.json") else published(url, limit)
@@ -1015,23 +1009,22 @@ class Panel(Themes):
         self.app.select_card(path)
         self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        note = "Made for RFSuite 2.0.0 (snapshot) or newer: with 0.3.0 (snapshot) some of it may not work"
-        self.assertEqual(self.further(), [["Demo Later", "2.0.0 | Example", note], ["Demo Tiles", "1.1.0 | Example"]], "the oldest one that is new enough")
-        self.pick("Demo Tiles", "Demo Later")
-        self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", note, "Will be installed"])
-        with patch("tkinter.messagebox.askyesno", return_value=True) as question:
-            with patch.object(self.app, "planned_suite", return_value=("2.0.0", "de", "snapshot/2.0.0")):
-                self.app.themes.draw()
-                self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", "Will be installed"], "not with a suite that is new enough")
-                run = self.app.themes.prepare()
-                self.assertEqual((run.names, run.warnings), (["Demo Later 2.0.0", "Demo Tiles 1.1.0"], []), "nor in the question")
+        note = "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"
+        self.assertEqual(self.further(), [["Demo Later", "2.0.0 | Example", note], ["Demo Tiles", "1.1.0 | Example"]], "shown, with the reason")
+        self.assertTrue(self.tick("Demo Later").instate(["disabled"]), "and not to be ticked")
+        with patch.object(self.app, "planned_suite", return_value=("2.0.0", "de", "snapshot/2.0.0")):
             self.app.themes.draw()
-            self.install()
-        self.assertTrue(question.call_args.args[1].startswith(f"Theme Demo Later: {note}.\n\nInstall theme Demo Later 2.0.0, theme Demo Tiles 1.1.0?"), question.call_args.args[1])
-        self.assertEqual(self.rows()[0], ["Demo Later", "2.0.0 | Example", note, "Up to date"], "it is installed, and the row goes on saying it")
-        self.installed(path, "demo-later", version="1.0.0")
+            self.pick("Demo Tiles", "Demo Later")
+            self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", "Will be installed"], "with a suite that has the contract it is as any other")
+            run = self.app.themes.prepare()
+            self.assertEqual((run.names, run.warnings), (["Demo Later 2.0.0", "Demo Tiles 1.1.0"], []))
+        self.app.themes.draw()
+        self.assertEqual((self.ticked(), self.lines()[0]), (["Demo Tiles"], ["Demo Later", "2.0.0 | Example", note]), "without that suite it stays in sight and is not installed")
+        store, system = CardStore(path), self.app.themes.system
+        older = dict(TILES, id="demo-later", version="1.0.0")  # one of contract 1, as it was before
+        themes.ThemeInstaller(system, POLICIES, store).install(INDEX, older, suite(), prepared(TILES), themes.theme_question(system, store, "demo-later"))
         self.app.inspect()
-        self.assertEqual((self.rows()[0], self.ticked()), (["Demo Later", "1.0.0 → 2.0.0 | Example", "Update not ticked by itself: " + note, "Update"], []), "an update that is made for a newer suite is not ticked by itself")
+        self.assertEqual((self.rows()[0], self.ticked()), (["Demo Later", "1.0.0 | Example", "Up to date"], ["Demo Tiles"]), "an older one of it on the card stays as it is and can be removed; the update is not offered")
 
     def test_a_suite_that_no_longer_serves_a_theme(self):
         self.answer = lambda url, limit: json.dumps(dict(INDEX, suites=[dict(entry, contract=3, contractFrom=2) if entry["tag"] == "snapshot/0.3.0" else entry for entry in INDEX["suites"]])).encode() \
@@ -1039,7 +1032,7 @@ class Panel(Themes):
         self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
         self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(self.further()[1:], [["Demo Later", "2.0.0 | Example"], ["Demo Tiles", "1.1.0 | Example", "Made for an older RFSuite: does not work with 0.3.0 (snapshot)"]])
+        self.assertEqual(self.further()[1:], [["Demo Later", "2.0.0 | Example", "Not compatible: texts missing in RFSuite 0.3.0 (snapshot)"], ["Demo Tiles", "1.1.0 | Example", "Made for an older RFSuite: does not work with 0.3.0 (snapshot)"]])
         self.pick("Demo Tiles")
         with patch("tkinter.messagebox.askyesno", return_value=False) as question:
             self.install()

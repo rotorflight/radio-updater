@@ -37,7 +37,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "standalone"))
 import development_i18n as i18n  # noqa: E402
 from core import TAG, connection_lost, fetch, unique_paths, valid_path  # noqa: E402
-from themes import ADDRESS, MAIN, MAX_BYTES, MAX_FILES, MAX_INDEX, SYSTEMS, download, load_index, needed_release, put_texts_in, reserved, validate_index  # noqa: E402
+from themes import ADDRESS, MAIN, MAX_BYTES, MAX_FILES, MAX_INDEX, SYSTEMS, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
 
 
 def _reverse_around_tokens(text):
@@ -338,17 +338,12 @@ def read_theme(folder, files, suites, source, main=None):
     markers, own = read_markers(radio), read_own_texts(files)
     theme.update(size=sum(map(len, radio.values())), files=[record(path, radio[path]) for path in sorted(radio)],
                  pictures=[record(name, pictures[name]) for name in PICTURES], suites={})
-    # The oldest release the theme is made for: on an older one it can be installed all the same, with the texts it will
-    # need, since these are put in for good.
-    needed = needed_release(dict(suites=suites), theme["contract"])
-    first = next((suite for suite in suites if suite["tag"] == needed), None)
     here = not theme["tested"]  # on_main()
     if here and main["contract"] < theme["contract"]:
         raise Rejected(f"the suite's main branch has version {main['contract']} of the theme contract, the theme needs {theme['contract']}")
     for suite in [main] if here else suites:  # no release can be told that the theme was tried on it
-        if suite["contract"]:
-            of = suite if suite["contract"] >= theme["contract"] else first or suite
-            found = theme["suites"][suite["tag"]] = work_out(markers, own, of["tables"], source.turned)
+        if suite["contract"] >= theme["contract"]:  # on any other it is not to be had: no app offers what has no texts here
+            found = theme["suites"][suite["tag"]] = work_out(markers, own, suite["tables"], source.turned)
             for language, table in found.get("texts", {}).items():
                 # As the apps do it, which refuse what this refuses, and a theme larger than this with its texts.
                 if sum(len(put_texts_in(data, table) if path.lower().endswith(".lua") else data) for path, data in radio.items()) > MAX_BYTES:

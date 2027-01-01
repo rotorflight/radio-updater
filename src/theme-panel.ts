@@ -5,7 +5,7 @@
 import type { CardSession, UpdaterService } from "./service.js";
 import type { Progress } from "./model.js";
 import { language, t } from "./i18n.js";
-import { type InstalledTheme, loadThemeIndex, neededRelease, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, themePlace, themeTexts, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged, themeWarnings } from "./themes.js";
+import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, themePlace, themeTexts, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged, themeWarnings } from "./themes.js";
 import { versionLabel } from "./selection.js";
 import { channelForTag } from "./catalog.js";
 import { Cancelled } from "./store.js";
@@ -303,15 +303,15 @@ export class ThemePanel {
     const button = make("button", look, t(text)); button.type = "button"; button.addEventListener("click", work); return button;
   }
   private notes({ id, theme, offer }: Shown): string[] {
-    const suite = this.suite(), needed = theme && neededRelease(this.index!, theme.contract), first = [];
-    const values = { id, suite: suite ? suite.tag === null ? suite.version : label(suite.tag) : "", needed: needed ? label(needed) : "" };
+    const suite = this.suite(), first = [];
+    const values = { id, suite: suite ? suite.tag === null ? suite.version : label(suite.tag) : "" };
     if (offer.state === "unfinished") first.push(offer.action ? t("themes.note.unfinished") : t("themes.state.unfinished"));
     if (offer.state === "own") first.push(t("themes.note.own", values));
     if (!theme && this.index) first.push(t("themes.note.gone"));
     // That the suite can show no theme at all is said once, above them.
     return [...first, ...offer.notes.filter((key) => key !== "contract" || suite!.contract).map((key) => {
-      const note = t(`themes.note.${key === "newer" && !needed ? "newerUnpublished" : key}`, values);
-      return offer.state === "update" && (key === "newer" || key === "older") ? t("themes.note.update", { note }) : note; // of the update, not of the version on the card
+      const note = t(`themes.note.${key}`, values);
+      return offer.state === "update" && key === "older" ? t("themes.note.update", { note }) : note; // of the update, not of the version on the card
     })];
   }
 

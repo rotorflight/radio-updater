@@ -165,11 +165,6 @@ def _serves(suite, contract):
     return suite.get("contractFrom", 1) <= contract <= suite["contract"]
 
 
-def needed_release(index, contract):
-    """The oldest release a theme of that contract is made for, None while none is published. The list has the newest first."""
-    return next((suite["tag"] for suite in reversed(index["suites"]) if _serves(suite, contract)), None)
-
-
 def theme_texts(index, theme, tag):
     """What is put into a theme's files on a suite of that tag. For a development build, which has none, the newest release
     that serves the theme and has all its texts, else the main branch: the texts need not be those of the build, they only
@@ -187,8 +182,8 @@ def theme_language(found, language):
 
 
 def theme_warnings(offer):
-    """What the pilot is told once more before the theme is installed: it is made for a newer suite, or for an older one."""
-    return [note for note in offer["notes"] if note in ("newer", "older")]
+    """What the pilot is told once more before the theme is installed: it is made for an older suite."""
+    return [note for note in offer["notes"] if note == "older"]
 
 
 def theme_offer(index, theme, suite, installed):
@@ -205,23 +200,24 @@ def theme_offer(index, theme, suite, installed):
         offer["notes"].append("unmaintained")
     if not suite:
         return offer
-    found, newer = theme_texts(index, theme, suite["tag"]), theme["contract"] > suite["contract"]
-    if not suite["contract"] or "texts" not in found:
-        offer["notes"].insert(0, "contract" if newer else "texts")
+    # The contract decides, and no version: with a lower one the theme is not to be had, and an installed one stays as it is.
+    later = (compare_versions(theme["version"], record["version"]) or 0) if record else 0
+    if theme["contract"] > suite["contract"]:
+        if state != "current" or later <= 0:
+            offer["notes"].insert(0, "contract")
         return offer
-    if newer:
-        offer["notes"].insert(0, "newer")
-    elif theme["contract"] < suite.get("contractFrom", 1):
+    found = theme_texts(index, theme, suite["tag"])
+    if "texts" not in found:
+        offer["notes"].insert(0, "texts")
+        return offer
+    if theme["contract"] < suite.get("contractFrom", 1):
         offer["notes"].insert(0, "older")
-    # A newer suite goes on serving the theme: the contract says so. Of a development build the word above the themes says it.
-    elif suite["tag"] is not None and all((compare_versions(tag.split("/")[-1], version_on(suite)) or 0) > 0 for tag in theme["tested"]):
-        offer["notes"].append("untested")
     language = theme_language(found, suite["language"])
     if language != suite["language"] or language in found["partly"]:
         offer["notes"].append("partly")
     if state != "current":
         offer["action"] = "install"
-    elif (later := compare_versions(theme["version"], record["version"]) or 0) > 0:
+    elif later > 0:
         offer["state"] = offer["action"] = "update"
     elif later == 0 and record["language"] != language:
         offer["state"] = offer["action"] = "update"

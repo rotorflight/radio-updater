@@ -145,10 +145,6 @@ export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage
 }
 
 const serves = (suite: SuiteRelease, contract: number) => suite.contract >= contract && (suite.contractFrom ?? 1) <= contract;
-/** The oldest release a theme of that contract is made for, null while none is published. The list has the newest first. */
-export function neededRelease(index: ThemeIndex, contract: number): string | null {
-  return index.suites.findLast((suite) => serves(suite, contract))?.tag ?? null;
-}
 /** What is put into a theme's files on that suite. For a development build the newest release that serves the theme and has all its
  * texts, else the main branch: the texts need not be those of the build, they only have to be there. One too old for the theme has
  * texts for it as well, which are not taken. */
@@ -163,10 +159,10 @@ export type ThemeState = "new" | "current" | "update" | "unfinished" | "own" | "
 export interface ThemeOffer {
   state: ThemeState; action: "install" | "update" | null; remove: boolean;
   /** What is to be said about it, as the last part of a translation key (themes.note.*). */
-  notes: ("contract" | "texts" | "newer" | "older" | "untested" | "partly" | "unmaintained" | "language")[];
+  notes: ("contract" | "texts" | "older" | "partly" | "unmaintained" | "language")[];
 }
-/** What the pilot is told once more before the theme is installed: it is made for a newer suite, or for an older one. */
-export const themeWarnings = (offer: ThemeOffer) => offer.notes.filter((note) => note === "newer" || note === "older");
+/** What the pilot is told once more before the theme is installed: it is made for an older suite. */
+export const themeWarnings = (offer: ThemeOffer) => offer.notes.filter((note) => note === "older");
 const versionOf = (tag: string) => tag.slice(tag.indexOf("/") + 1);
 const versionOn = (suite: ThemeSuite) => suite.tag === null ? suite.version : versionOf(suite.tag);
 /** The language a theme's texts are put in: the suite's, else English. */
@@ -181,16 +177,15 @@ export function themeOffer(index: ThemeIndex | null, theme: Theme | null, suite:
   if (!theme) return offer;
   if (theme.status === "unmaintained") offer.notes.push("unmaintained");
   if (!suite || !index) return offer;
-  const found = themeTexts(index, theme, suite), newer = theme.contract > suite.contract;
-  if (!suite.contract || !found?.texts) { offer.notes.unshift(newer ? "contract" : "texts"); return offer; }
-  if (newer) offer.notes.unshift("newer");
-  else if (theme.contract < (suite.contractFrom ?? 1)) offer.notes.unshift("older");
-  // A newer suite goes on serving the theme: the contract says so. Of a development build the word above the themes says it.
-  else if (suite.tag !== null && theme.tested.every((tag) => (compareVersions(versionOf(tag), versionOn(suite)) ?? 0) > 0)) offer.notes.push("untested");
+  // The contract decides, and no version: with a lower one the theme is not to be had, and an installed one stays as it is.
+  const later = record ? compareVersions(theme.version, record.version) ?? 0 : 0;
+  if (theme.contract > suite.contract) { if (state !== "current" || later <= 0) offer.notes.unshift("contract"); return offer; }
+  const found = themeTexts(index, theme, suite);
+  if (!found?.texts) { offer.notes.unshift("texts"); return offer; }
+  if (theme.contract < (suite.contractFrom ?? 1)) offer.notes.unshift("older");
   const language = themeLanguage(found, suite.language);
   if (language !== suite.language || found.partly?.includes(language)) offer.notes.push("partly");
   if (state !== "current") { offer.action = "install"; return offer; }
-  const later = compareVersions(theme.version, record!.version) ?? 0;
   if (later > 0) { offer.state = "update"; offer.action = "update"; }
   else if (later === 0 && record!.language !== language) { offer.state = "update"; offer.action = "update"; offer.notes.push("language"); }
   return offer;

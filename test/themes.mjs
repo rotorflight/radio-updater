@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { BrowserCardStore } from "../dist/app/browser-store.js";
 import { sha256 } from "../dist/app/hash.js";
 import * as writer from "../dist/app/themes.js";
-import { loadThemeIndex, neededRelease, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themePlace, themeSystems, themeTexts, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
+import { loadThemeIndex, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themePlace, themeSystems, themeTexts, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
 import { recognise } from "../dist/app/recognise.js";
 import { cancelInstallation, installPackage, resumeInstallation } from "../dist/app/transaction.js";
 import { countingRoot, edgetxCard, ethosCard, ethosFiles, localRelease, MemoryCard, suiteFiles, zipFiles } from "./fixtures.mjs";
@@ -52,7 +52,6 @@ for (const c of cases.offers) test("themes, a row: " + c.name, () => {
   const installed = c.installed && { folder: "x", record: c.installed === "own" ? null : c.installed };
   assert.deepEqual(themeOffer(index, theme, c.suite && { ...suiteOf(...c.suite), ...c.suiteChange }, installed), c.offer);
 });
-for (const c of cases.needed) test("themes, the release one is made for: " + c.name, () => assert.equal(neededRelease({ suites: c.suites.map(([tag, contract, contractFrom]) => ({ tag, contract, ...contractFrom && { contractFrom } })) }, c.contract), c.tag));
 for (const c of cases.serving) test("themes, where the texts come from: " + c.name, () => {
   const suites = c.suites.map(([tag, contract, contractFrom]) => ({ tag, contract, ...contractFrom && { contractFrom } }));
   const texts = Object.fromEntries(Object.entries(c.has).map(([tag, all]) => [tag, all === "all" ? { texts: { en: { from: tag } }, partly: [] } : { missing: ["a"] }]));
