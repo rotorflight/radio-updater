@@ -94,6 +94,48 @@ class ThemeIndex(unittest.TestCase):
         self.assertEqual(later([later_only[0], *old])[0]["snapshot/0.3.0"], {"missing": ["widgets.dashboard.new_key"]}, "none that serves it is published")
         self.assertEqual(built(change, later_only)[0]["suites"][:3], [dict(tag="release/4.0.0", contract=4, contractFrom=3), dict(tag="release/2.0.0", contract=3, contractFrom=1), dict(tag="release/1.0.0", contract=1)])
 
+    def test_a_theme_tested_on_the_suites_main_branch(self):
+        """It has the texts of that branch alone, under that name, and no release is named as tested."""
+        def change(files, contract=3):
+            files[TILES + "theme.json"] = json.dumps(dict(json.loads(files[TILES + "theme.json"]), contract=contract, suite={"tested": ["master"]})).encode()
+            files[TILES + "radio/preflight.lua"] += b'-- "@i18n(widgets.dashboard.new_key)@"\n'
+        tables = {name: {**table, "widgets": {**table["widgets"], "dashboard": {**table["widgets"]["dashboard"], "new_key": "new"}}} for name, table in suites()[0]["tables"].items()}
+        asked = []
+
+        def branch(contract=3):
+            def main():
+                asked.append(contract)
+                return dict(tag="master", contract=contract, tables=tables)
+            return main
+
+        def build(change, main):
+            files = repository()
+            change(files)
+            return theme_index.build(EDGETX, files, COMMIT, suites(), NOW, main)
+        index, output, left_out = build(change, branch())
+        tiles = next(theme for theme in index["themes"] if theme["id"] == "demo-tiles")
+        self.assertEqual((tiles["tested"], tiles["contract"]), ([], 3))
+        self.assertEqual(tiles["suites"]["master"]["texts"]["de"]["@i18n(widgets.dashboard.new_key)@"], "new")
+        self.assertEqual(set(tiles["suites"]), {"master"}, "on a published release it is not offered, also not behind a warning")
+        self.assertEqual(index["suites"], built()[0]["suites"], "it is no release")
+        self.assertIn(f"themes/{COMMIT}/demo-tiles/radio/init.lua", output)
+        self.assertEqual([theme for theme in index["themes"] if theme["id"] != "demo-tiles"], [theme for theme in built()[0]["themes"] if theme["id"] != "demo-tiles"], "the others are as they were")
+        self.assertEqual(asked, [3], "read once")
+        # The branch has not what it needs: that theme alone is left out.
+        index, _, left_out = build(change, branch(2))
+        self.assertEqual([theme["id"] for theme in index["themes"]], ["demo-gauge", "demo-later"])
+        self.assertIn("demo-tiles: the suite's main branch has version 2 of the theme contract, the theme needs 3", left_out)
+        # It cannot be read: nothing is made, and the caller keeps the last list.
+        def lost():
+            raise ValueError("Unexpected commit.")
+        with self.assertRaisesRegex(ValueError, "Unexpected commit"):
+            build(change, lost)
+        # No theme says so, or only one that cannot be read: it is not asked for, and the list is the same to the byte.
+        asked.clear()
+        self.assertEqual(json.dumps(build(lambda files: None, branch())[0]), json.dumps(built()[0]))
+        build(lambda files: files.__setitem__(TILES + "theme.json", b"{"), branch())
+        self.assertEqual(asked, [])
+
     def test_a_text_is_escaped_after_its_capitals(self):
         self.assertEqual(theme_index.lua_text('a\\b "c"\nstraße', True, None, True, EDGETX.turned), 'A\\\\B \\"C\\"\\nSTRASSE')
         self.assertEqual(theme_index.lua_text("a\\nb", False, None, False, EDGETX.turned), "a\\nb", "a text of the suite as its own build puts it in")
@@ -123,7 +165,7 @@ class ThemeIndex(unittest.TestCase):
         cases = {
             "theme.json: schema": manifest(schema=2), "theme.json: id": manifest(id="other"), "theme.json: contract": manifest(contract=True),
             "theme.json: name": manifest(name="a\nb"), "theme.json: version": manifest(version="1.0"), "theme.json: version ": manifest(version="٢.٠.٠"), "theme.json: status": manifest(status="new"),
-            "theme.json: maintainers": manifest(maintainers=["a b"]), "theme.json: suite.tested": manifest(suite={"tested": ["master"]}),
+            "theme.json: maintainers": manifest(maintainers=["a b"]), "theme.json: suite.tested": manifest(suite={"tested": ["master", "snapshot/0.3.0"]}), "theme.json: suite.tested ": manifest(suite={"tested": ["main"]}), "theme.json: suite.tested  ": manifest(suite={"tested": []}),
             "theme.json: resolutions": manifest(resolutions=[]), "theme.json: description": manifest(description=""),
             "theme.json: the key 'a' stands twice": put("theme.json", b'{"a": 1, "a": 2}'),
             "theme.json cannot be read": put("theme.json", b"{"), "theme.json is missing": drop("theme.json"),
@@ -374,6 +416,7 @@ print("read")"""
         self.assertEqual((index["themes"], output, left_out), ([], {}, []))
 
     def reading(self, edition, name, contract_file, folder, tables):
+        """Also the main branch, which nobody asks for in these themes, at the one commit its name stood for."""
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as bundle:
             for path, data in repository().items():
@@ -394,6 +437,11 @@ print("read")"""
                 json.dumps({"tree": [{"path": entry} for entry in (*tables, "init.lua", "README.md")]}).encode(),
             **{f"{suite}release/1.0.0/{folder}/{entry}": data for entry, data in tables.items()},
         }
+        head, raw = "a" * 40, f"https://raw.githubusercontent.com/rotorflight/{name}/"
+        answers.update({f"https://api.github.com/repos/rotorflight/{name}/commits/master": json.dumps({"sha": head}).encode(),
+                        f"{raw}{head}/{contract_file}": b"local CONTRACT = 7\n",
+                        f"https://api.github.com/repos/rotorflight/{name}/git/trees/{head}:{folder}": json.dumps({"tree": [{"path": entry} for entry in tables]}).encode(),
+                        **{f"{raw}{head}/{folder}/{entry}": data for entry, data in tables.items()}})
         lost = [ConnectionError("lost")]
 
         def get(url, limit, timeout):
@@ -408,6 +456,8 @@ print("read")"""
         found = source.suites()
         self.assertEqual([(entry["tag"], entry["contract"], sorted(entry["tables"])) for entry in found],
                          [("release/1.0.0", 1, ["de", "en"]), ("snapshot/0.3.0", 0, [])])
+        main = source.main()
+        self.assertEqual((main["tag"], main["contract"], main["tables"]), ("master", 7, found[0]["tables"]))
         published = themes.SYSTEMS[edition.system].published
         with tempfile.TemporaryDirectory() as directory:
             index, output, _ = theme_index.build(edition, files, commit, found, NOW)

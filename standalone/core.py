@@ -1360,6 +1360,19 @@ def recognise(store, stop=None):
     # Packages of which something could not be read (the language, the build, which of two layouts runs):
     # they are not compared and not ticked by themselves.
     uncertain = result["uncertain"] = set()
+    # The version of the theme contract a suite names in its own files (the web page's InstalledPackage.contract). Themes
+    # alone depend on it: whatever keeps it from being read, the card is recognised as without it.
+    contracts = result["contracts"] = {}
+
+    def contract_in(path):
+        try:
+            text = card.evidence(path)
+        except Cancelled:
+            raise
+        except Exception as error:
+            note(f"{path} could not be read: {error}")
+            return 0
+        return int(value(text, r"^local CONTRACT = ([0-9]{1,6})\s*$") or 0)
     candidates, unread = [], set()
     if system == "EdgeTX":
         # SCRIPTS and SCRIPTS/TOOLS are listed once: they say which of the layouts, the entry and the
@@ -1384,6 +1397,7 @@ def recognise(store, stop=None):
         if candidates:
             selected = next((row for row in candidates if row[0].lower() in entry.lower()), candidates[0])
             packages["edgetx-suite"] = selected[1:]
+            contracts["edgetx-suite"] = contract_in(selected[0] + "/widgets/dashboard/theme_api.lua")
             leftovers += [row[0] for row in candidates if row is not selected]
             if selected[0] in unread or (entry == UNREADABLE and len(candidates) > 1):
                 uncertain.add("edgetx-suite")
@@ -1408,6 +1422,7 @@ def recognise(store, stop=None):
                 languages = [name for name in languages if name != "en"]
             packages["ethos-suite"] = (ethos_version(main) or "unknown",
                                        languages[0] if len(languages) == 1 else None)
+            contracts["ethos-suite"] = contract_in("scripts/rfsuite/widgets/dashboard/theme_contract.lua")
     # Development provenance is written inside the package's owned directory.
     # Only recognised build records may override the displayed installed label.
     roots = {

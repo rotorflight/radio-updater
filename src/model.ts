@@ -54,6 +54,8 @@ export interface InstalledPackage {
   /** Something about it could not be read (its language, its build, which of two layouts runs), so it is
    * not compared and not ticked by itself. */
   uncertain?: true;
+  /** The version of the theme contract a suite names in its own files; not there where it names none or that file could not be read. */
+  contract?: number;
 }
 
 export interface CardInfo {

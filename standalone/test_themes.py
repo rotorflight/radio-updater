@@ -67,7 +67,7 @@ class Shared(unittest.TestCase):
         for case in CASES["releases"]:
             with self.subTest(case["name"]):
                 found = case["installed"] and (case["installed"]["version"], case["installed"]["language"])
-                self.assertEqual(themes.suite_release(INDEX, found, (case["installed"] or {}).get("uncertain", False)), case["suite"])
+                self.assertEqual(themes.suite_release(INDEX, found, (case["installed"] or {}).get("uncertain", False), (case["installed"] or {}).get("contract", 0)), case["suite"])
 
     def test_the_files_on_the_card(self):
         for system, given in ((EDGETX, CASES), (themes.SYSTEMS["Ethos"], CASES["ethos"])):
@@ -76,20 +76,28 @@ class Shared(unittest.TestCase):
                     populate(Path(directory), dict(given["card"], **case["files"]))
                     store = CardStore(directory)
                     info = core.recognise(store)
-                    self.assertEqual(themes.suite_release(INDEX, themes.suite_on_card(system, store, info), themes.suite_uncertain(system, info)), case["suite"])
+                    self.assertEqual(themes.suite_release(INDEX, themes.suite_on_card(system, store, info), themes.suite_uncertain(system, info), info["contracts"].get(system.package, 0)), case["suite"])
 
     def test_a_row(self):
         for case in CASES["offers"]:
             with self.subTest(case["name"]):
                 theme = case["theme"] and dict(THEMES[case["theme"]], **case.get("change", {}))
                 installed = case["installed"] and dict(folder="x", record=None if case["installed"] == "own" else case["installed"])
-                self.assertEqual(themes.theme_offer(theme, case["suite"] and dict(suite(*case["suite"]), **case.get("suiteChange", {})), installed), case["offer"])
+                self.assertEqual(themes.theme_offer(INDEX, theme, case["suite"] and dict(suite(*case["suite"]), **case.get("suiteChange", {})), installed), case["offer"])
 
     def test_the_release_one_is_made_for(self):
         for case in CASES["needed"]:
             with self.subTest(case["name"]):
                 releases = [dict(zip(("tag", "contract", "contractFrom"), entry)) for entry in case["suites"]]
                 self.assertEqual(themes.needed_release(dict(suites=releases), case["contract"]), case["tag"])
+
+    def test_where_the_texts_come_from(self):
+        for case in CASES["serving"]:
+            with self.subTest(case["name"]):
+                releases = [dict(zip(("tag", "contract", "contractFrom"), entry)) for entry in case["suites"]]
+                texts = {tag: dict(texts=dict(en={"from": tag}), partly=[]) if has == "all" else dict(missing=["a"]) for tag, has in case["has"].items()}
+                found = themes.theme_texts(dict(suites=releases), dict(contract=case["contract"], suites=texts), case["on"])
+                self.assertEqual(found["texts"]["en"]["from"] if "texts" in found else None, case["from"])
 
     def test_where_one_stands(self):
         for case in CASES["places"]:
@@ -104,7 +112,7 @@ class Shared(unittest.TestCase):
         for case in CASES["news"]:
             with self.subTest(case["name"]):
                 theme, record = dict(TILES, **case.get("change", {})), case["installed"]
-                offer = themes.theme_offer(theme, suite(), record and dict(folder="x", record=record))
+                offer = themes.theme_offer(INDEX, theme, suite(), record and dict(folder="x", record=record))
                 since, changes = themes.theme_news(theme, offer, record)
                 self.assertEqual((since, [change["version"] for change in changes]), (case["since"], case["versions"]))
 
@@ -1391,6 +1399,27 @@ class Panel(Themes):
         self.assertEqual(self.ticked(), ["Demo Gauge"])
         self.assertTrue((Path(path) / NEW / "demo-tiles/init.lua").is_file())
 
+    def test_on_a_development_build(self):
+        """By the contract the card names, under one word, and installed with the texts of a release."""
+        build = "0.3.0-master-0123456789ab"
+        path = self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-" + build, "SCRIPTS/RFSUITE/core/widgets/dashboard/theme_api.lua": "local CONTRACT = 1\n"})
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual(self.app.themes.suite(), dict(tag=None, version=build, contract=1, language="de"))
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", "Experimental", "There is no theme from the updater on this card.", "Add themes…"])
+        self.assertEqual(self.further()[1][2:], ["Not compatible: needs a newer RFSuite than " + build], "and none that serves it is published")
+        self.pick("Demo Tiles")
+        with patch("tkinter.messagebox.askyesno", return_value=True):
+            self.install()
+        self.assertEqual(json.loads((Path(path) / NEW / "demo-tiles/installed.json").read_text(encoding="utf-8"))["suite"], build)
+        # A build that is ticked is not on the card yet: its contract is not known before.
+        with patch.object(self.app, "planned_suite", return_value=("master", "de", None)):
+            self.app.availability()
+            self.assertIsNone(self.app.themes.suite())
+            self.assertEqual(self.words()[:3], ["Dashboard themes (preview)", "Experimental", "Install RFSuite master first, then choose the themes."])
+            self.assertEqual(self.ticked(), [])
+
     def test_a_snapshot_is_not_the_release_of_the_same_number(self):
         """Both are in the list, with other texts; on the card nothing tells the one from the other."""
         path = self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 1\nM.MINOR = 0\nM.PATCH = 0\n"})
@@ -1701,7 +1730,7 @@ class Panel(Themes):
 
 
 ETHOS_FILES = dict(WritingEthos.suite_files, **WritingEthos.files)
-EXPERIMENTAL = "Experimental: the themes for Ethos are new. Try one on the ground before you fly with it."
+EXPERIMENTAL = "Experimental"
 
 
 class EthosPanel(Themes):
@@ -1755,6 +1784,27 @@ class EthosPanel(Themes):
         self.answer = published
         self.loaded()
         self.assertTrue(self.shown(), "as soon as there is one")
+
+    def test_a_theme_that_only_the_main_branch_can_show(self):
+        """Said to those alone who have a development build, or have one ticked."""
+        main = dict(TILES, contract=2, tested=[], suites=dict(master=TILES["suites"]["snapshot/0.3.0"]))
+        self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[main], suites=[dict(entry, contract=0) for entry in INDEX["suites"]])).encode() if url.endswith(".json") else published(url, limit)
+        contract = "scripts/rfsuite/widgets/dashboard/theme_contract.lua"
+        self.choose(self.card(ETHOS_FILES))
+        self.loaded()
+        self.assertFalse(self.shown(), "a published suite")
+        with patch.object(self.app, "planned_suite", return_value=("master", "en", None)):
+            self.app.availability()
+            self.assertEqual(self.words()[:3], ["Dashboard themes (preview)", EXPERIMENTAL, "Install RFSuite master first, then choose the themes."])
+        self.app.availability()
+        self.assertFalse(self.shown())
+        path = self.card({**ETHOS_FILES, contract: "local CONTRACT = 2\n"})
+        self.choose(path)
+        self.assertEqual(self.app.themes.suite()["tag"], None)
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", EXPERIMENTAL, "There is no theme from the updater on this card.", "Add themes…"])
+        self.further()
+        self.details("Demo Tiles")
+        self.assertNotIn("Tested with", self.facts(), "no release")
 
     def test_installed_and_removed_below_their_suite(self):
         path = self.card(ETHOS_FILES)

@@ -1437,7 +1437,7 @@ try {
         }
         await publishEthos({}); await answered(() => page.locator("#refresh-catalog").click()); await panel.locator(".theme-add").waitFor();
         check(await panel.evaluate((element) => element.previousElementSibling.dataset.package === "ethos-suite") && await page.locator("#themes").count() === 1, "with a list they stand right below RFSuite for Ethos");
-        check(await panel.locator(".theme-note").textContent() === EN["themes.experimental"], "a line above them says that they are experimental");
+        check(await panel.locator(".theme-note").textContent() === EN["themes.experimental"], "one word above them says that they are experimental");
         const add = () => panel.locator(".theme-add").click(), dialog = page.locator("dialog"), escape = async () => { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "detached" }); };
         await add(); check(await dialog.locator("img").first().evaluate(async (image) => { await image.decode(); return image.src.includes("/themes-ethos/") && image.naturalWidth > 0; }), "with pictures from their own folder"); await escape();
         const suite = page.locator('[data-package="ethos-suite"] .package-head input'); if (await suite.isChecked()) await suite.uncheck();
@@ -1449,6 +1449,17 @@ try {
         await page.locator("#tab-ethos").click();
         await panel.locator('[data-theme="demo-tiles"]').getByRole("button", { name: EN["themes.remove"] }).click(); await waitOperation(page);
         check(await read(page, own + "demo-tiles/init.lua") === null && await read(page, "scripts/rfsuite.user/settings.ini") === "pilot settings", "and is removed again");
+        // A theme only the suite's main branch can show is offered on a development build, and to nobody else.
+        const [tiles] = index.themes.filter((theme) => theme.id === "demo-tiles"), main = { ...tiles, contract: 2, tested: [], suites: { master: tiles.suites["snapshot/0.3.0"] } };
+        await publishEthos({ themes: [main], suites: index.suites.map((suite) => ({ ...suite, contract: 0 })) }); await answered(() => page.locator("#refresh-catalog").click());
+        if (await suite.isChecked()) await suite.uncheck();
+        check(await panel.isHidden(), "a theme for the main branch alone: nothing is said on a published suite");
+        await seed(page, { "scripts/rfsuite/main.lua": 'local version = {major = 0, minor = 3, revision = 1, suffix = "0.3.1-master-0123456789ab"}', "scripts/rfsuite/widgets/dashboard/theme_contract.lua": "local CONTRACT = 2\n" });
+        await choose(); if (await suite.isChecked()) await suite.uncheck(); await panel.locator(".theme-add").waitFor();
+        check(await panel.locator(".theme-note").textContent() === EN["themes.experimental"] && !(await panel.textContent()).includes("0.3.1"), "on a development build it is offered, under that word alone");
+        await add(); await dialog.locator('[data-theme="demo-tiles"] input').check(); await escape(); await page.locator("#install-selected").click(); await waitOperation(page);
+        const built = JSON.parse(await read(page, own + "demo-tiles/installed.json"));
+        check(built.state === "installed" && built.suite === "0.3.1-master-0123456789ab" && built.language === "de", "and installed for it: " + JSON.stringify([built.state, built.suite, built.language]));
         check(errors.length === 0, "the themes on Ethos: no uncaught errors" + errors.join("; "));
         await context.close();
       }

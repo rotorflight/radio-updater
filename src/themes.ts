@@ -32,7 +32,7 @@ export interface Theme {
   about?: string; changes?: ThemeChange[];
   resolutions: string[]; status: "active" | "unmaintained"; size: number;
   files: FileRecord[]; pictures: FileRecord[];
-  /** Per suite release: what stands for the theme's translation markers. */
+  /** Per suite release, or under MAIN alone: what stands for the theme's translation markers. */
   suites: Record<string, ThemeTexts>;
 }
 /** `contract`: the version of the theme contract it has, 0 for none. `contractFrom`: the oldest one it still serves, 1 where it does not say so. */
@@ -53,15 +53,19 @@ export interface ThemeSystem {
   english: boolean;
   /** Pilots know of them. Else nothing is said while there is none to be had, whatever the reason. */
   announced: boolean;
-  /** A line above them says that they are to be tried out first. */
+  /** One word above them says so. */
   experimental: boolean;
 }
 export const themeSystems: Record<RadioSystem, ThemeSystem> = {
   EdgeTX: { name: "EdgeTX", suite: "edgetx-suite", published: "themes", english: true, announced: true, experimental: false },
   Ethos: { name: "Ethos", suite: "ethos-suite", published: "themes-ethos", english: false, announced: false, experimental: true }
 };
-/** RFSuite on the card, as a published release. */
-export interface ThemeSuite extends SuiteRelease { language: string }
+/** RFSuite on the card: a published release, or a development build, which has no tag but names its version. */
+export type ThemeSuite = { contract: number; contractFrom?: number; language: string } & ({ tag: string } | { tag: null; version: string });
+/** Where a theme has its texts that was tested on the suite's main branch, since no release has its contract yet. For RFSuite for
+ * Ethos; goes, with all that names it here, in standalone/ and in tools/theme_index.py, as soon as that suite has published a
+ * release with the theme contract and no theme's `suite.tested` is ["master"] any more. */
+const MAIN = "master";
 /** A folder among the pilot's themes; without a record it is the pilot's own. */
 export interface InstalledTheme { folder: string; record: ThemeRecord | null }
 
@@ -127,20 +131,30 @@ export function suiteOnCard(system: ThemeSystem, card: Pick<CardInfo, "packages"
   const found = card.packages.find((entry) => entry.id === system.suite);
   return found && !found.language && !system.english ? { ...found, uncertain: true } : found;
 }
-/** The suite on the card among the published releases, null when it is none of them (built from a branch, or not
- * everything about it could be read). A number published both as a release and as a snapshot is the release. */
-export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage, "version" | "language" | "uncertain"> | undefined): ThemeSuite | null {
+/** The suite on the card: the published release of its version, unless the card names another version of the contract than
+ * the list does for it; else, where the card names one, a development build. Null when it is neither or not everything about it
+ * could be read. A number published both as a release and as a snapshot is the release. */
+export function suiteRelease(index: ThemeIndex, installed: Pick<InstalledPackage, "version" | "language" | "uncertain" | "contract"> | undefined): ThemeSuite | null {
   if (!installed?.version || installed.uncertain) return null;
-  for (const tag of ["release/" + installed.version, "snapshot/" + installed.version]) {
-    const found = index.suites.find((suite) => suite.tag === tag);
-    if (found) return { ...found, language: installed.language ?? "en" };
+  const { version, contract } = installed, language = installed.language ?? "en";
+  for (const tag of ["release/" + version, "snapshot/" + version]) {
+    const found = index.suites.find((suite) => suite.tag === tag && (!contract || suite.contract === contract));
+    if (found) return { ...found, language };
   }
-  return null;
+  return contract ? { tag: null, version, contract, language } : null;
 }
 
+const serves = (suite: SuiteRelease, contract: number) => suite.contract >= contract && (suite.contractFrom ?? 1) <= contract;
 /** The oldest release a theme of that contract is made for, null while none is published. The list has the newest first. */
 export function neededRelease(index: ThemeIndex, contract: number): string | null {
-  return index.suites.findLast((suite) => suite.contract >= contract && (suite.contractFrom ?? 1) <= contract)?.tag ?? null;
+  return index.suites.findLast((suite) => serves(suite, contract))?.tag ?? null;
+}
+/** What is put into a theme's files on that suite. For a development build the newest release that serves the theme and has all its
+ * texts, else the main branch: the texts need not be those of the build, they only have to be there. One too old for the theme has
+ * texts for it as well, which are not taken. */
+export function themeTexts(index: ThemeIndex, theme: Theme, suite: Pick<ThemeSuite, "tag">): ThemeTexts | undefined {
+  if (suite.tag !== null) return theme.suites[suite.tag];
+  return [...index.suites.filter((release) => serves(release, theme.contract)).map(({ tag }) => tag), MAIN].map((tag) => theme.suites[tag]).find((found) => found?.texts);
 }
 
 // ---- what a row offers
@@ -154,24 +168,25 @@ export interface ThemeOffer {
 /** What the pilot is told once more before the theme is installed: it is made for a newer suite, or for an older one. */
 export const themeWarnings = (offer: ThemeOffer) => offer.notes.filter((note) => note === "newer" || note === "older");
 const versionOf = (tag: string) => tag.slice(tag.indexOf("/") + 1);
+const versionOn = (suite: ThemeSuite) => suite.tag === null ? suite.version : versionOf(suite.tag);
 /** The language a theme's texts are put in: the suite's, else English. */
 export const themeLanguage = (found: ThemeTexts | undefined, language: string) => found?.texts && Object.hasOwn(found.texts, language) ? language : "en";
 
 /** `theme`: as the list has it, null for an installed one it no longer has. `suite`: null when no theme can be
- * installed on this card, whatever the reason; what is installed can still be removed. */
-export function themeOffer(theme: Theme | null, suite: ThemeSuite | null, installed: InstalledTheme | null): ThemeOffer {
+ * installed on this card, whatever the reason; what is installed can still be removed. `index`: null only without a list. */
+export function themeOffer(index: ThemeIndex | null, theme: Theme | null, suite: ThemeSuite | null, installed: InstalledTheme | null): ThemeOffer {
   const record = installed?.record ?? null;
   const state: ThemeState = !installed ? "new" : !record ? "own" : record.state !== "installed" ? "unfinished" : !theme ? "gone" : "current";
   const offer: ThemeOffer = { state, action: null, remove: !!record, notes: [] };
   if (!theme) return offer;
   if (theme.status === "unmaintained") offer.notes.push("unmaintained");
-  if (!suite) return offer;
-  const found = theme.suites[suite.tag], newer = theme.contract > suite.contract;
+  if (!suite || !index) return offer;
+  const found = themeTexts(index, theme, suite), newer = theme.contract > suite.contract;
   if (!suite.contract || !found?.texts) { offer.notes.unshift(newer ? "contract" : "texts"); return offer; }
   if (newer) offer.notes.unshift("newer");
   else if (theme.contract < (suite.contractFrom ?? 1)) offer.notes.unshift("older");
-  // A newer suite goes on serving the theme: the contract says so.
-  else if (theme.tested.every((tag) => (compareVersions(versionOf(tag), versionOf(suite.tag)) ?? 0) > 0)) offer.notes.push("untested");
+  // A newer suite goes on serving the theme: the contract says so. Of a development build the word above the themes says it.
+  else if (suite.tag !== null && theme.tested.every((tag) => (compareVersions(versionOf(tag), versionOn(suite)) ?? 0) > 0)) offer.notes.push("untested");
   const language = themeLanguage(found, suite.language);
   if (language !== suite.language || found.partly?.includes(language)) offer.notes.push("partly");
   if (state !== "current") { offer.action = "install"; return offer; }
@@ -232,7 +247,7 @@ async function published(system: ThemeSystem, base: URL, index: ThemeIndex, them
 
 /** Every file of a theme, checked, with its texts put in: complete before the card is touched. */
 export async function prepareTheme(system: ThemeSystem, base: URL, index: ThemeIndex, theme: Theme, suite: ThemeSuite, listener: ProgressListener = () => {}, options: RetryOptions = {}): Promise<PreparedFile[]> {
-  const found = theme.suites[suite.tag];
+  const found = themeTexts(index, theme, suite);
   if (!found?.texts) throw new Error("A text of the theme is missing.");
   const table = found.texts[themeLanguage(found, suite.language)]!, files = new Array<PreparedFile>(theme.files.length);
   let done = 0, next = 0, first: { error: unknown } | null = null;
@@ -379,8 +394,8 @@ async function begin(system: ThemeSystem, store: CardStore, id: string, agreed: 
     const installed = suiteOnCard(system, card), suite = suiteRelease(made.index, installed);
     if (installed?.uncertain) throw new Error("Not everything about RFSuite on the card could be read. Read the card again.");
     // The card says the version, not whether that was a release or a snapshot.
-    const version = (one: ThemeSuite | null) => one?.tag.slice(one.tag.indexOf("/") + 1);
-    if (version(suite) !== version(made.suite) || suite!.language !== made.suite.language) throw new Error("RFSuite on the card has changed. Read the card again.");
+    const said = (one: ThemeSuite) => JSON.stringify([versionOn(one), one.tag === null, one.contract, one.language]);
+    if (!suite || said(suite) !== said(made.suite)) throw new Error("RFSuite on the card has changed. Read the card again.");
   }
   const base = await themesFolder(system, store), { question, record, present } = await look(store, base, id);
   // The answer was for what was there when the pilot was asked.
@@ -418,8 +433,8 @@ export async function installTheme(system: ThemeSystem, store: CardStore, index:
     const { root, present } = await begin(system, store, theme.id, agreed, { index, suite });
     checkUniquePaths(files.map((file) => file.path));
     for (const file of files) validPath(root + "/" + file.path);
-    const record: ThemeRecord = { format: 1, state: "installing", id: theme.id, name: theme.name, version: theme.version, commit: index.commit, suite: suite.tag,
-      language: themeLanguage(theme.suites[suite.tag], suite.language), files: files.map(({ path, size, sha256 }) => ({ path, size, sha256 })) };
+    const record: ThemeRecord = { format: 1, state: "installing", id: theme.id, name: theme.name, version: theme.version, commit: index.commit, suite: suite.tag ?? suite.version,
+      language: themeLanguage(themeTexts(index, theme, suite), suite.language), files: files.map(({ path, size, sha256 }) => ({ path, size, sha256 })) };
     // What the updater could not read again would be taken for the pilot's own.
     if (!readRecord(encoder.encode(JSON.stringify(record)), theme.id)) throw new Error("This theme cannot be installed: its files are too many or too large.");
     let done = 0;
@@ -434,7 +449,7 @@ export async function installTheme(system: ThemeSystem, store: CardStore, index:
     step(RECORD);
     await writeRecord(store, root, { ...record, state: "installed" });
     listener({ phase: "Installing theme", done, total: files.length + 2 });
-    note("Theme installed: " + root + " " + theme.version + " (" + record.language + ", " + suite.tag + ")");
+    note("Theme installed: " + root + " " + theme.version + " (" + record.language + ", " + record.suite + ")");
   }));
 }
 

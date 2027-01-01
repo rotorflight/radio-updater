@@ -31,6 +31,10 @@ RECORD, ENTRY = "installed.json", "init.lua"
 # What a dashboard starts a theme with: init.lua, and widget.lua where init.lua is missing or names no file for a
 # phase. In this order they go, before anything else, and in the opposite one they come back, after everything else.
 STARTS = [ENTRY, "widget.lua"]
+# Where a theme has its texts that was tested on the suite's main branch, since no release has its contract yet. For RFSuite
+# for Ethos; goes, with all that names it here, in src/themes.ts and in tools/theme_index.py, as soon as that suite has
+# published a release with the theme contract and no theme's suite.tested is ["master"] any more.
+MAIN = "master"
 LARGEST = 2 ** 53 - 1  # what a whole number may be in the web page
 MAX_INDEX, MAX_FILES, MAX_BYTES, MAX_RECORD = 8 * 1024 * 1024, 400, 1024 * 1024, 256 * 1024
 NEW_USER, OLD_USER, ETHOS_USER = "SCRIPTS/RFSUITE/user", "SCRIPTS/TOOLS/rfsuite.user", "scripts/rfsuite.user"
@@ -44,7 +48,7 @@ class ThemeSystem(NamedTuple):
     build: str | None  # the file that names a suite built from source; None where its version does
     english: bool  # a suite that names no language is an English one; else it is not known which one it is
     announced: bool  # pilots know of them. Else nothing is said while there is none to be had, whatever the reason
-    experimental: bool  # a line above them says that they are to be tried out first
+    experimental: bool  # one word above them says so
 
 
 SYSTEMS = {system.name: system for system in (
@@ -137,22 +141,42 @@ def suite_uncertain(system, info):
     return system.package in info["uncertain"] or bool(installed and not installed[1] and not system.english)
 
 
-def suite_release(index, installed, uncertain=False):
-    """The suite on the card among the published releases, None when it is none of them (built from a branch, or not
-    everything about it could be read). `installed`: (version, language) or None; `uncertain`: suite_uncertain() of
-    it. A number published both as a release and as a snapshot is the release."""
-    if not installed or not installed[0] or uncertain:
+def suite_release(index, installed, uncertain=False, contract=0):
+    """The suite on the card: the published release of its version, unless the card names another version of the contract
+    than the list does for it; else, where the card names one, a development build, whose tag is None. None when it is
+    neither or not everything about it could be read. `installed`: (version, language) or None; `uncertain`:
+    suite_uncertain() of it; `contract`: what the card names, 0 for nothing. A number published both as a release and as
+    a snapshot is the release."""
+    if not installed or not installed[0] or installed[0] == "unknown" or uncertain:
         return None
     for tag in ("release/" + installed[0], "snapshot/" + installed[0]):
         for suite in index["suites"]:
-            if suite["tag"] == tag:
+            if suite["tag"] == tag and (not contract or suite["contract"] == contract):
                 return dict(suite, language=installed[1] or "en")
-    return None
+    return dict(tag=None, version=installed[0], contract=contract, language=installed[1] or "en") if contract else None
+
+
+def version_on(suite):
+    """The version of the suite a theme is offered for."""
+    return suite["version"] if suite["tag"] is None else suite["tag"].split("/")[-1]
+
+
+def _serves(suite, contract):
+    return suite.get("contractFrom", 1) <= contract <= suite["contract"]
 
 
 def needed_release(index, contract):
     """The oldest release a theme of that contract is made for, None while none is published. The list has the newest first."""
-    return next((suite["tag"] for suite in reversed(index["suites"]) if suite.get("contractFrom", 1) <= contract <= suite["contract"]), None)
+    return next((suite["tag"] for suite in reversed(index["suites"]) if _serves(suite, contract)), None)
+
+
+def theme_texts(index, theme, tag):
+    """What is put into a theme's files on a suite of that tag. For a development build, which has none, the newest release
+    that serves the theme and has all its texts, else the main branch: the texts need not be those of the build, they only
+    have to be there. One too old for the theme has texts for it as well, which are not taken."""
+    tags = [tag] if tag is not None else [*(suite["tag"] for suite in index["suites"] if _serves(suite, theme["contract"])), MAIN]
+    found = [theme["suites"].get(name) or {} for name in tags]
+    return next((entry for entry in found if "texts" in entry), found[-1])
 
 
 # ---- what a row offers
@@ -167,7 +191,7 @@ def theme_warnings(offer):
     return [note for note in offer["notes"] if note in ("newer", "older")]
 
 
-def theme_offer(theme, suite, installed):
+def theme_offer(index, theme, suite, installed):
     """What a row offers and says (the web page's themeOffer). `theme`: as the list has it, None for an installed
     one it no longer has. `suite`: None when no theme can be installed on this card, whatever the reason; what is
     installed can still be removed. `installed`: {"record": ...}, the record None for the pilot's own theme."""
@@ -181,7 +205,7 @@ def theme_offer(theme, suite, installed):
         offer["notes"].append("unmaintained")
     if not suite:
         return offer
-    found, newer = theme["suites"].get(suite["tag"]) or {}, theme["contract"] > suite["contract"]
+    found, newer = theme_texts(index, theme, suite["tag"]), theme["contract"] > suite["contract"]
     if not suite["contract"] or "texts" not in found:
         offer["notes"].insert(0, "contract" if newer else "texts")
         return offer
@@ -189,8 +213,8 @@ def theme_offer(theme, suite, installed):
         offer["notes"].insert(0, "newer")
     elif theme["contract"] < suite.get("contractFrom", 1):
         offer["notes"].insert(0, "older")
-    # A newer suite goes on serving the theme: the contract says so.
-    elif all((compare_versions(tag.split("/")[-1], suite["tag"].split("/")[-1]) or 0) > 0 for tag in theme["tested"]):
+    # A newer suite goes on serving the theme: the contract says so. Of a development build the word above the themes says it.
+    elif suite["tag"] is not None and all((compare_versions(tag.split("/")[-1], version_on(suite)) or 0) > 0 for tag in theme["tested"]):
         offer["notes"].append("untested")
     language = theme_language(found, suite["language"])
     if language != suite["language"] or language in found["partly"]:
@@ -270,7 +294,7 @@ def download(system, index, theme, folder, file, address=ADDRESS, stopped=lambda
 
 def prepare_theme(system, index, theme, suite, address=ADDRESS, progress=lambda *_: None, stopped=lambda: None):
     """Every file of a theme, checked, with its texts put in: complete before the card is touched."""
-    found = theme["suites"].get(suite["tag"]) or {}
+    found = theme_texts(index, theme, suite["tag"])
     if "texts" not in found:
         raise ValueError("A text of the theme is missing.")
     table, total = found["texts"][theme_language(found, suite["language"])], len(theme["files"])
@@ -460,9 +484,11 @@ class ThemeInstaller:
         if suite:  # another updater may have changed it since
             if suite_uncertain(self.system, card):
                 raise ValueError("Not everything about RFSuite on the card could be read. Read the card again.")
-            now = suite_release(index, suite_on_card(self.system, self.store, card))
-            # The card says the version, not whether that was a release or a snapshot.
-            if not now or (now["tag"].split("/")[1], now["language"]) != (suite["tag"].split("/")[1], suite["language"]):
+            now = suite_release(index, suite_on_card(self.system, self.store, card), contract=card["contracts"].get(self.system.package, 0))
+
+            def said(one):  # the card says the version, not whether that was a release or a snapshot
+                return version_on(one), one["tag"] is None, one["contract"], one["language"]
+            if not now or said(now) != said(suite):
                 raise ValueError("RFSuite on the card has changed. Read the card again.")
         base = themes_folder(self.system, self.store)
         question, record, present = _look(self.store, base, theme)
@@ -528,9 +554,9 @@ class ThemeInstaller:
             unique_paths([file["path"] for file in files])
             for file in files:
                 valid_path(f"{root}/{file['path']}")
-            language = theme_language(theme["suites"][suite["tag"]], suite["language"])
+            language = theme_language(theme_texts(index, theme, suite["tag"]), suite["language"])
             record = dict(format=1, state="installing", id=theme["id"], name=theme["name"], version=theme["version"], commit=index["commit"],
-                          suite=suite["tag"], language=language, files=[{name: file[name] for name in ("path", "size", "sha256")} for file in files])
+                          suite=suite["tag"] or suite["version"], language=language, files=[{name: file[name] for name in ("path", "size", "sha256")} for file in files])
             if not _read_record(self._bytes(record), theme["id"]):  # what the updater could not read again would be taken for the pilot's own
                 raise ValueError("This theme cannot be installed: its files are too many or too large.")
             with from_card():
@@ -551,7 +577,7 @@ class ThemeInstaller:
             self.progress("Installing theme", total - 1, total, RECORD)
             self._record(root, dict(record, state="installed"))
             self.progress("Installing theme", total, total, "")
-            note(f"Theme installed: {root} {theme['version']} ({language}, {suite['tag']})")
+            note(f"Theme installed: {root} {theme['version']} ({language}, {record['suite']})")
         traced(f"installing theme {theme['id']}", work)
 
     def remove(self, theme, agreed):

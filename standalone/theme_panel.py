@@ -13,7 +13,7 @@ import theme as look
 from core import Cancelled, channel, version_label
 from diagnostics import debug
 from themes import (ADDRESS, ThemeInstaller, ThemesChanged, download, installed_themes, load_index, needed_release, prepare_theme, suite_on_card, suite_release,
-                    suite_uncertain, theme_news, theme_offer, theme_place, theme_question, theme_warnings)
+                    suite_uncertain, theme_news, theme_offer, theme_place, theme_question, theme_texts, theme_warnings)
 
 OLD_AFTER = timedelta(days=7)  # the page is built every day
 PHASES = ("preflight", "inflight", "postflight")
@@ -120,8 +120,9 @@ class ThemePanel:
         return bool(self.suite_row.border.winfo_manager())
 
     def silent(self):
-        """Pilots do not know of these themes yet, there is none that a published suite can show, and none on the card."""
-        return not (self.system.announced or any(found["record"] for found in (self.installed or {}).values())
+        """Pilots do not know of these themes yet, there is none that a published suite can show, none for a development build
+        that is on the card or ticked, and none on the card."""
+        return not (self.system.announced or self.development() and any("texts" in theme_texts(self.index, theme, None) for theme in self.index["themes"]) or any(found["record"] for found in (self.installed or {}).values())
                     or self.index and any(suite["contract"] >= theme["contract"] and "texts" in theme["suites"].get(suite["tag"], ())
                                           for theme in self.index["themes"] for suite in self.index["suites"]))
 
@@ -199,6 +200,11 @@ class ThemePanel:
     def uncertain(self):
         return suite_uncertain(self.system, self.app.info)
 
+    def development(self):
+        """Whether the suite is one built from source: the ticked one, which is not on the card yet, else the one there."""
+        planned = self.index is not None and self.card_ready() and self.app.planned_suite(self.suite_row)
+        return planned[2] is None if planned else (self.suite() or {"tag": ""})["tag"] is None
+
     def suite(self):
         """The suite the themes are for: the one that is ticked, else the one on the card."""
         if not self.index or not self.card_ready() or self.installed is None:
@@ -206,7 +212,7 @@ class ThemePanel:
         planned = self.app.planned_suite(self.suite_row)
         if planned:
             return next((dict(suite, language=planned[1]) for suite in self.index["suites"] if suite["tag"] == planned[2]), None)
-        return suite_release(self.index, self.found, self.uncertain())
+        return suite_release(self.index, self.found, self.uncertain(), self.app.info["contracts"].get(self.system.package, 0))
 
     def reason(self):
         """Why no theme can be installed on this card, "" when one can."""
@@ -224,6 +230,8 @@ class ThemePanel:
         if not planned and self.uncertain():
             return t("themes.uncertainSuite")
         found, version = self.suite(), (planned or self.found)[0] or t("packages.unknown")
+        if planned and planned[2] is None:
+            return t("themes.suiteFirst", version=version)
         return t("themes.otherSuite", version=version) if not found else "" if found["contract"] else t("themes.oldSuite", version=version)
 
     def standing(self):
@@ -236,7 +244,7 @@ class ThemePanel:
 
         def shown(theme, found):
             record = found["record"] if found else None
-            return dict(id=(theme or record)["id"], name=(theme or record)["name"], theme=theme, record=record, offer=theme_offer(theme, suite, found))
+            return dict(id=(theme or record)["id"], name=(theme or record)["name"], theme=theme, record=record, offer=theme_offer(self.index, theme, suite, found))
         known = {theme["id"] for theme in listed}
         return [shown(theme, installed.get(theme["id"])) for theme in listed] + [
             shown(None, found) for name, found in installed.items() if found["record"] and name not in known]
@@ -266,7 +274,7 @@ class ThemePanel:
             return
         self.panel.grid(row=self.place, column=0, sticky="ew", padx=(18, 0), pady=(0, 6))
         ttk.Label(self.panel, text=t("themes.title"), style="Strong.TLabel").pack(anchor="w")
-        if self.system.experimental:
+        if self.system.experimental or self.development():
             self.text(t("themes.experimental"), "Warning.TLabel")
         if self.index is None:
             self.text(t("themes.failed", error=self.failure) if self.failure else t("themes.loading"))
@@ -482,7 +490,7 @@ class ThemePanel:
     def notes(self, shown):
         offer, suite, first = shown["offer"], self.suite(), []
         needed = needed_release(self.index, shown["theme"]["contract"]) if shown["theme"] else None
-        values = dict(id=shown["id"], suite=self.label(suite["tag"]) if suite else "", needed=self.label(needed) if needed else "")
+        values = dict(id=shown["id"], suite=(self.label(suite["tag"]) if suite["tag"] else suite["version"]) if suite else "", needed=self.label(needed) if needed else "")
         if offer["state"] == "unfinished":
             first.append(t("themes.note.unfinished") if offer["action"] else t("themes.state.unfinished"))
         if offer["state"] == "own":
@@ -733,7 +741,7 @@ class ThemeDialog(Dialog):
                 self.pairs(body, lines, [(change["version"], change["text"]) for change in changes])
         said = [(t("themes.version"), self.themes.version(shown))]
         if theme:
-            said = [(t("themes.publisher"), lambda table, beside: self.themes.marked(table, lines, theme, ", ".join(theme["maintainers"]), "Panel.TLabel", beside)), *said, (t("themes.tested"), ", ".join(map(self.themes.label, theme["tested"]))),
+            said = [(t("themes.publisher"), lambda table, beside: self.themes.marked(table, lines, theme, ", ".join(theme["maintainers"]), "Panel.TLabel", beside)), *said, *([(t("themes.tested"), ", ".join(map(self.themes.label, theme["tested"])))] if theme["tested"] else []),
                     (t("themes.screens"), ", ".join(theme["resolutions"])), (t("themes.size"), f"{-(-theme['size'] // 1024)} KB")]
         self.pairs(body, lines, said)
         notes = self.themes.notes(shown)
