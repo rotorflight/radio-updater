@@ -5,7 +5,7 @@
 import type { CardSession, UpdaterService } from "./service.js";
 import type { Progress } from "./model.js";
 import { language, t } from "./i18n.js";
-import { type InstalledTheme, loadThemeIndex, neededRelease, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, themePlace, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged, themeWarnings } from "./themes.js";
+import { type InstalledTheme, loadThemeIndex, prepareTheme, suiteRelease, type Theme, suiteOnCard, themeNews, themeOffer, themePlace, themeTexts, type ThemeIndex, type ThemeOffer, type ThemeQuestion, type ThemeSuite, type ThemeSystem, ThemesChanged, themeWarnings } from "./themes.js";
 import { versionLabel } from "./selection.js";
 import { channelForTag } from "./catalog.js";
 import { Cancelled } from "./store.js";
@@ -82,9 +82,10 @@ export class ThemePanel {
   /** Why the themes on the card could not be read. */
   private get unreadable(): string { const themes = this.cardReady() && this.page.session()!.themes; return !themes || themes instanceof Map ? "" : t("themes.cardUnreadable", { error: this.page.errorText(themes.error) }); }
   private cardReady(): boolean { const session = this.page.session(); return session?.card.system === this.system.name && !session.pending; }
-  /** Pilots do not know of these themes yet, there is none that a published suite can show, and none on the card. */
+  /** Pilots do not know of these themes yet, there is none that a published suite can show, none for the development build on the card, and none on the card. */
   private get silent(): boolean {
-    return !this.system.announced && ![...this.installed.values()].some(({ record }) => record) && !this.index?.themes.some((theme) => this.index!.suites.some(({ tag, contract }) => contract >= theme.contract && theme.suites[tag]?.texts));
+    const suite = this.suite();
+    return !(suite?.tag === null && this.index!.themes.some((theme) => themeTexts(this.index!, theme, suite))) && !this.system.announced && ![...this.installed.values()].some(({ record }) => record) && !this.index?.themes.some((theme) => this.index!.suites.some(({ tag, contract }) => contract >= theme.contract && theme.suites[tag]?.texts));
   }
   /** In the activity log, or in the debug log alone. */
   private say(line: string): void { if (this.silent) debug(line); else this.page.log(line); }
@@ -131,7 +132,7 @@ export class ThemePanel {
     const listed = this.index?.themes ?? [], installed = this.installed, suite = this.suite();
     const shown = (theme: Theme | null, found: InstalledTheme | null): Shown => {
       const record = found?.record ?? null;
-      return { id: theme?.id ?? record!.id, name: theme?.name ?? record!.name, theme, record, offer: themeOffer(theme, suite, found) };
+      return { id: theme?.id ?? record!.id, name: theme?.name ?? record!.name, theme, record, offer: themeOffer(this.index, theme, suite, found) };
     };
     return [...listed.map((theme) => shown(theme, installed.get(theme.id) ?? null)),
       ...[...installed].filter(([id, found]) => found.record && !listed.some((theme) => theme.id === id)).map(([, found]) => shown(null, found))];
@@ -160,6 +161,7 @@ export class ThemePanel {
     panel.ariaBusy = String(this.loading);
     if (panel.hidden = this.silent) return;
     const line = (text: string, look = "muted") => { if (text) panel.append(make("p", look, text)); };
+    if (this.system.experimental || this.suite()?.tag === null) line(t("themes.experimental"), "theme-note");
     if (!this.index) line(this.failure ? t("themes.failed", { error: this.failure }) : t("themes.loading"));
     else {
       const made = new Date(this.index.generatedAt);
@@ -268,7 +270,8 @@ export class ThemePanel {
     }
     fact("themes.version", this.version(shown));
     if (theme) {
-      fact("themes.tested", theme.tested.map(label).join(", ")); fact("themes.screens", theme.resolutions.join(", "));
+      if (theme.tested.length) fact("themes.tested", theme.tested.map(label).join(", "));
+      fact("themes.screens", theme.resolutions.join(", "));
       fact("themes.size", Math.ceil(theme.size / 1024) + " KB");
     }
     body.append(facts);
@@ -300,15 +303,15 @@ export class ThemePanel {
     const button = make("button", look, t(text)); button.type = "button"; button.addEventListener("click", work); return button;
   }
   private notes({ id, theme, offer }: Shown): string[] {
-    const suite = this.suite(), needed = theme && neededRelease(this.index!, theme.contract), first = [];
-    const values = { id, suite: suite ? label(suite.tag) : "", needed: needed ? label(needed) : "" };
+    const suite = this.suite(), first = [];
+    const values = { id, suite: suite ? suite.tag === null ? suite.version : label(suite.tag) : "" };
     if (offer.state === "unfinished") first.push(offer.action ? t("themes.note.unfinished") : t("themes.state.unfinished"));
     if (offer.state === "own") first.push(t("themes.note.own", values));
     if (!theme && this.index) first.push(t("themes.note.gone"));
     // That the suite can show no theme at all is said once, above them.
     return [...first, ...offer.notes.filter((key) => key !== "contract" || suite!.contract).map((key) => {
-      const note = t(`themes.note.${key === "newer" && !needed ? "newerUnpublished" : key}`, values);
-      return offer.state === "update" && (key === "newer" || key === "older") ? t("themes.note.update", { note }) : note; // of the update, not of the version on the card
+      const note = t(`themes.note.${key}`, values);
+      return offer.state === "update" && key === "older" ? t("themes.note.update", { note }) : note; // of the update, not of the version on the card
     })];
   }
 

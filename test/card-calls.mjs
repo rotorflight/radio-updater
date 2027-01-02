@@ -16,7 +16,7 @@ import { countingCard, countingRoot, fieldCardFiles, fieldEthosFiles, localRelea
 const fieldSuite = Object.fromEntries(Object.entries(fieldCardFiles).filter(([path]) =>
   /^(WIDGETS\/rfsuite|SOUNDS\/rf\/|TEMPLATES\/5\.Rotorflight\/|SCRIPTS\/RFSUITE\/core\/|SCRIPTS\/TOOLS\/rfsuite\.lua$|SCRIPTS\/FUNCTIONS\/rfsbg\.lua$)/.test(path)));
 
-test("an EdgeTX card is recognised from three listings and six reads (0.1.5: 27 calls), with no Ethos marker probed", async () => {
+test("an EdgeTX card is recognised from three listings and seven reads (0.1.5: 27 calls), with no Ethos marker probed", async () => {
   const card = await countingCard(fieldCardFiles);
   const info = await recognise(card);
   assert.equal(info.system, "EdgeTX");
@@ -27,26 +27,39 @@ test("an EdgeTX card is recognised from three listings and six reads (0.1.5: 27 
     { id: "lua-scripts", version: "2.3.0", language: "all", build: null }]);
   assert.deepEqual(info.leftovers, []);
   assert.equal(info.storage, null);
-  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 6, size: 0 });
+  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 7, size: 0 });
 });
 
-test("an Ethos card is recognised from three listings and one read (0.1.5: 19 calls)", async () => {
+test("whatever keeps the theme contract from being read, the card is recognised as without it", async () => {
+  for (const [files, path] of [[fieldCardFiles, "SCRIPTS/RFSUITE/core/widgets/dashboard/theme_api.lua"], [fieldEthosFiles, "scripts/rfsuite/widgets/dashboard/theme_contract.lua"]]) {
+    const named = await recognise(await countingCard({ ...files, [path]: "local CONTRACT = 2\n" })), without = await recognise(await countingCard(files));
+    assert.deepEqual([named.packages[0].contract, without.packages[0].contract], [2, undefined]);
+    for (const lookup of [false, true]) {
+      const card = await countingCard({ ...files, [path]: "local CONTRACT = 2\n" }), read = card.read.bind(card), kind = card.kind.bind(card), fails = (name) => { if (name === path) throw new DOMException("not readable", "NotReadableError"); };
+      card.read = async (name) => { fails(name); return read(name); };
+      if (lookup) card.kind = async (name, ...rest) => { fails(name); return kind(name, ...rest); };
+      assert.deepEqual(await recognise(card), without);
+    }
+  }
+});
+
+test("an Ethos card is recognised from three listings and two reads (0.1.5: 19 calls)", async () => {
   const card = await countingCard(fieldEthosFiles);
   const info = await recognise(card);
   assert.equal(info.system, "Ethos");
   assert.equal(info.storage, "sdcard");
   assert.deepEqual(info.packages, [{ id: "ethos-suite", layout: "scripts/rfsuite", version: "2.3.0", language: "en", build: null }]);
-  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 1, size: 0 });
+  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 2, size: 0 });
 });
 
 test("Lua Scripts up to 2.2.0 name their version in ui.lua: one more read, on such a card only", async () => {
   const { "SCRIPTS/RF2/rf2.lua": _named, ...rest } = fieldCardFiles;
   for (const [files, version, read] of [
-    [{ "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.2.1"', "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.1", 6],
-    [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.0", 7],
-    [{ "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.0 - 240229"' }, "2.0 - 240229", 7], // 2.0.0 had no rf2.lua
-    [{ "SCRIPTS/RF2/rf2.lua": "", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.0", 7], // empty is not unreadable
-    [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}" }, null, 7]
+    [{ "SCRIPTS/RF2/rf2.lua": 'luaVersion = "2.2.1"', "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.1", 7],
+    [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.0", 8],
+    [{ "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.0 - 240229"' }, "2.0 - 240229", 8], // 2.0.0 had no rf2.lua
+    [{ "SCRIPTS/RF2/rf2.lua": "", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"' }, "2.2.0", 8], // empty is not unreadable
+    [{ "SCRIPTS/RF2/rf2.lua": "rf2 = {}" }, null, 8]
   ]) {
     const card = await countingCard({ ...rest, ...files });
     const info = await recognise(card);
@@ -63,7 +76,7 @@ test("Lua Scripts up to 2.2.0 name their version in ui.lua: one more read, on su
 test("Ethos 2.1 names its version as config.Version, read from the same file", async () => {
   const card = await countingCard({ ...fieldEthosFiles, "scripts/rfsuite/main.lua": 'config.Version = "2.1.0-RC2"   -- version number' });
   assert.equal((await recognise(card)).packages[0].version, "2.1.0-RC2");
-  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 1, size: 0 });
+  assert.deepEqual(card.calls, { kind: 0, list: 3, read: 2, size: 0 });
 });
 
 // What describes a package must not stop the recognition: after it comes the search for an unfinished
@@ -214,7 +227,7 @@ test("a suite with a fourth number or a candidate is read as such from the card,
   ]) {
     const card = await countingCard({ ...fieldCardFiles, "SCRIPTS/RFSUITE/core/lib/version.lua": lines + more, "SCRIPTS/RFSUITE/core/build.txt": build + "\n" });
     assert.deepEqual(taken(await recognise(card), "edgetx-suite"), ["edgetx-suite", version, "en", build], build);
-    assert.deepEqual(card.calls, { kind: 0, list: 3, read: 6, size: 0 });
+    assert.deepEqual(card.calls, { kind: 0, list: 3, read: 7, size: 0 });
   }
 });
 
@@ -234,7 +247,7 @@ test("a suite built from source is told from the release of the same number by i
     ["0123456789abcdef-0.4.0-master-0123456789ab\n", "0.3.1"], ["059fe7cd\n", "0.3.1"]]) {
     const card = await countingCard({ ...fieldCardFiles, "SCRIPTS/RFSUITE/core/build.txt": build });
     assert.equal((await recognise(card)).packages[0].version, version);
-    assert.deepEqual(card.calls, { kind: 0, list: 3, read: 6, size: 0 });
+    assert.deepEqual(card.calls, { kind: 0, list: 3, read: 7, size: 0 });
   }
 });
 
@@ -251,8 +264,8 @@ test("the older layouts are still read where the listing shows them, so the entr
   assert.deepEqual(info.leftovers.sort(), ["SCRIPTS/RFSUITE/core", "SCRIPTS/TOOLS/rfsuite"]);
 });
 
-test("through the browser, recognition opens 7 folders on EdgeTX, 3 on Ethos, and never a folder as a file (0.1.5: 36 and 8, and 10 wrong-kind lookups)", async () => {
-  for (const [files, opened, before] of [ [fieldCardFiles, 7, 36], [fieldEthosFiles, 3, 8] ]) {
+test("through the browser, recognition opens 8 folders on EdgeTX, 4 on Ethos, and never a folder as a file (0.1.5: 36 and 8, and 10 wrong-kind lookups)", async () => {
+  for (const [files, opened, before] of [ [fieldCardFiles, 8, 36], [fieldEthosFiles, 4, 8] ]) {
     const { root, counts } = countingRoot(files);
     await recognise(new BrowserCardStore(root));
     assert.equal(counts.getDirectoryHandle, opened, "folders opened (0.1.5: " + before + ")");

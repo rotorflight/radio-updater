@@ -36,7 +36,7 @@ test("every key the page and the desktop app ask for exists", async () => {
   assert.ok(used.size > 50, "the scan found the keys");
   for (const key of used) assert.ok(key in en, "missing key " + key);
   for (const key of ["packages.hintTestOnly", "packages.hintNothing"]) assert.ok(key in en);
-  for (const note of ["contract", "texts", "untested", "partly", "unmaintained", "language"]) assert.ok("themes.note." + note in en, note);
+  for (const note of ["contract", "texts", "older", "partly", "unmaintained", "language"]) assert.ok("themes.note." + note in en, note);
   for (const picture of ["preflight", "inflight", "postflight"]) assert.ok("themes.phase." + picture in en, picture);
 });
 

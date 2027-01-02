@@ -67,7 +67,7 @@ class Shared(unittest.TestCase):
         for case in CASES["releases"]:
             with self.subTest(case["name"]):
                 found = case["installed"] and (case["installed"]["version"], case["installed"]["language"])
-                self.assertEqual(themes.suite_release(INDEX, found, (case["installed"] or {}).get("uncertain", False)), case["suite"])
+                self.assertEqual(themes.suite_release(INDEX, found, (case["installed"] or {}).get("uncertain", False), (case["installed"] or {}).get("contract", 0)), case["suite"])
 
     def test_the_files_on_the_card(self):
         for system, given in ((EDGETX, CASES), (themes.SYSTEMS["Ethos"], CASES["ethos"])):
@@ -76,20 +76,22 @@ class Shared(unittest.TestCase):
                     populate(Path(directory), dict(given["card"], **case["files"]))
                     store = CardStore(directory)
                     info = core.recognise(store)
-                    self.assertEqual(themes.suite_release(INDEX, themes.suite_on_card(system, store, info), themes.suite_uncertain(system, info)), case["suite"])
+                    self.assertEqual(themes.suite_release(INDEX, themes.suite_on_card(system, store, info), themes.suite_uncertain(system, info), info["contracts"].get(system.package, 0)), case["suite"])
 
     def test_a_row(self):
         for case in CASES["offers"]:
             with self.subTest(case["name"]):
                 theme = case["theme"] and dict(THEMES[case["theme"]], **case.get("change", {}))
                 installed = case["installed"] and dict(folder="x", record=None if case["installed"] == "own" else case["installed"])
-                self.assertEqual(themes.theme_offer(theme, case["suite"] and dict(suite(*case["suite"]), **case.get("suiteChange", {})), installed), case["offer"])
+                self.assertEqual(themes.theme_offer(INDEX, theme, case["suite"] and dict(suite(*case["suite"]), **case.get("suiteChange", {})), installed), case["offer"])
 
-    def test_the_release_one_is_made_for(self):
-        for case in CASES["needed"]:
+    def test_where_the_texts_come_from(self):
+        for case in CASES["serving"]:
             with self.subTest(case["name"]):
                 releases = [dict(zip(("tag", "contract", "contractFrom"), entry)) for entry in case["suites"]]
-                self.assertEqual(themes.needed_release(dict(suites=releases), case["contract"]), case["tag"])
+                texts = {tag: dict(texts=dict(en={"from": tag}), partly=[]) if has == "all" else dict(missing=["a"]) for tag, has in case["has"].items()}
+                found = themes.theme_texts(dict(suites=releases), dict(contract=case["contract"], suites=texts), case["on"])
+                self.assertEqual(found["texts"]["en"]["from"] if "texts" in found else None, case["from"])
 
     def test_where_one_stands(self):
         for case in CASES["places"]:
@@ -104,7 +106,7 @@ class Shared(unittest.TestCase):
         for case in CASES["news"]:
             with self.subTest(case["name"]):
                 theme, record = dict(TILES, **case.get("change", {})), case["installed"]
-                offer = themes.theme_offer(theme, suite(), record and dict(folder="x", record=record))
+                offer = themes.theme_offer(INDEX, theme, suite(), record and dict(folder="x", record=record))
                 since, changes = themes.theme_news(theme, offer, record)
                 self.assertEqual((since, [change["version"] for change in changes]), (case["since"], case["versions"]))
 
@@ -894,6 +896,17 @@ class Panel(Themes):
         self.assertIn("The themes on the card could not be read: anything", self.words())
         self.assertEqual(str(next(row for row in self.app.rows if row.policy["id"] == "lua-scripts").check["state"]), "normal")
 
+    def test_an_installed_theme_can_be_removed_whatever_cannot_be_read_of_the_suite(self):
+        path = self.card(dict(CARD, **SUITE_ON_CARD))
+        self.installed(path, "demo-tiles")
+        with patch("theme_panel.suite_on_card", side_effect=OSError("anything")):
+            self.app.select_card(path)
+            self.app.themes.load()
+            self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual([row[0] for row in self.rows()], ["Demo Tiles"])
+        self.assertIn("The themes on the card could not be read: anything", self.words())
+        self.assertTrue(all(self.tick(name).instate(["disabled"]) for name in ("Demo Gauge", "Demo Later")), "none is offered: what the suite is was not read")
+
     def test_a_suite_that_can_show_none(self):
         self.app.select_card(self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"}))
         self.app.themes.load()
@@ -910,7 +923,7 @@ class Panel(Themes):
         self.assertEqual(self.words(), ["Dashboard themes (preview)", "There is no theme from the updater on this card.", "Add themes…"], "nothing else, and not the pilot's own")
         self.assertFalse([url for url in self.asked if url.endswith(".png")], "no picture of what is not shown")
         self.assertEqual(self.further(), [["Demo Gauge", "0.9.2 | Example", "Partly English"],
-                                          ["Demo Later", "2.0.0 | Example", "Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work"], ["Demo Tiles", "1.1.0 | Example"]])
+                                          ["Demo Later", "2.0.0 | Example", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"], ["Demo Tiles", "1.1.0 | Example"]])
         self.assertIn('Tick the themes you want. "Install selection" then installs them.', self.words(self.window().body))
         marks = [self.words(row)[0] for row in self.window().body.winfo_children() if any(str(label["text"]) == "Rotorflight" for label in self.widgets(row, tk.Label))]
         self.assertEqual(marks, ["Demo Tiles"], "only the maintained one has the mark")
@@ -928,7 +941,7 @@ class Panel(Themes):
         self.assertEqual(self.buttons(), ["Select"])
         self.settle(lambda: not self.app.themes.waiting)
         self.assertEqual(sum(1 for label in self.widgets(self.page(), tk.Label) if str(label["image"]) and str(label["background"]) == "#000000"), 3)
-        for name, notes, buttons in (("Demo Gauge", "Partly English", ["Select"]), ("Demo Later", "Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work", ["Select"])):
+        for name, notes, buttons in (("Demo Gauge", "Partly English", ["Select"]), ("Demo Later", "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", [])):
             self.app.themes.close()
             self.details(name)
             self.assertIn(notes, self.words(self.page()))
@@ -997,9 +1010,9 @@ class Panel(Themes):
         self.app.select_card(path)
         self.assertEqual((self.ticked(), len(self.lines())), (["Demo Gauge"], 1), "a card chosen anew does not keep it")
 
-    def test_a_theme_for_a_newer_suite_is_installed_behind_a_warning(self):
-        """And none is given where the suite that comes with it is new enough. The list has a release that is."""
-        later = dict(THEMES["demo-later"], suites={tag: THEMES["demo-later"]["suites"]["snapshot/0.3.0"] for tag in ("snapshot/0.3.0", "snapshot/2.0.0")})
+    def test_a_theme_for_a_newer_suite_is_to_be_had_with_that_one(self):
+        """The contract decides, no version: the list has releases that serve it, and one of them may come in the same go."""
+        later = dict(THEMES["demo-later"], suites={"snapshot/2.0.0": TILES["suites"]["snapshot/0.3.0"]})
         tiles = dict(TILES, suites={**TILES["suites"], "snapshot/2.0.0": TILES["suites"]["snapshot/0.3.0"]})
         self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[later, tiles], suites=[dict(tag="snapshot/3.0.0", contract=3), dict(tag="snapshot/2.0.0", contract=2), *INDEX["suites"]])).encode() \
             if url.endswith("themes.json") else published(url, limit)
@@ -1007,23 +1020,22 @@ class Panel(Themes):
         self.app.select_card(path)
         self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        note = "Made for RFSuite 2.0.0 (snapshot) or newer: with 0.3.0 (snapshot) some of it may not work"
-        self.assertEqual(self.further(), [["Demo Later", "2.0.0 | Example", note], ["Demo Tiles", "1.1.0 | Example"]], "the oldest one that is new enough")
-        self.pick("Demo Tiles", "Demo Later")
-        self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", note, "Will be installed"])
-        with patch("tkinter.messagebox.askyesno", return_value=True) as question:
-            with patch.object(self.app, "planned_suite", return_value=("2.0.0", "de", "snapshot/2.0.0")):
-                self.app.themes.draw()
-                self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", "Will be installed"], "not with a suite that is new enough")
-                run = self.app.themes.prepare()
-                self.assertEqual((run.names, run.warnings), (["Demo Later 2.0.0", "Demo Tiles 1.1.0"], []), "nor in the question")
+        note = "Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"
+        self.assertEqual(self.further(), [["Demo Later", "2.0.0 | Example", note], ["Demo Tiles", "1.1.0 | Example"]], "shown, with the reason")
+        self.assertTrue(self.tick("Demo Later").instate(["disabled"]), "and not to be ticked")
+        with patch.object(self.app, "planned_suite", return_value=("2.0.0", "de", "snapshot/2.0.0")):
             self.app.themes.draw()
-            self.install()
-        self.assertTrue(question.call_args.args[1].startswith(f"Theme Demo Later: {note}.\n\nInstall theme Demo Later 2.0.0, theme Demo Tiles 1.1.0?"), question.call_args.args[1])
-        self.assertEqual(self.rows()[0], ["Demo Later", "2.0.0 | Example", note, "Up to date"], "it is installed, and the row goes on saying it")
-        self.installed(path, "demo-later", version="1.0.0")
+            self.pick("Demo Tiles", "Demo Later")
+            self.assertEqual(self.lines()[0], ["Demo Later", "2.0.0 | Example", "Will be installed"], "with a suite that has the contract it is as any other")
+            run = self.app.themes.prepare()
+            self.assertEqual((run.names, run.warnings), (["Demo Later 2.0.0", "Demo Tiles 1.1.0"], []))
+        self.app.themes.draw()
+        self.assertEqual((self.ticked(), self.lines()[0]), (["Demo Tiles"], ["Demo Later", "2.0.0 | Example", note]), "without that suite it stays in sight and is not installed")
+        store, system = CardStore(path), self.app.themes.system
+        older = dict(TILES, id="demo-later", version="1.0.0")  # one of contract 1, as it was before
+        themes.ThemeInstaller(system, POLICIES, store).install(INDEX, older, suite(), prepared(TILES), themes.theme_question(system, store, "demo-later"))
         self.app.inspect()
-        self.assertEqual((self.rows()[0], self.ticked()), (["Demo Later", "1.0.0 → 2.0.0 | Example", "Update not ticked by itself: " + note, "Update"], []), "an update that is made for a newer suite is not ticked by itself")
+        self.assertEqual((self.rows()[0], self.ticked()), (["Demo Later", "1.0.0 | Example", "Up to date"], ["Demo Tiles"]), "an older one of it on the card stays as it is and can be removed; the update is not offered")
 
     def test_a_suite_that_no_longer_serves_a_theme(self):
         self.answer = lambda url, limit: json.dumps(dict(INDEX, suites=[dict(entry, contract=3, contractFrom=2) if entry["tag"] == "snapshot/0.3.0" else entry for entry in INDEX["suites"]])).encode() \
@@ -1031,7 +1043,7 @@ class Panel(Themes):
         self.app.select_card(self.card(dict(CARD, **SUITE_ON_CARD)))
         self.app.themes.load()
         self.settle(lambda: self.app.themes.index is not None)
-        self.assertEqual(self.further()[1:], [["Demo Later", "2.0.0 | Example"], ["Demo Tiles", "1.1.0 | Example", "Made for an older RFSuite: does not work with 0.3.0 (snapshot)"]])
+        self.assertEqual(self.further()[1:], [["Demo Later", "2.0.0 | Example", "Not compatible: texts missing in RFSuite 0.3.0 (snapshot)"], ["Demo Tiles", "1.1.0 | Example", "Made for an older RFSuite: does not work with 0.3.0 (snapshot)"]])
         self.pick("Demo Tiles")
         with patch("tkinter.messagebox.askyesno", return_value=False) as question:
             self.install()
@@ -1391,6 +1403,27 @@ class Panel(Themes):
         self.assertEqual(self.ticked(), ["Demo Gauge"])
         self.assertTrue((Path(path) / NEW / "demo-tiles/init.lua").is_file())
 
+    def test_on_a_development_build(self):
+        """By the contract the card names, under one word, and installed with the texts of a release."""
+        build = "0.3.0-master-0123456789ab"
+        path = self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-" + build, "SCRIPTS/RFSUITE/core/widgets/dashboard/theme_api.lua": "local CONTRACT = 1\n"})
+        self.app.select_card(path)
+        self.app.themes.load()
+        self.settle(lambda: self.app.themes.index is not None)
+        self.assertEqual(self.app.themes.suite(), dict(tag=None, version=build, contract=1, language="de"))
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", "Experimental", "There is no theme from the updater on this card.", "Add themes…"])
+        self.assertEqual(self.further()[1][2:], ["Not compatible: needs a newer RFSuite than " + build], "and none that serves it is published")
+        self.pick("Demo Tiles")
+        with patch("tkinter.messagebox.askyesno", return_value=True):
+            self.install()
+        self.assertEqual(json.loads((Path(path) / NEW / "demo-tiles/installed.json").read_text(encoding="utf-8"))["suite"], build)
+        # A build that is ticked is not on the card yet: its contract is not known before.
+        with patch.object(self.app, "planned_suite", return_value=("master", "de", None)):
+            self.app.availability()
+            self.assertIsNone(self.app.themes.suite())
+            self.assertEqual(self.words()[:3], ["Dashboard themes (preview)", "Experimental", "Install RFSuite master first, then choose the themes."])
+            self.assertEqual(self.ticked(), [])
+
     def test_a_snapshot_is_not_the_release_of_the_same_number(self):
         """Both are in the list, with other texts; on the card nothing tells the one from the other."""
         path = self.card({**CARD, **SUITE_ON_CARD, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 1\nM.MINOR = 0\nM.PATCH = 0\n"})
@@ -1701,6 +1734,7 @@ class Panel(Themes):
 
 
 ETHOS_FILES = dict(WritingEthos.suite_files, **WritingEthos.files)
+EXPERIMENTAL = "Experimental"
 
 
 class EthosPanel(Themes):
@@ -1755,12 +1789,33 @@ class EthosPanel(Themes):
         self.loaded()
         self.assertTrue(self.shown(), "as soon as there is one")
 
+    def test_a_theme_that_only_the_main_branch_can_show(self):
+        """Said to those alone who have a development build, or have one ticked."""
+        main = dict(TILES, contract=2, tested=[], suites=dict(master=TILES["suites"]["snapshot/0.3.0"]))
+        self.answer = lambda url, limit: json.dumps(dict(INDEX, themes=[main], suites=[dict(entry, contract=0) for entry in INDEX["suites"]])).encode() if url.endswith(".json") else published(url, limit)
+        contract = "scripts/rfsuite/widgets/dashboard/theme_contract.lua"
+        self.choose(self.card(ETHOS_FILES))
+        self.loaded()
+        self.assertFalse(self.shown(), "a published suite")
+        with patch.object(self.app, "planned_suite", return_value=("master", "en", None)):
+            self.app.availability()
+            self.assertEqual(self.words()[:3], ["Dashboard themes (preview)", EXPERIMENTAL, "Install RFSuite master first, then choose the themes."])
+        self.app.availability()
+        self.assertFalse(self.shown())
+        path = self.card({**ETHOS_FILES, contract: "local CONTRACT = 2\n"})
+        self.choose(path)
+        self.assertEqual(self.app.themes.suite()["tag"], None)
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", EXPERIMENTAL, "There is no theme from the updater on this card.", "Add themes…"])
+        self.further()
+        self.details("Demo Tiles")
+        self.assertNotIn("Tested with", self.facts(), "no release")
+
     def test_installed_and_removed_below_their_suite(self):
         path = self.card(ETHOS_FILES)
         self.choose(path)
         self.loaded()
         self.assertEqual([url for url in self.asked if url.endswith(".json")], [themes.ADDRESS + "themes-ethos.json"])
-        self.assertEqual(self.words(), ["Dashboard themes (preview)", "There is no theme from the updater on this card.", "Add themes…"])
+        self.assertEqual(self.words(), ["Dashboard themes (preview)", EXPERIMENTAL, "There is no theme from the updater on this card.", "Add themes…"])
         self.assertEqual(self.app.themes.panel.grid_info()["row"], self.app.themes.suite_row.border.grid_info()["row"] + 1)
         self.pick("Demo Tiles")
         with patch("tkinter.messagebox.askyesno", return_value=True) as question:
@@ -1785,6 +1840,7 @@ class EthosPanel(Themes):
         self.app.choose_tab("EdgeTX")
         self.assertEqual([shown["name"] for shown in self.app.themes.themes()], ["Demo Gauge", "Demo Tiles"])
         self.assertFalse(self.app.panels["Ethos"].panel.winfo_manager())
+        self.assertNotIn(EXPERIMENTAL, self.words(), "those for EdgeTX are not called that")
         self.choose(self.card(ETHOS_FILES))  # which opens its tab
         self.assertTrue(self.shown())
         self.assertFalse(self.app.panels["EdgeTX"].panel.winfo_manager())
@@ -1798,10 +1854,10 @@ class EthosPanel(Themes):
     def test_a_suite_whose_language_nobody_knows_gets_no_theme(self):
         self.choose(self.card(dict(ETHOS_FILES, **{"scripts/rfsuite/audio/fr/beep.wav": "bip"})))
         self.loaded()
-        self.assertIn("Not everything about RFSuite on the card could be read, for example its language.", self.words()[1])
+        self.assertIn("Not everything about RFSuite on the card could be read, for example its language.", self.words()[2])
         self.assertTrue(self.tick("Demo Tiles").instate(["disabled"]))
         self.app.select_card(self.card(WritingEthos.files))
-        self.assertEqual(self.words()[1], "RFSuite for Ethos is not on the card. Tick it first, then a theme.")
+        self.assertEqual(self.words()[1:3], [EXPERIMENTAL, "RFSuite for Ethos is not on the card. Tick it first, then a theme."])
 
     def test_what_is_installed_is_shown_without_a_list(self):
         def absent(url, limit):

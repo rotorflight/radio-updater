@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { BrowserCardStore } from "../dist/app/browser-store.js";
 import { sha256 } from "../dist/app/hash.js";
 import * as writer from "../dist/app/themes.js";
-import { loadThemeIndex, neededRelease, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themePlace, themeSystems, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
+import { loadThemeIndex, prepareTheme, putTextsIn, suiteOnCard, suiteRelease, themeNews, themeOffer, themePlace, themeSystems, themeTexts, ThemesChanged, validateThemeIndex } from "../dist/app/themes.js";
 import { recognise } from "../dist/app/recognise.js";
 import { cancelInstallation, installPackage, resumeInstallation } from "../dist/app/transaction.js";
 import { countingRoot, edgetxCard, ethosCard, ethosFiles, localRelease, MemoryCard, suiteFiles, zipFiles } from "./fixtures.mjs";
@@ -50,15 +50,19 @@ for (const [system, given] of [[EDGETX, cases], [ETHOS, cases.ethos]]) for (cons
 for (const c of cases.offers) test("themes, a row: " + c.name, () => {
   const theme = c.theme && { ...byId(c.theme), ...c.change };
   const installed = c.installed && { folder: "x", record: c.installed === "own" ? null : c.installed };
-  assert.deepEqual(themeOffer(theme, c.suite && { ...suiteOf(...c.suite), ...c.suiteChange }, installed), c.offer);
+  assert.deepEqual(themeOffer(index, theme, c.suite && { ...suiteOf(...c.suite), ...c.suiteChange }, installed), c.offer);
 });
-for (const c of cases.needed) test("themes, the release one is made for: " + c.name, () => assert.equal(neededRelease({ suites: c.suites.map(([tag, contract, contractFrom]) => ({ tag, contract, ...contractFrom && { contractFrom } })) }, c.contract), c.tag));
+for (const c of cases.serving) test("themes, where the texts come from: " + c.name, () => {
+  const suites = c.suites.map(([tag, contract, contractFrom]) => ({ tag, contract, ...contractFrom && { contractFrom } }));
+  const texts = Object.fromEntries(Object.entries(c.has).map(([tag, all]) => [tag, all === "all" ? { texts: { en: { from: tag } }, partly: [] } : { missing: ["a"] }]));
+  assert.equal(themeTexts({ suites }, { contract: c.contract, suites: texts }, { tag: c.on })?.texts?.en.from ?? null, c.from);
+});
 for (const c of cases.places) test("themes, where one stands: " + c.name, () => assert.deepEqual(themePlace({ action: c.action, remove: c.remove, notes: c.notes ?? [] }, c.tick ?? undefined), c.place));
 test("themes, what is ticked stands below the suite", () => {
   for (const { offer } of cases.offers) for (const tick of [undefined, true, false]) { const place = themePlace(offer, tick); assert.ok(place.below || !place.ticked && place.further, JSON.stringify([offer, tick])); }
 });
 for (const c of cases.news) test("themes, what is new: " + c.name, () => {
-  const theme = { ...tiles, ...c.change }, offer = themeOffer(theme, DE, c.installed && { folder: "x", record: c.installed });
+  const theme = { ...tiles, ...c.change }, offer = themeOffer(index, theme, DE, c.installed && { folder: "x", record: c.installed });
   const { since, changes } = themeNews(theme, offer, c.installed);
   assert.deepEqual([since, changes.map((change) => change.version)], [c.since, c.versions]);
 });
@@ -102,6 +106,24 @@ test("themes: a snapshot is not the release of the same number, and a card does 
   await writer.installTheme(EDGETX, card, index, tiles, snapshot, files, null);
   assert.equal((await writer.installedThemes(EDGETX, card)).get("demo-tiles").record.suite, "snapshot/1.0.0");
   await assert.rejects(writer.installTheme(EDGETX, card, index, tiles, suiteOf("snapshot/0.3.0", "de"), files, await writer.themeQuestion(EDGETX, card, "demo-tiles")), /RFSuite on the card has changed/);
+});
+
+test("themes: on a development build a theme is installed by the contract the card names, and not once that has changed", async () => {
+  const api = "SCRIPTS/RFSUITE/core/widgets/dashboard/theme_api.lua", card = new MemoryCard(), version = "0.3.0-master-0123456789ab";
+  for (const [path, content] of Object.entries({ ...cases.card, "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 3\nM.PATCH = 0\n", "SCRIPTS/RFSUITE/core/build.txt": "0123456789abcdef-" + version, [api]: "local CONTRACT = 1\n" })) await card.put(path, content);
+  const build = suiteRelease(index, suiteOnCard(EDGETX, await recognise(card))), files = await prepared(tiles, build);
+  assert.deepEqual(build, { tag: null, version, contract: 1, language: "de" });
+  await writer.installTheme(EDGETX, card, index, tiles, build, files, null);
+  const { record } = (await writer.installedThemes(EDGETX, card)).get("demo-tiles");
+  assert.deepEqual([record.state, record.suite, record.language], ["installed", version, "de"]);
+  assert.deepEqual([themeOffer(index, tiles, build, { folder: "demo-tiles", record })].map(({ state, action, notes }) => [state, action, notes]), [["current", null, []]]);
+  const again = async () => writer.installTheme(EDGETX, card, index, tiles, build, files, await writer.themeQuestion(EDGETX, card, "demo-tiles"));
+  for (const text of ["local CONTRACT = 2\n", "return {}\n"]) { await card.put(api, text); await assert.rejects(again(), /RFSuite on the card has changed/); }
+  // The main branch's texts, where no release serves the theme; and none at all: nothing is fetched or written.
+  const main = { ...tiles, contract: 2, tested: [], suites: { ...tiles.suites, master: { texts: { en: Object.fromEntries(Object.keys(tiles.suites["snapshot/0.3.0"].texts.en).map((marker) => [marker, "MAIN"])) }, partly: [] } } };
+  const on = { ...build, contract: 2 }, text = decoder.decode((await prepared(main, on)).find((file) => file.path === "preflight.lua").bytes);
+  assert.match(text, /title = "MAIN"/); assert.doesNotMatch(text, /EMPFANG|SPANNUNG/);
+  await assert.rejects(prepareTheme(EDGETX, base, index, { ...main, suites: tiles.suites }, on), /A text of the theme is missing/);
 });
 
 test("themes: a word on a theme that is not as expected counts as not there, and the list stays", () => {

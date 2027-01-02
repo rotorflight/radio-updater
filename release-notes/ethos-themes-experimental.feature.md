@@ -1,0 +1,1 @@
+- Dashboard themes can also be installed on a development build of RFSuite, for EdgeTX and for Ethos, on the web page and in the desktop app. The updater reads from the card which themes the build can show. Such themes, and all of those for Ethos, are marked as *Experimental*. In the desktop app the build is installed first, then its themes.

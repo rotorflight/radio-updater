@@ -81,7 +81,7 @@ class CardCalls(unittest.TestCase):
         self.assertEqual(info["packages"], {"edgetx-suite": ("0.3.1", "en"), "lua-scripts": ("2.3.0", "all")})
         # 0.1.5: 28 calls (17 lookups, 11 reads); now the root, SCRIPTS and SCRIPTS/TOOLS are listed
         # and only files that are there are read.
-        self.assertEqual(store.calls, {"entries": 3, "read": 7})
+        self.assertEqual(store.calls, {"entries": 3, "read": 8})
         self.assertNotIn("kind", store.calls, "no name is looked up on its own: no Ethos marker, no layout as a file and a folder")
 
     def test_a_suite_with_a_fourth_number_or_a_candidate_is_read_as_such(self):
@@ -96,7 +96,7 @@ class CardCalls(unittest.TestCase):
         self.assertEqual((info["system"], info["storage"]), ("Ethos", "sdcard"))
         self.assertEqual(info["packages"], {"ethos-suite": ("2.3.0", "en")})
         # 0.1.5: 17 calls (13 lookups, 1 listing, 3 reads).
-        self.assertEqual(store.calls, {"entries": 2, "read": 2, "list": 1})
+        self.assertEqual(store.calls, {"entries": 2, "read": 3, "list": 1})
 
     def test_an_empty_version_file_is_not_an_unreadable_one(self):
         store = self.card({**FIELD_CARD, "SCRIPTS/RF2/rf2.lua": "", "SCRIPTS/RF2/ui.lua": 'local LUA_VERSION = "2.2.0"'})
@@ -187,6 +187,21 @@ class CardCalls(unittest.TestCase):
         store = self.card({**{name: text for name, text in FIELD_CARD.items() if name != "SCRIPTS/RF2/rf2.lua"}, "SCRIPTS/RF2/ui.lua": "-- the pilot's own"})
         self.assertNotIn("lua-scripts", recognise(store)["packages"])
 
+    def test_whatever_keeps_the_theme_contract_from_being_read_the_card_is_recognised_as_without_it(self):
+        for files, path, package in ((FIELD_CARD, "SCRIPTS/RFSUITE/core/widgets/dashboard/theme_api.lua", "edgetx-suite"), (FIELD_ETHOS, "scripts/rfsuite/widgets/dashboard/theme_contract.lua", "ethos-suite")):
+            without, store = recognise(self.card(files)), self.card({**files, path: "local CONTRACT = 2\n"})
+            self.assertEqual((without["contracts"], recognise(store)["contracts"]), ({package: 0}, {package: 2}))
+            read, kind = store.read, store.kind
+
+            def fails(name, plain, *rest):
+                if name == path:
+                    raise OSError("bad sector")
+                return plain(name, *rest)
+            with patch.object(store, "read", lambda name, *rest: fails(name, read, *rest)):
+                self.assertEqual(recognise(store), without)
+                with patch.object(store, "kind", lambda name, *rest: fails(name, kind, *rest)):
+                    self.assertEqual(recognise(store), without)
+
     def test_rotorflight_1_on_the_card_is_no_installed_package(self):
         record = json.dumps(dict(format=1, repository="rotorflight/rotorflight-lua-scripts", branch="RF-1.0.x", commit="b" * 40, builder="rf-development-1",
                                  layout="rf1", language="all", version="1.0-RF-1.0.x-" + "b" * 12))
@@ -195,7 +210,7 @@ class CardCalls(unittest.TestCase):
         for files, installed in (({**without, **old}, None), ({**FIELD_CARD, **old}, ("2.3.0", "all"))):
             store = self.card(files)
             self.assertEqual(recognise(store)["packages"].get("lua-scripts"), installed)
-            self.assertEqual(store.calls["read"], 7 if installed else 5, "nothing of it is read")
+            self.assertEqual(store.calls["read"], 8 if installed else 6, "nothing of it is read")
 
     def test_with_two_suites_an_entry_that_cannot_be_read_leaves_uncertain_which_one_runs(self):
         store = self.card({**FIELD_CARD, "SCRIPTS/TOOLS/rfsuite-core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n"})

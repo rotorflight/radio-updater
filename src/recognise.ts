@@ -49,6 +49,17 @@ export const scriptsVersion = (rf2Lua: string | null, uiLua: string | null = nul
   pick(rf2Lua, /luaVersion\s*=\s*"([^"]+)"/) ?? pick(uiLua, /LUA_VERSION\s*=\s*"([^"]+)"/);
 /** Stands for the text of a version file that is there and cannot be read; no pattern finds a version in it. */
 const UNREADABLE = "\0";
+/** The line that names the version of a suite's theme contract, as tools/theme_index.py reads it from a release. Themes alone
+ * depend on it: whatever keeps it from being read, the card is recognised as without it. */
+async function contractIn(card: CardView, path: string): Promise<{ contract?: number }> {
+  const text = await card.evidence(path).catch((error) => {
+    if (error instanceof Cancelled) throw error;
+    note(path + " could not be read: " + String(error));
+    return null;
+  });
+  const contract = Number(pick(text, /^local CONTRACT = ([0-9]{1,6})\s*$/m));
+  return contract ? { contract } : {};
+}
 /** What a recognition knows from the folders it listed: the card root always, then SCRIPTS and
  * SCRIPTS/TOOLS (or scripts on Ethos), each a handful of entries. A name in a listed folder is
  * answered from the listing; anything else is looked up on the card, as the kind expected, and
@@ -188,7 +199,7 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
     const active = layouts.find((installed) => entry?.toLowerCase().includes(key(installed.layout!))) ?? layouts[0];
     if (active) {
       if (entry === UNREADABLE && layouts.length > 1) active.uncertain = true;
-      result.packages.push(active);
+      result.packages.push({ ...active, ...await contractIn(card, active.layout + "/widgets/dashboard/theme_api.lua") });
       for (const inactive of layouts) if (inactive !== active) result.leftovers.push(inactive.layout!);
     }
     if (await card.has("SCRIPTS/RF2", "directory")) {
@@ -211,7 +222,8 @@ async function recogniseCard(card: CardView): Promise<CardInfo> {
       // An English package holds audio/en alone, one in another language audio/en and its own.
       const languages = folders.length === 2 ? folders.filter((name) => name !== "en") : folders;
       result.packages.push({ id: "ethos-suite", layout, version: installedVersion,
-        language: languages.length === 1 ? languages[0] : null, build: suffix || null, ...(audio ? {} : { uncertain: true as const }) });
+        language: languages.length === 1 ? languages[0] : null, build: suffix || null, ...(audio ? {} : { uncertain: true as const }),
+        ...await contractIn(card, layout + "/widgets/dashboard/theme_contract.lua") });
     } else if (await card.has(layout, "directory")) result.leftovers.push(layout);
   }
   return result;

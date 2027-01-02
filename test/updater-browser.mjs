@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import { serveSite } from "../tools/serve-site.mjs";
 import { sha256 } from "../dist/app/hash.js";
 import { compareVersions } from "../dist/app/selection.js";
+import { preparePackage } from "../dist/app/prepare.js";
 import { ethosFiles, luaFiles, localRelease, suiteFiles, zipFiles } from "./fixtures.mjs";
 
 const channel = process.argv[2] ?? "chrome";
@@ -1187,9 +1188,9 @@ try {
       await page.locator("#tab-ethos").click(); check(await panel.isHidden(), "the Ethos tab does not have them"); await page.locator("#tab-edgetx").click();
       await chooseCard();
       check(same(await lines(), [EN["themes.none"]]) && same(await rows(), []) && await panel.locator("button").count() === 1, "with a card that has none of the updater's one line says so, above the one button");
-      await add(); check(await dialogs.locator("p.muted").textContent() === 'Tick the themes you want. "Install selection" then installs them.' && same(await rowsIn(dialogs), ["demo-gauge: 0.9.2 | Example; Partly English", "demo-later: 2.0.0 | Example; Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work", "demo-tiles: 1.1.0 | Example Rotorflight"]),
+      await add(); check(await dialogs.locator("p.muted").textContent() === 'Tick the themes you want. "Install selection" then installs them.' && same(await rowsIn(dialogs), ["demo-gauge: 0.9.2 | Example; Partly English", "demo-later: 2.0.0 | Example; Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)", "demo-tiles: 1.1.0 | Example Rotorflight"]),
         "each says who publishes it and what does not fit; only the maintained one has the mark, and the pilot's own is not named");
-      check(same(await ticked(), []) && await dialogs.locator("input:enabled").count() === 3 && await install.isDisabled(), "nothing is ticked by itself, and each can be");
+      check(same(await ticked(), []) && await dialogs.locator("input:enabled").count() === 2 && await tick("demo-later").isDisabled() && await install.isDisabled(), "nothing is ticked by itself, and each can be but the one that does not fit");
       check(await row("demo-tiles").locator("img").first().evaluate(async (image) => { await image.decode(); return image.naturalWidth === 480; }) && asked().filter((entry) => entry.includes("inflight")).length === 0, "each has one picture there; the others are not loaded yet");
       check(await dialogs.evaluate((dialog) => { const body = dialog.querySelector(".theme-body"); return dialog.offsetHeight < 450 && body.scrollHeight === body.clientHeight; }), "the dialog is no higher than what is in it");
       await escape(); check(await focused() === "add", "Escape closes the dialog and leads back to its button");
@@ -1206,7 +1207,7 @@ try {
       check(await focused() === "open-demo-tiles" && await page.locator("dialog").count() === 1, "Escape closes them and leads back to the row among the further ones"); await escape();
       await details("demo-gauge");
       check(await dialogs.locator(".theme-body > p").count() === 1 && same(await news(), [EN["themes.new"], "0.9.2"]) && same(await tags(), ["Partly English"]), "each of the two stands there where the theme has it"); await escape();
-      await details("demo-later"); check(same(await news(), []) && same(await tags(), ["Made for a newer RFSuite, which is not published yet: with 0.3.0 (snapshot) some of it may not work"]) && same(await actions(), ["Select"]), "and nothing where it has none; one for a newer suite says so and can be chosen");
+      await details("demo-later"); check(same(await news(), []) && same(await tags(), ["Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"]) && same(await actions(), []), "and nothing where it has none; one for a newer suite says so and has no button to choose it");
       await dialogs.getByRole("button", { name: "Close" }).click(); await page.waitForFunction(() => !document.querySelector("dialog .theme-facts")); await dialogs.getByRole("button", { name: "Close" }).click(); await page.waitForFunction(() => !document.querySelector("dialog"));
       await details("demo-tiles"); await dialogs.getByRole("button", { name: "Select", exact: true }).click(); await page.waitForFunction(() => !document.querySelector("dialog .theme-facts"));
       check(await page.locator("dialog").count() === 1 && await tick("demo-tiles").isChecked() && await focused() === "open-demo-tiles", "chosen in the details it leads back to the further ones, where it is ticked"); await escape();
@@ -1224,13 +1225,10 @@ try {
       check(same(await ticked(), []) && (await rows())[0].endsWith("Not compatible: texts missing in RFSuite 0.3.0 (snapshot)") && await panel.locator("input:enabled").count() === 0 && await install.isDisabled(), "chosen, but not to be had any more: in sight, and not installed");
       await publish({ ...index, generatedAt: now() }); await loads(); check(same(await ticked(), ["demo-tiles"]), "and there again with the next list"); await page.reload(); await ready(); await listed(); await chooseCard();
 
-      // Made for a newer suite, and for an older one: installed all the same, behind a warning in the same question.
-      const releases = (...first) => publish({ ...index, generatedAt: now(), suites: [...first, ...index.suites] });
-      await releases({ tag: "snapshot/3.0.0", contract: 3 }, { tag: "snapshot/2.0.0", contract: 2 }); await loads();
-      const newer = "Made for RFSuite 2.0.0 (snapshot) or newer: with 0.3.0 (snapshot) some of it may not work";
-      await pick("demo-later"); check(same(await rows(), ["demo-later: 2.0.0 | Example; " + newer + "; Will be installed"]), "one for a newer suite names the oldest that is new enough: " + await rows());
-      answer = false; await go(); check(questions.length === 1 && questions[0].startsWith("Theme Demo Later: " + newer + ".\n\nInstall theme Demo Later 2.0.0 on "), "and says it once more before anything is written: " + questions[0]);
-      await tick("demo-later").click();
+      // Made for a newer suite: in sight, and not to be had, whatever is published. Made for an older one: installed behind a warning in the same question.
+      await publish({ ...index, generatedAt: now(), suites: [{ tag: "snapshot/2.0.0", contract: 2 }, ...index.suites] }); await loads();
+      check((await further()).includes("demo-later: 2.0.0 | Example; Not compatible: needs a newer RFSuite than 0.3.0 (snapshot)"), "one that needs more than the suite has says so: " + await further());
+      await add(); check(await tick("demo-later").isDisabled() && await tick("demo-tiles").isEnabled(), "and its tick is off"); await escape(); answer = false;
       await publish({ ...index, generatedAt: now(), suites: index.suites.map((one) => one.tag === "snapshot/0.3.0" ? { ...one, contract: 3, contractFrom: 2 } : one) }); await loads();
       await pick("demo-tiles"); await go(); check(questions[0].startsWith("Theme Demo Tiles: Made for an older RFSuite: does not work with 0.3.0 (snapshot).\n\nInstall theme Demo Tiles 1.1.0 on "), "so does one the suite no longer serves: " + questions[0]);
       answer = true; await tick("demo-tiles").click(); await publish({ ...index, generatedAt: now() }); await loads();
@@ -1328,12 +1326,15 @@ try {
       await seed(page, { "SCRIPTS/RFSUITE/core/lib/version.lua": "M.MAJOR = 0\nM.MINOR = 2\nM.PATCH = 1\n" }); await chooseCard(); await test.check(); await ready();
       const meant = await page.locator('[data-package="edgetx-suite"] select[data-field="version"]').inputValue(); await test.uncheck(); // the version the page offers this card
       const suite = catalog.releases.find((release) => release.packageId === "edgetx-suite" && release.tag === meant && release.language === "en"), number = suite.version.split(".");
-      const known = { ...index, generatedAt: now(), suites: [{ tag: suite.tag, contract: 1 }, ...index.suites.filter((one) => one.tag !== suite.tag)], themes: index.themes.map((theme) => ({ ...theme, version: theme.id === "demo-tiles" ? "5.0.0" : theme.version, suites: { ...theme.suites, ...(theme.suites["snapshot/0.3.0"] ? { [suite.tag]: theme.suites["snapshot/0.3.0"] } : {}) } })) };
+      // The contract is the package's own, as in the published list: the suite it is installed with names it on the card. One without is taken as 1.
+      const named = (await preparePackage(suite, await readFile(new URL("../dist/" + suite.file, import.meta.url)))).files.find(({ path }) => path.endsWith("/widgets/dashboard/theme_api.lua"));
+      const contract = named ? Number(/^local CONTRACT = (\d+)/m.exec(new TextDecoder().decode(named.bytes))[1]) : 1;
+      const known = { ...index, generatedAt: now(), suites: [{ tag: suite.tag, contract }, ...index.suites.filter((one) => one.tag !== suite.tag)], themes: index.themes.map((theme) => ({ ...theme, version: theme.id === "demo-tiles" ? "5.0.0" : theme.version, contract: theme.id === "demo-later" ? contract + 1 : theme.contract, suites: { ...theme.suites, ...(theme.suites["snapshot/0.3.0"] ? { [suite.tag]: theme.suites["snapshot/0.3.0"] } : {}) } })) };
       await publish(known); await loads();
       check(same(await lines(), [EN["themes.oldSuite"].replace("{version}", "0.2.1")]) && ![...await rows(), ...await further()].some((one) => one.includes("Not compatible")), "a suite that can show none of them is named once, not at each");
       await add(); check(await dialogs.locator("input").count() === 1 && await dialogs.locator("input:enabled").count() === 0 && await dialogs.locator("p.muted").textContent() === EN["themes.oldSuite"].replace("{version}", "0.2.1"), "and among the further ones none can be ticked, with the reason above them"); await escape();
       await test.check(); await ready(); const box = page.locator('[data-package="edgetx-suite"] .package-head input');
-      await box.check(); check(same(await lines(), []) && await tick("demo-tiles").isEnabled() && (await further())[0].includes("Made for a newer RFSuite, which is not published yet"), "with the newer suite ticked they are held against that one");
+      await box.check(); check(same(await lines(), []) && await tick("demo-tiles").isEnabled() && (await further())[0].includes("Not compatible: needs a newer RFSuite than"), "with the newer suite ticked they are held against that one");
       await box.uncheck(); check(same(await lines(), [EN["themes.oldSuite"].replace("{version}", "0.2.1")]), "and without the tick against the one on the card"); await box.check();
       await page.locator('[data-package="edgetx-suite"] select[data-field="language"]').selectOption("en"); // the one language each catalogue has
       check(same(await ticked(), ["demo-tiles"]), "the update is ticked for it");
@@ -1346,12 +1347,12 @@ try {
       check((await read(page, "SCRIPTS/RFSUITE/core/lib/version.lua")).includes(number[1]) && JSON.parse(await read(page, mine + "demo-tiles/installed.json")).suite === suite.tag, "the theme for the suite that came with it");
       await test.uncheck();
 
-      // An RFSuite that is no published one, or cannot be read whole: what is there can be removed, and nothing is offered.
-      const build = "SCRIPTS/RFSUITE/core/build.txt", stamp = await read(page, build);
+      // An RFSuite that is no published one and names no contract, or cannot be read whole: what is there can be removed, and nothing is offered.
+      const build = "SCRIPTS/RFSUITE/core/build.txt", stamp = await read(page, build), api = "SCRIPTS/RFSUITE/core/widgets/dashboard/theme_api.lua", names = named ? await read(page, api) : "return {}";
       await publish({ ...known, themes: known.themes.map((theme) => ({ ...theme, version: "6.0.0" })) }); await loads();
-      await seed(page, { [build]: "0123456789abcdef-" + suite.version + "-master-0123456789ab" }); await chooseCard();
+      await seed(page, { [build]: "0123456789abcdef-" + suite.version + "-master-0123456789ab", [api]: "return {}" }); await chooseCard();
       check((await lines())[0].startsWith("There are no themes for RFSuite " + suite.version + "-master-0123456789ab") && same(await ticked(), []) && (await rows())[1].endsWith("; Installed; Remove"), "beside an RFSuite built from source a theme is installed, not up to date");
-      await seed(page, { [build]: stamp });
+      await seed(page, { [build]: stamp, [api]: names });
       await page.evaluate(() => {
         window.readFile = FileSystemFileHandle.prototype.getFile;
         FileSystemFileHandle.prototype.getFile = function () { return this.name === "system_locale.lua" ? Promise.reject(new DOMException("bad sector", "NotReadableError")) : window.readFile.call(this); };
@@ -1395,7 +1396,7 @@ try {
       const scripts = page.locator('[data-package="lua-scripts"] .package-head input'); await page.locator('[data-package="edgetx-suite"] .package-head input').uncheck(); await scripts.check();
       check((await go()).startsWith("Installed 1 package(s)") && await panel.locator("p").first().textContent() === EN["themes.loading"], "a package is installed meanwhile"); release();
       await quiet("an address that cannot be reached"); await page.unroute("**/themes.json");
-      await page.evaluate(() => { window.badFolder = "dashboard"; }); await publish({ ...index, themes: [], generatedAt: "2026-01-02T12:00:00Z" }); await loads();
+      await page.evaluate(() => { window.badFolder = "dashboard"; }); await publish({ ...known, themes: [], generatedAt: "2026-01-02T12:00:00Z" }); await loads();
       check((await lines()).some((line) => line === EN["themes.empty"]) && (await lines())[0].includes("Newer themes may be missing"), "an empty list says so, and an old one its date");
       await publish(known); await loads(); await chooseCard(); check((await lines())[0].startsWith(EN["themes.cardUnreadable"].split("{")[0]) && await panel.locator("input:enabled").count() === 0, "themes on the card that cannot be read are said in one line too");
       await add(); check(await dialogs.locator("input:enabled").count() === 0, "and none can be ticked then"); await escape();
@@ -1429,7 +1430,7 @@ try {
         };
         await quiet("no list and no card");
         await page.route("**/themes-ethos.json", (route) => route.abort()); await answered(() => page.locator("#refresh-catalog").click()); asked++; await quiet("no connection"); await page.unroute("**/themes-ethos.json");
-        await page.locator("#tab-edgetx").click(); check(await panel.isVisible() && await panel.evaluate((element) => element.previousElementSibling.dataset.package === "edgetx-suite"), "while those of the other tab are there"); await page.locator("#tab-ethos").click();
+        await page.locator("#tab-edgetx").click(); check(!(await panel.textContent()).includes(EN["themes.experimental"]), "which is not said of those for EdgeTX"); check(await panel.isVisible() && await panel.evaluate((element) => element.previousElementSibling.dataset.package === "edgetx-suite"), "while those of the other tab are there"); await page.locator("#tab-ethos").click();
         await choose(); await quiet("no list");
         for (const [name, value] of [["an empty list", { themes: [] }], ["no release that can show one", { suites: index.suites.map((suite) => ({ ...suite, contract: 0 })) }], ["none that a release can show", { themes: index.themes.filter((theme) => theme.contract > 1) }],
           ["none with all its texts", { themes: index.themes.map((theme) => ({ ...theme, suites: Object.fromEntries(Object.keys(theme.suites).map((tag) => [tag, { missing: ["widgets.x"] }])) })) }]]) {
@@ -1437,6 +1438,7 @@ try {
         }
         await publishEthos({}); await answered(() => page.locator("#refresh-catalog").click()); await panel.locator(".theme-add").waitFor();
         check(await panel.evaluate((element) => element.previousElementSibling.dataset.package === "ethos-suite") && await page.locator("#themes").count() === 1, "with a list they stand right below RFSuite for Ethos");
+        check(await panel.locator(".theme-note").textContent() === EN["themes.experimental"], "one word above them says that they are experimental");
         const add = () => panel.locator(".theme-add").click(), dialog = page.locator("dialog"), escape = async () => { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "detached" }); };
         await add(); check(await dialog.locator("img").first().evaluate(async (image) => { await image.decode(); return image.src.includes("/themes-ethos/") && image.naturalWidth > 0; }), "with pictures from their own folder"); await escape();
         const suite = page.locator('[data-package="ethos-suite"] .package-head input'); if (await suite.isChecked()) await suite.uncheck();
@@ -1448,6 +1450,17 @@ try {
         await page.locator("#tab-ethos").click();
         await panel.locator('[data-theme="demo-tiles"]').getByRole("button", { name: EN["themes.remove"] }).click(); await waitOperation(page);
         check(await read(page, own + "demo-tiles/init.lua") === null && await read(page, "scripts/rfsuite.user/settings.ini") === "pilot settings", "and is removed again");
+        // A theme only the suite's main branch can show is offered on a development build, and to nobody else.
+        const [tiles] = index.themes.filter((theme) => theme.id === "demo-tiles"), main = { ...tiles, contract: 2, tested: [], suites: { master: tiles.suites["snapshot/0.3.0"] } };
+        await publishEthos({ themes: [main], suites: index.suites.map((suite) => ({ ...suite, contract: 0 })) }); await answered(() => page.locator("#refresh-catalog").click());
+        if (await suite.isChecked()) await suite.uncheck();
+        check(await panel.isHidden(), "a theme for the main branch alone: nothing is said on a published suite");
+        await seed(page, { "scripts/rfsuite/main.lua": 'local version = {major = 0, minor = 3, revision = 1, suffix = "0.3.1-master-0123456789ab"}', "scripts/rfsuite/widgets/dashboard/theme_contract.lua": "local CONTRACT = 2\n" });
+        await choose(); if (await suite.isChecked()) await suite.uncheck(); await panel.locator(".theme-add").waitFor();
+        check(await panel.locator(".theme-note").textContent() === EN["themes.experimental"] && !(await panel.textContent()).includes("0.3.1"), "on a development build it is offered, under that word alone");
+        await add(); await dialog.locator('[data-theme="demo-tiles"] input').check(); await escape(); await page.locator("#install-selected").click(); await waitOperation(page);
+        const built = JSON.parse(await read(page, own + "demo-tiles/installed.json"));
+        check(built.state === "installed" && built.suite === "0.3.1-master-0123456789ab" && built.language === "de", "and installed for it: " + JSON.stringify([built.state, built.suite, built.language]));
         check(errors.length === 0, "the themes on Ethos: no uncaught errors" + errors.join("; "));
         await context.close();
       }

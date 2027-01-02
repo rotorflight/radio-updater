@@ -37,7 +37,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "standalone"))
 import development_i18n as i18n  # noqa: E402
 from core import TAG, connection_lost, fetch, unique_paths, valid_path  # noqa: E402
-from themes import ADDRESS, MAX_BYTES, MAX_FILES, MAX_INDEX, SYSTEMS, download, load_index, needed_release, put_texts_in, reserved, validate_index  # noqa: E402
+from themes import ADDRESS, MAIN, MAX_BYTES, MAX_FILES, MAX_INDEX, SYSTEMS, download, load_index, put_texts_in, reserved, validate_index  # noqa: E402
 
 
 def _reverse_around_tokens(text):
@@ -150,8 +150,14 @@ def read_manifest(folder, data):
         raise Rejected("theme.json: status")
     return dict(id=folder, name=_text(manifest, "name", 24), description=_text(manifest, "description", 120),
                 version=manifest["version"], maintainers=_list(manifest.get("maintainers"), "maintainers", HANDLE),
-                contract=contract, tested=_list(suite.get("tested") if isinstance(suite, dict) else None, "suite.tested", TAG),
+                contract=contract, tested=[] if on_main(manifest) else _list(suite.get("tested") if isinstance(suite, dict) else None, "suite.tested", TAG),
                 resolutions=_list(manifest.get("resolutions"), "resolutions", SCREEN), status=status)
+
+
+def on_main(manifest):
+    """Whether a theme was tested on the suite's main branch, since no release has its version of the contract yet (MAIN in
+    standalone/themes.py). Its `tested` is empty in the list: the released desktop app 0.4.1 takes each word there for a tag."""
+    return isinstance(manifest.get("suite"), dict) and manifest["suite"].get("tested") == [MAIN]
 
 
 def _newest_first(versions):
@@ -298,8 +304,9 @@ def record(name, data):
     return dict(path=name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
 
 
-def read_theme(folder, files, suites, source):
-    """One theme's entry of the index, and the files to publish for it, by their path in the theme's folder."""
+def read_theme(folder, files, suites, source, main=None):
+    """One theme's entry of the index, and the files to publish for it, by their path in the theme's folder. `main`: the
+    suite's main branch as a release has it, for a theme that was tested there."""
     if "theme.json" not in files:
         raise Rejected("theme.json is missing")
     theme = read_manifest(folder, files["theme.json"])
@@ -331,14 +338,12 @@ def read_theme(folder, files, suites, source):
     markers, own = read_markers(radio), read_own_texts(files)
     theme.update(size=sum(map(len, radio.values())), files=[record(path, radio[path]) for path in sorted(radio)],
                  pictures=[record(name, pictures[name]) for name in PICTURES], suites={})
-    # The oldest release the theme is made for: on an older one it can be installed all the same, with the texts it will
-    # need, since these are put in for good.
-    needed = needed_release(dict(suites=suites), theme["contract"])
-    first = next((suite for suite in suites if suite["tag"] == needed), None)
-    for suite in suites:
-        if suite["contract"]:
-            of = suite if suite["contract"] >= theme["contract"] else first or suite
-            found = theme["suites"][suite["tag"]] = work_out(markers, own, of["tables"], source.turned)
+    here = not theme["tested"]  # on_main()
+    if here and main["contract"] < theme["contract"]:
+        raise Rejected(f"the suite's main branch has version {main['contract']} of the theme contract, the theme needs {theme['contract']}")
+    for suite in [*suites, *([main] if here else [])]:
+        if suite["contract"] >= theme["contract"]:  # on any other it is not to be had: no app offers what has no texts here
+            found = theme["suites"][suite["tag"]] = work_out(markers, own, suite["tables"], source.turned)
             for language, table in found.get("texts", {}).items():
                 # As the apps do it, which refuse what this refuses, and a theme larger than this with its texts.
                 if sum(len(put_texts_in(data, table) if path.lower().endswith(".lua") else data) for path, data in radio.items()) > MAX_BYTES:
@@ -362,9 +367,10 @@ def read_maintained(data):
     return set(value)
 
 
-def build(source, files, commit, suites, now=None):
+def build(source, files, commit, suites, now=None, main=None):
     """`files`: the themes repository at `commit`, path to bytes. `suites`: the published releases, each with its
-    tag, contract (0: it has none) and language tables. Returns (index, files to publish, themes left out)."""
+    tag, contract (0: it has none) and language tables; `main`: gives the suite's main branch in the same form, called
+    only where a theme was tested there. Returns (index, files to publish, themes left out)."""
     folders = {}
     for path, data in files.items():
         parts = path.split("/")
@@ -381,9 +387,10 @@ def build(source, files, commit, suites, now=None):
         left_out.append(f"{MAINTAINED_FILE} {error}: no theme is marked as maintained by Rotorflight")
     for folder in sorted(maintained - set(folders)):
         left_out.append(f"{MAINTAINED_FILE} names {folder}, which is no theme")
+    branch = main() if any(_names_main(folder, found.get("theme.json")) for folder, found in folders.items()) else None  # what fails here ends the whole list
     for folder in sorted(folders):
         try:
-            theme, published = read_theme(folder, folders[folder], suites, source)
+            theme, published = read_theme(folder, folders[folder], suites, source, branch)
             theme["maintained"] = folder in maintained
             # The apps refuse a list with anything they do not know, so each theme has to pass their own check here.
             validate_index(dict(listed, themes=[theme]))
@@ -410,6 +417,13 @@ def build(source, files, commit, suites, now=None):
         theme.update(words)
     themes.sort(key=lambda theme: (theme["name"].casefold(), theme["id"]))
     return validate_index(dict(listed, themes=themes)), output, left_out
+
+
+def _names_main(folder, data):
+    try:
+        return data is not None and not read_manifest(folder, data)["tested"]
+    except Rejected:
+        return False  # which is said of that theme when it is read
 
 
 def load_table(data, table=".lua"):
@@ -473,31 +487,41 @@ class GitHub:
         data = self.ask(f"https://codeload.github.com/{name}/zip/{commit}", MAX_ARCHIVE)
         return read_archive(data, f"{name.split('/')[1]}-{commit}/"), commit
 
+    def suite(self, tag, ref):
+        """The suite at `ref`: its version of the theme contract, 0 for none, and with one its language tables."""
+        name, folder, table = self.source.suite, self.source.languages, self.source.table
+        raw = f"https://raw.githubusercontent.com/{name}/{ref}/"
+        contract = CONTRACT.search((self.ask(raw + self.source.contract, absent=True) or b"").decode("utf-8", "replace"))
+        suite = dict(tag=tag, contract=int(contract[1]) if contract else 0, tables={})
+        if suite["contract"]:
+            listing = json.loads(self.ask(f"https://api.github.com/repos/{name}/git/trees/{ref.removeprefix('refs/tags/')}:{folder}"))
+            for entry in listing["tree"]:
+                language = entry["path"].removesuffix(table)
+                if language + table == entry["path"] and LANGUAGE.fullmatch(language):
+                    suite["tables"][language] = load_table(self.ask(f"{raw}{folder}/{language}{table}"), table)
+            if "en" not in suite["tables"]:
+                raise ValueError(f"{tag} has no English texts.")
+        return suite
+
+    def main(self):
+        """The suite's main branch, all of it at one commit."""
+        commit = json.loads(self.ask(f"https://api.github.com/repos/{self.source.suite}/commits/{MAIN}"))["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("Unexpected commit.")
+        print(f"The main branch of RFSuite for {self.source.system} at {commit}")
+        return self.suite(MAIN, commit)
+
     def suites(self):
         """Every published release, newest first. One without the theme contract is named with contract 0, so
         that the apps can tell it from a suite that is no published release."""
-        name, folder, table = self.source.suite, self.source.languages, self.source.table
-        rows, page = [], 0
+        name, rows, page = self.source.suite, [], 0
         while len(rows) == 100 * page:
             page += 1
             rows += json.loads(self.ask(f"https://api.github.com/repos/{name}/releases?per_page=100&page={page}"))
         found = []
         for row in sorted((row for row in rows if not row.get("draft")), key=lambda row: row["published_at"], reverse=True):
-            tag = row["tag_name"]
-            if not TAG.fullmatch(tag):
-                continue
-            raw = f"https://raw.githubusercontent.com/{name}/refs/tags/{tag}/"
-            contract = CONTRACT.search((self.ask(raw + self.source.contract, absent=True) or b"").decode("utf-8", "replace"))
-            suite = dict(tag=tag, contract=int(contract[1]) if contract else 0, tables={})
-            if suite["contract"]:
-                listing = json.loads(self.ask(f"https://api.github.com/repos/{name}/git/trees/{tag}:{folder}"))
-                for entry in listing["tree"]:
-                    language = entry["path"].removesuffix(table)
-                    if language + table == entry["path"] and LANGUAGE.fullmatch(language):
-                        suite["tables"][language] = load_table(self.ask(f"{raw}{folder}/{language}{table}"), table)
-                if "en" not in suite["tables"]:
-                    raise ValueError(f"{tag} has no English texts.")
-            found.append(suite)
+            if TAG.fullmatch(row["tag_name"]):
+                found.append(self.suite(row["tag_name"], "refs/tags/" + row["tag_name"]))
         return found
 
 
@@ -530,7 +554,7 @@ def publish(source, out):
     try:
         github = GitHub(source)
         files, commit = github.themes()
-        index, output, left_out = build(source, files, commit, github.suites())
+        index, output, left_out = build(source, files, commit, github.suites(), main=github.main)
     except Exception as error:
         left_out = []
         try:
